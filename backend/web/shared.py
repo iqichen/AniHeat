@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+
+from backend.heat_index.repository import HeatIndexRepository
+from backend.lib import common
+
+ROOT = Path(common.app_dir())
+repo = HeatIndexRepository()
+
+
+def camel(value):
+    if isinstance(value, dict):
+        return {re.sub(r"_([a-z0-9])", lambda m: m[1].upper(), str(k)): camel(v)
+                for k, v in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [camel(v) for v in value]
+    return value
+
+
+class ApiResponse(JSONResponse):
+    def render(self, content):
+        return super().render(camel(content))
+
+
+def fail(status, code, message, headers=None):
+    raise HTTPException(status, {"code": code, "message": message}, headers=headers)
+
+
+def season_key(value):
+    match = re.fullmatch(r"([0-9]{4})(?:-(01|04|07|10)|年(0?[147]|10)月)", value.strip())
+    if not match:
+        fail(400, "invalid_season", "季度格式无效")
+    return f"{match[1]}-{int(match[2] or match[3]):02d}"
+
+
+def label(value):
+    key = season_key(value)
+    return f"{key[:4]}年{int(key[5:])}月"
+
+
+def current():
+    year, month = common.infer_current_season()
+    return f"{year}-{month:02d}"
+
+
+def database(path):
+    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
+    con.row_factory = sqlite3.Row
+    return closing(con)
+
+
+def record(row):
+    item = dict(row)
+    for field in ("tags", "aliases", "streaming"):
+        if isinstance(item.get(field), str):
+            try:
+                item[field] = json.loads(item[field])
+            except ValueError:
+                item[field] = [item[field]] if item[field] else []
+    if item.get("announced") is not None:
+        item["announced"] = bool(item["announced"])
+    return item
+
+
+def stats():
+    with database(repo.anime_db) as con:
+        anime, chars = con.execute('SELECT (SELECT count(*) FROM anime), '
+                                   '(SELECT count(*) FROM "character")').fetchone()
+    meta = repo.get_latest_curve_meta()
+    with database(repo.index_db) as con:
+        count = con.execute("SELECT count(*) FROM curve_snapshot WHERE as_of=? AND model_version=?",
+                            meta).fetchone()[0] if meta else 0
+    return dict(animeCount=anime, characterCount=chars, seasonCount=len(repo.list_seasons()),
+                modelCount=count)

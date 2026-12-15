@@ -1,0 +1,10 @@
+# 订阅刷新（由 fj-proxy-refresh.timer 触发）。见 proxy/README_proxy.md
+[Unit]
+Description=fjsys 代理订阅刷新（拉订阅 → 另一套 mihomo 起新配置 → 巡检 → 换节点表 → 停旧的）
+
+[Service]
+Type=oneshot
+User=aniheat
+WorkingDirectory=/home/aniheat/fjsys
+ExecStart=/home/aniheat/venv/bin/python proxy/gen.py --refresh
+TimeoutStartSec=600

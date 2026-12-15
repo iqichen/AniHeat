@@ -1,0 +1,15 @@
+{
+ "_说明": "节点池调度参数（backend/lib/node_pool.py 启动时读一次，改完要重启）。没写的用代码里的默认值。",
+ "NODE_CAPACITY": 3,
+ "NODE_FILL_SEC": 0.65,
+ "NODE_MAX_INFLIGHT": 2,
+ "COOL_BASE": 30,
+ "COOL_MAX": 600,
+ "PROBE_INTERVAL": 120,
+ "REQUEST_TIMEOUT": 15,
+ "DOWN_ALERT_GAP": 1800,
+ "RELOAD_CHECK_SEC": 30,
+ "_说明_身份": "IDENT_MAX_AGE：每个节点的 B站 设备身份（buvid）多久换一次，秒，默认 86400=24 小时；各节点在这个窗口里按槽位均匀错开（同时换过的下次也错开）。IDENT_CHECK_SEC：安全上限，每这么多秒最多换一个。失败沿用旧身份 IDENT_RETRY_SEC 秒后再试。空包的节点会立刻换身份。",
+ "IDENT_MAX_AGE": 86400,
+ "IDENT_CHECK_SEC": 5
+}
