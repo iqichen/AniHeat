@@ -41,11 +41,11 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
         term = r["term"]
         if r["verdict"] != "allow" or normalize(term) in blocked:
             continue
-        if r["origin"] == "v1_ref" and (not 2 <= len(term) <= 16 or not re.search(r"[一-鿿]", term)
+        if r["origin"] == "v1_ref" and (not 2 <= len(term) <= 16
                                         or re.search(r"漫画|轻小说|角色|列表|[ぁ-ヿ가-힣]", term)):
             continue
         (manual if r["origin"] == "manual" else auto).append(term)
-    if normalize(ip) not in blocked:
+    if normalize(ip) not in blocked and not re.search(r"[\u3040-\u30ff]", ip):
         auto.append(ip)
     primary = next((r["term"] for r in aliases if r["entity_type"] == "anime"
                     and r["origin"] == "bili" and r["verdict"] == "allow"

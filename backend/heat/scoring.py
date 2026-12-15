@@ -20,7 +20,11 @@ SEASONAL_HALF_DAYS = 90.0
 _METRICS = ("like", "favorites", "danmaku", "reply")
 _MOVIE = ("剧场版", "电影", "映画", "大电影")
 _FILM_RE = re.compile(r"新?[剧劇][场場]版|大?电影|映画|总集篇|前篇|后篇")
-_SUFFIX = re.compile(r"\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季期部幕弹弾]|S(?:eason)?\s*\d+|\d+(?:st|nd|rd|th) Season)\s*$", re.I)
+_SUFFIX = re.compile(
+    r"\s*(?:第\s*[一二三四五六七八九十\d]+\s*(?:[季期部幕弹弾]|部分)|S(?:eason)?\s*\d+|\d+(?:st|nd|rd|th) Season|Part\.?\s*\d+)\s*$",
+    re.I,
+)
+_LEAD_SEASON = re.compile(r"^\s*(?:第\s*[一二三四五六七八九十\d]+\s*(?:[季期部幕弹弾]|部分)|Part\.?\s*\d+|Season\s*\d+)\s*", re.I)
 
 
 @lru_cache(maxsize=32768)
@@ -54,9 +58,9 @@ def extract_movie_signals(title: str, ip_name: str) -> tuple[str, ...]:
     rest = _FILM_RE.sub("", title)
     if ip_name:
         rest = re.sub(re.escape(ip_name), "", rest, flags=re.I)
-    rest = _SUFFIX.sub("", re.sub(r"^\s*第\d+弹", "", rest)).strip(" ：:～~-—·《》「」【】〈〉（）()[]！!？?")
+    rest = _SUFFIX.sub("", _LEAD_SEASON.sub("", rest)).strip(" ：:～~-—·《》「」【】〈〉（）()[]！!？?")
     parts = re.split(r"[：:～~]|(?:\s+[-—]\s+)", rest)
-    cores = [_SUFFIX.sub("", s).strip(" ！!？?") for s in (parts[-1].strip(), rest)]
+    cores = [_SUFFIX.sub("", _LEAD_SEASON.sub("", s)).strip(" ！!？?") for s in (parts[-1].strip(), rest)]
     cores = [s for s in cores if len(normalize(s)) >= 3 and normalize(s) != normalize(ip_name)]
     return _unique([*_MOVIE, *cores])
 
@@ -66,10 +70,12 @@ def derive_search_terms(title: str, ip_name: str, auto_aliases: Sequence[str],
                         movie_primary: str = "") -> tuple[str, ...]:
     if is_franchise_movie:
         cores = extract_movie_signals(title, ip_name)[len(_MOVIE):]
-        terms = [*cores[:1], f"{ip_name} 剧场版" if ip_name else title, *manual_aliases]
+        extra = [s for s in auto_aliases if normalize(s) != normalize(ip_name)
+                 and len(normalize(s)) >= 3 and not _SUFFIX.fullmatch(s.strip())]
+        terms = [*cores[:1], *manual_aliases, *extra, f"{ip_name} 剧场版" if ip_name else title]
         if len(normalize(movie_primary)) >= 3 and not _SUFFIX.fullmatch(movie_primary.strip()):
             terms.append(movie_primary)
-        return _unique([s for s in terms if normalize(s) != normalize(ip_name)])
+        return _unique([s for s in terms if normalize(s) != normalize(ip_name)])[:4]
     left = re.split(r"[～~：:]|\s+[-—]\s+", title, 1)[0]
     core = _SUFFIX.sub("", left if len(normalize(left)) >= 3 else title).strip()
     if len(normalize(core)) < 3:
