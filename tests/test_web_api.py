@@ -2,12 +2,14 @@
 from contextlib import closing
 from datetime import date
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import sqlite3
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.lib import db, timeutil
 from backend.web import auth
 from backend.web.app import create_app
 from backend.web.shared import database, repo
@@ -161,3 +163,34 @@ def test_auth(client, monkeypatch, tmp_path):
         assert get(client, url, headers={"Authorization": "Bearer test-token"})
     assert client.get("/api/admin/session?token=test-token").status_code == 401
     assert client.post("/api/admin/index/rebuild").status_code == 401
+
+
+def test_force_heat_requires_admin_and_shared_cooldown(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
+    monkeypatch.setattr(db, "WEB_DB", str(tmp_path / "web.db"))
+    monkeypatch.setattr(db, "_web_ready", False)
+    with database(repo.anime_db) as con:
+        first, second = con.execute("""
+            SELECT anime_id, bgm_id, ip_id FROM anime JOIN ip USING(ip_id)
+            WHERE bgm_id > 0 GROUP BY ip_id LIMIT 2
+        """).fetchall()
+    now = 1_800_000_000
+    monkeypatch.setattr(timeutil, "ts", lambda: now)
+    lookup = AsyncMock(return_value={"heat": 123})
+    monkeypatch.setattr(client.app.state, "heat_scheduler", SimpleNamespace(lookup_ip_heat=lookup))
+    headers = {"Authorization": "Bearer test-token"}
+    url = "/api/heat"
+    params = dict(anime_id=first["anime_id"], force=1)
+    assert client.get(url, params=params).status_code == 401
+    assert client.get(url, params=params, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    lookup.assert_not_awaited()
+    assert get(client, url, params=params, headers=headers)["heat"] == 123
+    assert lookup.await_args.kwargs["force"] is True
+    now += 599
+    for key in ("bgm_id", "ip_id"):
+        assert client.get(url, params={key: first[key], "force": 1}, headers=headers).status_code == 429
+    assert lookup.await_count == 1
+    assert get(client, url, params=dict(ip_id=second["ip_id"], force=1), headers=headers)["heat"] == 123
+    assert get(client, url, params=dict(anime_id=first["anime_id"]))["heat"] == 123
+    now += 1
+    assert get(client, url, params=params, headers=headers)["heat"] == 123

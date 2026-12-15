@@ -113,17 +113,8 @@ def _load_by_bgm() -> dict:
         from backend.lib import db as _db
         try:
             with _db.read_only(_ANIME_DB, rows=True) as con:
-                if _db.is_v2(con):
-                    from backend.db_v2.kizashi_queries import load_kizashi_inference_rows
-                    rows = load_kizashi_inference_rows(con)
-                else:
-                    rows = con.execute("""
-                        SELECT a.bgm_id, a.name_cn, a.name_jp, a.start_date, a.end_date,
-                               a.studio, a.tags, mt.mal_score, mt.mal_members, a.bgm_score,
-                               a.bgm_votes, mt.s2_announce_date, i.source_type, i.pixiv_illusts, mt.status
-                        FROM anime a LEFT JOIN ip i ON i.ip_id=a.ip_id
-                        JOIN model_train mt ON mt.bgm_id=a.bgm_id
-                    """)
+                from backend.db_v2.kizashi_queries import load_kizashi_inference_rows
+                rows = load_kizashi_inference_rows(con)
                 for row in rows:
                     if row["bgm_id"] is None:
                         continue

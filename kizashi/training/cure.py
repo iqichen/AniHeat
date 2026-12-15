@@ -1,7 +1,7 @@
 """Kizashi 2.0 混合治愈模型。开播满 730 天是二分类的入组条件及预测期限。
 
 时间验证冻结训练标签和市场快照，测试使用截至 as_of 的观测特征。
-本体、制作关系及原作状态来自当前主库，无法还原历史版本。
+原作快照按截止日读取，本体与制作关系来自当前主库。
 """
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import argparse
 import json
 import pickle
 import re
-from collections import defaultdict
 from datetime import date
 from pathlib import Path
+
+from backend.lib.db import ANIME_DB
 
 import numpy as np
 import pandas as pd
@@ -25,7 +26,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
-from backend.db_v2.schema import open_compat_ro
+from . import training_frame
+from backend.db_v2.v2_schema import open_v2
 from ..inference import build
 from . import legacy_train as legacy
 from ..inference.shape import shape_cdf
@@ -49,70 +51,41 @@ INCREASING = {"drive", "mal_score", "log_mal_members", "bili_yr", "pixiv_yr",
               "has_investor", "has_publisher", "has_pub_and_inv"}
 
 
-def load_data(anime_db, index_db, today):
-    with open_compat_ro(anime_db, index_db) as con:
-        anime_cols = {r[1] for r in con.execute("PRAGMA main.table_info(anime)")}
-        if "in_kizashi" in anime_cols and con.execute(
-            "SELECT 1 FROM anime WHERE in_kizashi = 1 LIMIT 1"
-        ).fetchone():
-            # model_train 本身会过滤没有标签或旧训练记录的番剧。
-            label_cols = {r[1] for r in con.execute("PRAGMA main.table_info(sequel_label)")}
-            match = " OR ".join(f"l.{key} = a.{key}" for key in ("anime_id", "bgm_id")
-                                if key in anime_cols and key in label_cols)
-            cohort = f"""
-                SELECT a.*, a.episodes AS anime_episodes, l.s2_announce_date
-                FROM anime_compat a LEFT JOIN sequel_label l ON {match}
-                WHERE a.in_kizashi = 1
-            """
-        else:
-            cohort = """
-                SELECT m.*, a.episodes AS anime_episodes
-                FROM model_train m JOIN anime a USING(bgm_id)
-                WHERE m.status IN ('sequel','announced','unannounced')
-            """
-        has_aid = "anime_id" in anime_cols
-        src_cols = {r[1] for r in con.execute("PRAGMA main.table_info(anime_source)")}
-        prod_cols = {r[1] for r in con.execute("PRAGMA main.table_info(anime_producer)")}
-        aid_sel = "m.anime_id" if has_aid else "NULL AS anime_id"
-        src_join = "s.anime_id=m.anime_id" if (has_aid and "anime_id" in src_cols) else "s.bgm_id=m.bgm_id"
-        df = pd.read_sql_query(f"""
-            WITH cohort AS ({cohort})
-            SELECT {aid_sel}, m.bgm_id, m.mal_id, m.ip_id, m.start_date, m.end_date,
-                   m.s2_announce_date, m.anime_drive, m.studio, m.streaming, m.tags,
-                   m.source_type, m.anime_episodes AS episodes,
-                   w.status AS work_status, w.volumes AS work_volumes,
-                   (SELECT count(*) FROM anime prev WHERE prev.ip_id=m.ip_id
-                    AND date(prev.start_date)<date(m.start_date)) AS ip_prev_count
-            FROM cohort m
-            LEFT JOIN anime_source s ON {src_join} AND s.is_primary=1
-            LEFT JOIN source_work w ON w.source_id=s.source_id
-            WHERE m.end_date IS NOT NULL AND date(m.start_date)<=?
-            ORDER BY coalesce(m.anime_id, m.bgm_id)
-        """, con, params=(str(today.date()),))
-        producers = defaultdict(set)
-        prod_cats = defaultdict(list)
-        pkey = "anime_id" if (has_aid and "anime_id" in prod_cols) else "bgm_id"
-        for pid_key, name, cat in con.execute(f"""
-            SELECT ap.{pkey}, p.name, coalesce(p.category, 'other')
-            FROM anime_producer ap JOIN producer p USING(producer_id)
-            WHERE ap.{pkey} IS NOT NULL
-        """):
-            if name and name.strip():
-                producers[pid_key].add(name.strip())
-                prod_cats[pid_key].append(cat)
-    df["producers"] = [tuple(sorted(producers[k])) for k in df[pkey]]
-    df["prod_cats"] = [tuple(prod_cats[k]) for k in df[pkey]]
+def cohort_rows(anime_db, cutoff):
+    with open_v2(anime_db, readonly=True) as con:
+        df = training_frame(con, cutoff, cohort=True)
+    return df.sort_values("anime_id").reset_index(drop=True)
+
+
+def load_data(anime_db, today):
+    df = cohort_rows(anime_db, today)
     df["studios"] = [tuple(sorted({s.strip() for s in v.split("、") if s.strip()}))
                      for v in df.studio.fillna("")]
     for src, dest in [("start_date", "sd"), ("end_date", "ed"), ("s2_announce_date", "ad")]:
         df[dest] = pd.to_datetime(df[src].astype("string").str[:10], errors="coerce")
     df = df.loc[df.ed.notna() & (df.sd <= today)].reset_index(drop=True)
+    df.attrs["as_of"] = today
     df["L"] = (df.ed - df.sd).dt.days.clip(lower=0)
     return df
 
 
-def raw_features(df, anime_db, index_db, cutoff):
+def snapshots_at(df, anime_db, cutoff):
+    if df.attrs.get("as_of") == cutoff:
+        return df
+    rows = cohort_rows(anime_db, cutoff).set_index("anime_id")
+    return rows.reindex(df.anime_id).set_axis(df.index)
+
+
+def add_metrics(x, snapshots):
+    for field, column in (("mal_score", "mal_score"), ("mal_members", "log_mal_members"),
+                          ("anilist_popularity", "log_anilist_pop"), ("anilist_favourites", "_al_fav"),
+                          ("bili_heat", "bili_yr"), ("pixiv_illusts", "pixiv_yr")):
+        x[column] = snapshots[field].astype(float)
+
+
+def raw_features(df, anime_db, cutoff):
     # 纯番剧本体 + 制作委员会结构 + 原作基本面 + 跨市场基本面（零 Bangumi 特定特征）
+    snapshots = snapshots_at(df, anime_db, cutoff)
     seq = legacy.train_seq
     sm, tg = df.streaming.map(seq._lst), df.tags.map(seq._lst)
     src_text = df.source_type.fillna("").astype(str)
@@ -128,9 +101,9 @@ def raw_features(df, anime_db, index_db, cutoff):
         "is_original": src_text.str.contains("原创|Original", case=False).astype(float),
         "is_manga": src_text.str.contains("漫画|Manga", case=False).astype(float),
         "is_novel": src_text.str.contains("小说|Novel", case=False).astype(float),
-        "source_releasing": df.work_status.eq("RELEASING").astype(float),
-        "source_finished": df.work_status.eq("FINISHED").astype(float),
-        "log_source_volumes": np.log1p(df.work_volumes.fillna(0).clip(lower=0)),
+        "source_releasing": snapshots.work_status.eq("RELEASING").astype(float),
+        "source_finished": snapshots.work_status.eq("FINISHED").astype(float),
+        "log_source_volumes": np.log1p(snapshots.work_volumes.fillna(0).clip(lower=0)),
         "producer_count": df.producers.map(len),
         "has_investor": (inv_cnt > 0).astype(float),
         "has_publisher": (pub_cnt > 0).astype(float),
@@ -142,26 +115,7 @@ def raw_features(df, anime_db, index_db, cutoff):
     for prefix, items, groups in [("sm_", sm, seq.SM_GROUPS), ("tg_", tg, seq.TAG_GROUPS)]:
         for name, group in groups.items():
             x[prefix + name] = [len(set(row) & group) for row in items]
-    until = str((cutoff + pd.Timedelta(days=1)).date())
-    with open_compat_ro(anime_db, index_db) as con:
-        for key, table, fields in [
-            ("bgm_id", "anime_metric_snapshot", {
-                "mal_score": "mal_score",
-                "mal_members": "log_mal_members",
-                "anilist_popularity": "log_anilist_pop",
-                "anilist_favourites": "_al_fav",
-            }),
-            ("ip_id", "ip_metric_snapshot", {"bili_heat": "bili_yr", "pixiv_illusts": "pixiv_yr"}),
-        ]:
-            for field, col in fields.items():
-                values = dict(con.execute(f"""
-                    SELECT {key}, {field} FROM (
-                        SELECT {key}, {field}, row_number() OVER (
-                            PARTITION BY {key} ORDER BY captured_at DESC, source
-                        ) AS rn FROM hist.{table} WHERE (substr(captured_at, 1, 10) <= ? OR quality='legacy') AND {field} IS NOT NULL
-                    ) WHERE rn=1
-                """, (until,)))
-                x[col] = df[key].map(values).astype(float)
+    add_metrics(x, snapshots)
     x["anilist_fav_ratio"] = x["_al_fav"] / x["log_anilist_pop"].clip(lower=1.0)
     x = x.drop(columns=["_al_fav"])
     x["log_mal_members"] = np.log1p(x.log_mal_members.clip(lower=0))
@@ -360,7 +314,7 @@ def evaluate(df, raw, today, args):
         folds.append(info)
     if not np.array_equal(counts, 3 * mask):
         raise RuntimeError("OOF 覆盖异常")
-    report = dict(as_of=str(today.date()), anime_db=args.anime_db, index_db=args.index_db,
+    report = dict(as_of=str(today.date()), anime_db=args.anime_db,
                   n=len(df), mature=len(idx), immature=len(young), seed=0, alpha=legacy.ALPHA,
                   features=list(raw) + ["studio_te", *legacy.PROD[1:]], weights=WEIGHTS,
                   window=WIN, late_share=build.LATE_SHARE, late_mean_days=build.LATE_MEAN_DAYS,
@@ -382,7 +336,7 @@ def evaluate(df, raw, today, args):
         limit = min(cutoff - WINDOW, cutoff - pd.DateOffset(years=2))
         old = (df.sd <= limit).to_numpy()
         tr, extra = np.flatnonzero(old), np.flatnonzero(~test & ~old)
-        historical = raw_features(df, args.anime_db, args.index_db, cutoff)
+        historical = raw_features(df, args.anime_db, cutoff)
         historical.iloc[te] = raw.iloc[te]
         horizon = WIN if key == "time" else (today - df.sd.iloc[te]).dt.days.to_numpy(float)
         target = y[te] if key == "time" else event[te].astype(int)
@@ -472,8 +426,7 @@ def promote(df, raw, today, args, report, latent):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--anime-db", default="data/anime.db")
-    parser.add_argument("--index-db", default="data/heat_index.db")
+    parser.add_argument("--anime-db", default=ANIME_DB)
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     parser.add_argument("--promote", nargs="?", const="auto", choices=("auto", *CURES))
@@ -484,8 +437,8 @@ def main(argv=None):
     if not args.jobs:
         parser.error("--jobs 不能为 0")
     today = pd.Timestamp(args.as_of)
-    df = load_data(args.anime_db, args.index_db, today)
-    raw = raw_features(df, args.anime_db, args.index_db, today)
+    df = load_data(args.anime_db, today)
+    raw = raw_features(df, args.anime_db, today)
     report, latent = evaluate(df, raw, today, args)
     path = HERE.parents[1] / "cache" / "reports" / f"kizashi_cure_{args.as_of}.json"
 

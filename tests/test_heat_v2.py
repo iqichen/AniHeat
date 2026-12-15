@@ -1,11 +1,16 @@
 """Unit and persistence tests for the clean-room V2 Bilibili heat engine (backend/heat)."""
 from __future__ import annotations
 
+import asyncio
 import math
+from datetime import date, timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from backend.db_v2.v2_schema import init_v2_db, open_v2
+from backend.heat.character import CharacterHeatEngine
+from backend.heat.engine import HeatEngine
 from backend.heat.models import AliasProfile, AnimeTarget, BoardResult, VideoRecord
 from backend.heat.scoring import (
     ALGORITHM_VERSION,
@@ -16,6 +21,8 @@ from backend.heat.scoring import (
     score_season_pool,
 )
 from backend.heat.store import HeatStore
+from backend.heat_index.repository import HeatIndexRepository
+from backend.lib import timeutil
 
 
 def _target(anime_id: int, title: str, ip_id: str = "ip:1", bgm_id: int | None = None,
@@ -156,12 +163,12 @@ def test_store_nullable_bgm_id_publish_wow_and_ip_snapshot(tmp_path):
     )
     store.publish_board(BoardResult("2026-07", "weekly", "2026-07-15T00:00:00+08:00", 7.0, ALGORITHM_VERSION, e2, base2, {}))
 
-    board = store.get_board("2026-07", period_type="weekly")
+    board = HeatIndexRepository(db_path=anime_db).get_board("2026-07", period="weekly")
     assert board is not None
-    assert board["entries"][0]["anime_id"] == 101
-    assert board["entries"][0]["rank_delta"] == 1  # jumped from #2 to #1
-    assert "RISING" in board["entries"][0]["flags"] or "BREAKOUT" in board["entries"][0]["flags"]
-    assert board["entries"][0]["top_videos"][0]["bvid"] == "BVa2"
+    assert board["rows"][0]["anime_id"] == 101
+    assert board["rows"][0]["rank_delta"] == 1  # jumped from #2 to #1
+    assert "RISING" in board["rows"][0]["flags"] or "BREAKOUT" in board["rows"][0]["flags"]
+    assert board["rows"][0]["top_videos"][0]["bvid"] == "BVa2"
 
     store.publish_board(BoardResult("2026-07", "seasonal", "2026-07-15T00:00:00+08:00",
                                     SEASONAL_HALF_DAYS, ALGORITHM_VERSION, e2, base2, {}))
@@ -241,3 +248,47 @@ def test_web_v2_weekly_and_live_heat_routes(tmp_path, monkeypatch):
         assert live.status_code == 200, live.text
         assert live.json()["heat"] == 88888
         assert live.json()["cached"] is True
+
+
+def test_pool_window_ignores_last_season(tmp_path, monkeypatch):
+    store = HeatStore(tmp_path / "pool.db")
+    start = date(2026, 7, 1)
+    lower = int(timeutil.day_start(start - timedelta(days=180)).timestamp())
+    upper = int(timeutil.day_start(start).timestamp())
+    previous = _vid("previous", 1, 100, upper - 86400)
+    store.upsert_videos([previous, _vid("early", 1, 100, lower - 1), _vid("lower", 1, 100, lower),
+                         _vid("upper", 1, 100, upper), _vid("future", 1, 100, upper + 1)], "2026-04")
+    store.upsert_videos([previous], "2026-10")
+    monkeypatch.setattr(timeutil, "ts", lambda: upper)
+    assert {v.bvid for v in store.season_videos("2026-07")} == {"previous", "lower", "upper"}
+    assert {v.bvid for v in store.season_videos("2026-07", upper - 1)} == {"previous", "lower"}
+
+
+@pytest.mark.parametrize("period,half", [("weekly", WEEKLY_HALF_DAYS), ("seasonal", SEASONAL_HALF_DAYS)])
+def test_engine_publishes_before_seasonal_feedback(tmp_path, monkeypatch, period, half):
+    now = 1_783_500_000
+    monkeypatch.setattr(timeutil, "ts", lambda: now)
+    store = HeatStore(tmp_path / "engine.db")
+    target = _target(1, "星海")
+    monkeypatch.setattr(store, "load_season_targets", lambda _: [target])
+    engine = HeatEngine(store=store)
+    monkeypatch.setattr(engine, "_collect", AsyncMock(return_value=([], {}, {}, [])))
+    score = Mock(return_value=([], []))
+    sync = Mock()
+    publish = Mock()
+    monkeypatch.setattr(CharacterHeatEngine, "score_season", score)
+    monkeypatch.setattr(CharacterHeatEngine, "sync_appearances_from_heat", sync)
+    monkeypatch.setattr(store, "publish_board", publish)
+    result = asyncio.run(engine.run_season("2026-07", period_type=period))
+    score.assert_called_once_with("2026-07", half_days=half, eval_ts=now)
+    publish.assert_called_once_with(result, males=[], females=[])
+    if period == "seasonal":
+        sync.assert_called_once_with([], [], min_ups=5, top_n=30)
+    else:
+        sync.assert_not_called()
+
+    sync.reset_mock()
+    publish.side_effect = RuntimeError("publish failed")
+    with pytest.raises(RuntimeError, match="publish failed"):
+        asyncio.run(engine.run_season("2026-07", period_type=period))
+    sync.assert_not_called()

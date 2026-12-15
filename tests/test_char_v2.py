@@ -2,7 +2,7 @@
 import json
 import math
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import pytest
 
@@ -182,3 +182,27 @@ def test_short_name_needs_context_and_deny_beats_bare(roster):
                          _video("ok", "小雪", ("星之旅",))], SEASON)
     _, females = CharacterHeatEngine(roster).score_season(SEASON, eval_ts=NOW)
     assert [v.bvid for e in females for v in e.top_videos] == ["ok"]
+
+
+def test_alias_batch_and_tag_title_union(roster, monkeypatch):
+    from backend.heat import character
+
+    store = HeatStore(roster)
+    store.save_alias("char", 11, "北极星")
+    store.save_alias("char", 12, "南极星")
+    store.upsert_videos([_video("tag", "剪辑", ("北极星", "南极星")),
+                         _video("title", "北极星来啦"), _video("both", "北极星", ("北极星",)),
+                         _video("prefix", "北极光"), _video("letter", "Ｄ", ("DVD",))], "2026-04")
+    queries = []
+    original = character.read_only
+
+    @contextmanager
+    def traced(path):
+        with original(path) as con:
+            con.set_trace_callback(queries.append)
+            yield con
+
+    monkeypatch.setattr(character, "read_only", traced)
+    males, females = CharacterHeatEngine(roster).score_season(SEASON, eval_ts=NOW)
+    assert sum("FROM alias" in sql for sql in queries) == 1
+    assert {e.char_id: e.video_count for e in males + females} == {11: 3, 12: 1, 13: 0, 14: 0}

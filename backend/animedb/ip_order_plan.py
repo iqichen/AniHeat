@@ -1,6 +1,6 @@
 """给 anime.ip_order 重新编号。分类规则见本文件说明和 data/ip_order_lists.json。
 
-正篇 = TV、正篇剧场版、≥ 6 集的网络番；model_train 里的作品直接算正篇。
+正篇 = TV、正篇剧场版、≥ 6 集的网络番；sequel_label 里的作品直接算正篇。
 不编号（NULL）= 总集篇 / 剪辑版 / 新编集版、衍生短篇（小剧场、迷你、休息时间…）、带短篇 tag 的、整个泡面番系列（含剧场版）。
 每个 IP 按开播日连续编 1..n。只看库里的数据，不查 Bangumi。
 
@@ -22,10 +22,11 @@ import re
 import sqlite3
 import sys
 
+from backend.db_v2.v2_schema import open_v2
 from backend.lib import common
 from backend.lib.db import ANIME_DB, DATA_DIR
 
-# 名字看得出的 TV 重编 / 衍生短篇（model_train 里的不受影响）
+# 名字看得出的 TV 重编 / 衍生短篇（sequel_label 里的不受影响）
 TV_REEDIT = re.compile(r"新编集|新編集|剪辑|編集版|总集|総集|再放送|特别篇|特別編|重制剪")
 TV_SHORT = re.compile(r"SHORT!!|休息时间|小剧场|小劇場|迷你|ミニ|mini|ぷち|petit|Petit|Q版|chibi|Chibi|SD|剧场$|学园$|日常$(?<=的日常)|短篇|ちょい")
 # 名字/tag 像总集、特别篇的（剧场版、网络用）
@@ -65,11 +66,11 @@ def is_short(tags: set[str]) -> bool:
     return bool(tags & SHORT_TAGS)
 
 
-def suggest(rows: list[tuple], model_train: dict[int, str]) -> tuple[dict[int, tuple[bool, str]], list[tuple[int, str]]]:
+def suggest(rows: list[tuple], sequel_label: dict[int, str]) -> tuple[dict[int, tuple[bool, str]], list[tuple[int, str]]]:
     """启发式：每部番 → (像不像正篇, 理由)；另外返回要人工看的存疑列表。只用来出复核建议。"""
     tags_of = {r[0]: set(json.loads(r[7] or "[]")) for r in rows}
-    # 正篇本身就是泡面番的 IP（model_train 里有短篇作品）：整个系列都不编号
-    short_main_ips = {r[1] for r in rows if r[0] in model_train and is_short(tags_of[r[0]])}
+    # 正篇本身就是泡面番的 IP（sequel_label 里有短篇作品）：整个系列都不编号
+    short_main_ips = {r[1] for r in rows if r[0] in sequel_label and is_short(tags_of[r[0]])}
     dec: dict[int, tuple[bool, str]] = {}
     unsure: list[tuple[int, str]] = []
     for bid, ip, name, typ, eps, _sd, _old, _tags in rows:
@@ -80,8 +81,8 @@ def suggest(rows: list[tuple], model_train: dict[int, str]) -> tuple[dict[int, t
             dec[bid] = (False, "泡面番系列：整个系列不编号")
         elif typ in ("TV", *WEB_TYPES) and is_short(tg):
             dec[bid] = (False, "短篇 tag")
-        elif bid in model_train:
-            dec[bid] = (True, "model_train " + str(model_train[bid]))
+        elif bid in sequel_label:
+            dec[bid] = (True, "sequel_label " + str(sequel_label[bid]))
         elif typ == "TV":
             if any(x in nm for x in RECAP_SUB):
                 dec[bid] = (False, "TV 剪辑版 / 点名衍生")
@@ -91,7 +92,7 @@ def suggest(rows: list[tuple], model_train: dict[int, str]) -> tuple[dict[int, t
                 dec[bid] = (False, "TV 衍生短篇（名字）")
             else:
                 if RECAP_NAME.search(nm) or (eps and eps <= 4):
-                    unsure.append((bid, f"TV 不在 model_train，{eps} 集 / 名字像特别篇，仍计入"))
+                    unsure.append((bid, f"TV 不在 sequel_label，{eps} 集 / 名字像特别篇，仍计入"))
                 dec[bid] = (True, "TV")
         elif typ in FILM_TYPES:
             if nm in RECAP_FILM or any(x in nm for x in RECAP_SUB):
@@ -100,7 +101,7 @@ def suggest(rows: list[tuple], model_train: dict[int, str]) -> tuple[dict[int, t
                 dec[bid] = (False, "总集 / 特别（名字或 tag）")
             else:
                 dec[bid] = (True, "剧场版正篇")
-        else:   # 网络 / WEB，不在 model_train
+        else:   # 网络 / WEB，不在 sequel_label
             e = eps or 0
             if RECAP_NAME.search(nm) or nm in SHORT_WEB:
                 dec[bid] = (False, "番外 / 点名短篇")
@@ -147,11 +148,11 @@ def decide(rows: list[tuple], main_force: dict[int, str], null: dict[int, str]) 
 
 def plan(conn: sqlite3.Connection) -> tuple[list[tuple], dict, dict, list]:
     """返回 (库里各行, 分类, 新编号, 建议复核)。建议复核 = 启发式和点名表不一致的 + 启发式存疑的。"""
-    rows = conn.execute("SELECT bgm_id, ip_id, name_cn, type, episodes, start_date, ip_order, tags FROM anime").fetchall()
-    model_train = {r[0]: r[1] for r in conn.execute("SELECT bgm_id, status FROM model_train")}
+    rows = conn.execute("SELECT bgm_id, ip_id, name_cn, type, episodes, start_date, ip_order, tags FROM anime WHERE bgm_id IS NOT NULL").fetchall()
+    sequel_label = {r[0]: r[1] for r in conn.execute("SELECT bgm_id, status FROM anime JOIN sequel_label USING(anime_id) WHERE bgm_id IS NOT NULL")}
     main_force, null = load_lists()
     dec = decide(rows, main_force, null)
-    hint, unsure = suggest(rows, model_train)
+    hint, unsure = suggest(rows, sequel_label)
     review = [(b, f"规则建议{'正篇' if hint[b][0] else '不编号'}（{hint[b][1]}），点名表是{'正篇' if dec[b][0] else '不编号'}")
               for b in dec if hint[b][0] != dec[b][0] and b not in main_force]
     review += [(b, why) for b, why in unsure if b not in main_force and b not in null]
@@ -160,8 +161,8 @@ def plan(conn: sqlite3.Connection) -> tuple[list[tuple], dict, dict, list]:
 
 def main(argv: list[str]) -> None:
     path = argv[argv.index("--db") + 1] if "--db" in argv else ANIME_DB
-    conn = sqlite3.connect(path)
-    rows, dec, new, unsure = plan(conn)
+    with open_v2(path, readonly=True) as conn:
+        rows, dec, new, unsure = plan(conn)
     info = {r[0]: r for r in rows}
     changed = [b for b in new if new[b] != info[b][6]]
     out_dir = os.path.join(common.cache_dir(), "maint")
@@ -178,7 +179,7 @@ def main(argv: list[str]) -> None:
     numbered = sum(1 for v in new.values() if v is not None)
     print(f"正篇 {numbered}，NULL {len(new) - numbered}，改动 {len(changed)}，建议复核 {len(unsure)}；明细 {out}")
     if "--apply" in argv:
-        with conn:
+        with open_v2(path) as conn:
             conn.executemany("UPDATE anime SET ip_order=? WHERE bgm_id=?", [(new[b], b) for b in changed])
         print("已写库", len(changed))
 

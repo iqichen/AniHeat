@@ -10,9 +10,10 @@ from datetime import date, timedelta
 from html import unescape
 from types import SimpleNamespace
 
-from backend.heat_index.schema import season_key
+from backend.db_v2.v2_schema import season_key
 from backend.lib import timeutil
 
+from .character import CharacterHeatEngine
 from .client import BiliSearchClient
 from .models import AnimeTarget, BoardResult, SearchOutcome, SearchResult, VideoRecord
 from .scoring import (
@@ -204,8 +205,12 @@ class HeatEngine:
         self.store.upsert_videos(videos, season)
         result = BoardResult(season, period_type, timeutil.iso(timeutil.from_ts(eval_ts)), half,
                              ALGORITHM_VERSION, entries, baseline, stats)
+        characters = CharacterHeatEngine(self.store.db_path)
+        males, females = characters.score_season(season, half_days=half, eval_ts=eval_ts)
         if publish:
-            self.store.publish_board(result)
+            self.store.publish_board(result, males=males, females=females)
+            if period_type == "seasonal":
+                characters.sync_appearances_from_heat(males, females, min_ups=5, top_n=30)
         return result
 
     async def compute_ip_heat(self, target_id: str | int, *, save: bool = True) -> dict:

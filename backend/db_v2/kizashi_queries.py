@@ -15,6 +15,8 @@ def _latest(field, *, ip=False, value=None):
     table, key = ("ip_metric_snapshot", "ip_id") if ip else ("anime_metric_snapshot", "anime_id")
     return f"""(SELECT m.{value or field} FROM {table} m
                 WHERE m.{key}=a.{key} AND m.{field} IS NOT NULL
+                AND (:as_of IS NULL OR substr(m.captured_at,1,10)<=:as_of
+                     OR (:include_legacy AND m.quality='legacy'))
                 ORDER BY m.captured_at DESC, m.source LIMIT 1)"""
 
 
@@ -33,11 +35,11 @@ def _rows(con, sql, args=()):
 
 def load_latest_metrics(con, anime_id=None) -> list[dict]:
     """每部番一行，可按内部 ID 读取单部作品。"""
-    where = "" if anime_id is None else "WHERE a.anime_id=?"
+    where = "" if anime_id is None else "WHERE a.anime_id=:aid"
     return _rows(con, f"""
         SELECT a.anime_id, a.bgm_id, a.ip_id, {_METRICS}
         FROM anime a {where} ORDER BY a.anime_id
-    """, () if anime_id is None else (anime_id,))
+    """, dict(aid=anime_id, as_of=None, include_legacy=False))
 
 
 _FEATURES = f"""
@@ -73,24 +75,36 @@ _FEATURES = f"""
         SELECT src.source_id FROM anime_source src WHERE src.anime_id=a.anime_id
         ORDER BY src.is_primary DESC, src.source_id LIMIT 1)
     LEFT JOIN source_work w ON w.source_id=s.source_id
+        AND (:as_of IS NULL OR w.verified_at IS NULL OR substr(w.verified_at,1,10)<=:as_of)
     LEFT JOIN source_snapshot ss ON ss.anime_id=a.anime_id AND ss.source_id=s.source_id
         AND ss.captured_at=(SELECT max(x.captured_at) FROM source_snapshot x
-                            WHERE x.anime_id=a.anime_id AND x.source_id=s.source_id)
+                            WHERE x.anime_id=a.anime_id AND x.source_id=s.source_id
+                              AND (:as_of IS NULL OR substr(x.captured_at,1,10)<=:as_of))
     WHERE 1=1
 """
 
 
-def _features(con, condition):
-    rows = _rows(con, _FEATURES + condition + " ORDER BY a.bgm_id, a.anime_id")
+def _features(con, condition, as_of=None, include_legacy=False):
+    rows = _rows(con, _FEATURES + condition + " ORDER BY a.bgm_id, a.anime_id",
+                 dict(as_of=as_of, include_legacy=include_legacy))
     for row in rows:
         for field in ("producers", "prod_cats"):
             row[field] = tuple(json.loads(row[field] or "[]"))
     return rows
 
 
-def load_kizashi_training_rows(con) -> list[dict]:
+def load_kizashi_training_rows(con, *, as_of=None, cohort=False) -> list[dict]:
     """返回有标签记录的候选样本，具体状态和时间截断由训练器决定。"""
-    return _features(con, " AND l.anime_id IS NOT NULL")
+    # 治愈模型还纳入明确入组但尚无标签的右删失样本。
+    if cohort:
+        return _features(con, " AND a.in_kizashi=1", as_of, include_legacy=True)
+    return _features(con, " AND l.anime_id IS NOT NULL", as_of)
+
+
+def training_columns(con):
+    """空训练集也保留 SQL 投影的列名。"""
+    cursor = con.execute(_FEATURES + " LIMIT 0", dict(as_of=None, include_legacy=False))
+    return [col[0] for col in cursor.description]
 
 
 def load_kizashi_inference_rows(con) -> list[dict]:

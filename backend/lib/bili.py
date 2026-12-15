@@ -17,7 +17,7 @@ import sys
 
 from backend.lib import timeutil
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from backend.lib import common
 from backend.lib import config
@@ -307,8 +307,16 @@ select_client("aiohttp_routed")
 from bilibili_api import search
 
 if TYPE_CHECKING:
-    from backend.rank.run_state import RankRun
     from backend.rank.season import SeasonContext
+
+
+class RankRun(Protocol):
+    season: SeasonContext
+    page_count: dict
+    page_cache: dict
+    inflight: dict
+    stats: dict
+    packet_open: dict
 
 
 DOUGA_TID = int(search.VideoZoneTypes.DOUGA.value)   # 动画区（bilibili-api-python 17.4.2）

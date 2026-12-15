@@ -11,6 +11,8 @@ from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from backend.lib.db import ANIME_DB
+
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed, cpu_count, parallel_config
@@ -18,7 +20,8 @@ from sklearn.metrics import log_loss, roc_auc_score
 from sklearn.model_selection import RepeatedStratifiedKFold, StratifiedGroupKFold, StratifiedKFold
 from threadpoolctl import threadpool_limits
 
-from backend.db_v2.schema import open_compat_ro
+from . import training_frame
+from backend.db_v2.v2_schema import open_v2
 from ..inference import build
 from . import legacy_seq as train_seq, legacy_shape as train_shape
 from .legacy_seq import WIN
@@ -31,49 +34,9 @@ BGM = ["bgm_finish_ratio", "bgm_drop_ratio", "bgm_wish_ratio", "bgm_doing_ratio"
 ANI = ["source_releasing", "source_finished", "log_anilist_popularity", "anilist_fav_ratio"]
 
 
-def load_data(anime_db, index_db, today):
-    until = str((today + pd.Timedelta(days=1)).date())
-    with open_compat_ro(anime_db, index_db) as con:
-        df = pd.read_sql_query("""
-            WITH ranked AS (
-                SELECT *, row_number() OVER (
-                    PARTITION BY bgm_id, source ORDER BY captured_at DESC
-                ) AS rn
-                FROM hist.anime_metric_snapshot
-                WHERE source IN ('bangumi','anilist') AND captured_at < ?
-            )
-            SELECT m.*, w.status AS work_status, b.bgm_wish, b.bgm_doing,
-                   b.bgm_collect, b.bgm_on_hold, b.bgm_dropped,
-                   a.anilist_popularity, a.anilist_favourites
-            FROM model_train m
-            LEFT JOIN anime_source s ON s.bgm_id=m.bgm_id AND s.is_primary=1
-            LEFT JOIN source_work w ON w.source_id=s.source_id
-            LEFT JOIN ranked b ON b.bgm_id=m.bgm_id AND b.source='bangumi' AND b.rn=1
-            LEFT JOIN ranked a ON a.bgm_id=m.bgm_id AND a.source='anilist' AND a.rn=1
-            ORDER BY m.bgm_id
-        """, con, params=(until,))
-        # 兼容视图的 latest 没有日期上限。只替换受未来快照影响的值。
-        for key, table, fields in [
-            ("bgm_id", "anime_metric_snapshot", ("mal_score", "mal_members")),
-            ("ip_id", "ip_metric_snapshot", ("bili_heat", "pixiv_illusts")),
-        ]:
-            for field in fields:
-                history = dict(con.execute(f"""
-                    SELECT x.{key}, (SELECT h.{field} FROM hist.{table} h
-                        WHERE h.{key}=x.{key} AND h.captured_at < ? AND h.{field} IS NOT NULL
-                        ORDER BY h.captured_at DESC, h.source LIMIT 1)
-                    FROM hist.{table} x WHERE x.captured_at >= ? AND x.{field} IS NOT NULL
-                    GROUP BY x.{key}
-                """, (until, until)))
-                if history:
-                    df[field] = df[field].mask(df[key].isin(history), df[key].map(history))
-        producers = defaultdict(set)
-        for bid, name in con.execute("""
-            SELECT ap.bgm_id, p.name FROM anime_producer ap JOIN producer p USING(producer_id)
-        """):
-            if name and name.strip():
-                producers[bid].add(name.strip())
-    df["producers"] = [tuple(sorted(producers[k])) for k in df.bgm_id]
+def load_data(anime_db, today):
+    with open_v2(anime_db, readonly=True) as con:
+        df = training_frame(con, today)
     df["studios"] = [tuple(sorted({s.strip() for s in str(v).split("、") if s.strip()}))
                      for v in df.studio.fillna("")]
     for col in ("start_date", "end_date", "s2_announce_date"):
@@ -351,8 +314,7 @@ def promote(df, raw, y, exp, cols, args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--anime-db", default="data/anime_v2.db")
-    parser.add_argument("--index-db", default="data/heat_index_v2.db")
+    parser.add_argument("--anime-db", default=ANIME_DB)
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--promote", nargs="?", const="auto", metavar="EXPERIMENT")
     parser.add_argument("--write-version", action="store_true")
@@ -361,7 +323,7 @@ def main(argv=None):
     if args.write_version and not args.promote:
         parser.error("--write-version 需要 --promote")
     today = pd.Timestamp(args.as_of)
-    df = load_data(args.anime_db, args.index_db, today)
+    df = load_data(args.anime_db, today)
     df["mature"] = (df.sd <= today - pd.Timedelta(days=WIN)) & df.status.isin(
         ["sequel", "announced", "unannounced"])
     y = df.ad.notna().to_numpy(dtype=int)
@@ -369,7 +331,7 @@ def main(argv=None):
     if args.promote and args.promote != "auto" and args.promote not in configs:
         parser.error("未知实验，可选 " + ", ".join(configs))
     report = evaluate(df, raw, y, configs, args.jobs)
-    report.update(as_of=str(args.as_of), anime_db=args.anime_db, index_db=args.index_db)
+    report.update(as_of=str(args.as_of), anime_db=args.anime_db)
     path = HERE.parents[1] / "cache" / "reports" / f"kizashi_v2_ablation_{args.as_of}.json"
 
     def save():

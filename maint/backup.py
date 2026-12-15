@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import sqlite3
 import tarfile
 import tempfile
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.db_v2.v2_schema import open_v2  # noqa: E402
 from backend.lib import timeutil  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,12 +42,8 @@ def pack(dry: bool) -> Path:
             if not (DATA / name).exists():
                 continue
             db_copy = Path(td) / name
-            src = sqlite3.connect(DATA / name)
-            dst = sqlite3.connect(db_copy)
-            try:
+            with open_v2(DATA / name, readonly=True) as src, open_v2(db_copy) as dst:
                 src.backup(dst)
-            finally:
-                dst.close(); src.close()
             copies.append(db_copy)
         tmp = out.with_suffix(".tmp")
         with tarfile.open(tmp, "w:gz") as tar:

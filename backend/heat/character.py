@@ -1,12 +1,13 @@
 """从当季视频池计算角色榜。ScoredEntry 保留归属 anime_id，实体键为 char_id。"""
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import replace
 from math import sqrt
 
 from backend.heat_index.percentiles import compute_season_percentiles
-from backend.heat_index.schema import season_key
+from backend.db_v2.v2_schema import season_key
 from backend.lib import timeutil
 
 from .models import ScoredEntry
@@ -25,14 +26,31 @@ def _terms(row, aliases, blocked):
     return [(k, bare) for k, bare in names.items() if k and k not in denied and k not in blocked]
 
 
-def _matches(terms, title, tags, context):
-    for key, bare in terms:
-        if len(key) == 1:
-            if key in tags:
-                return True
-        elif (context or bare or len(key) > 2) and (key in title or key in tags):
-            return True
-    return False
+def _candidates(pool, terms):
+    """单字仅查完整标签。其余词只在含首两个字的标题里补查子串。"""
+    tags, prefixes = defaultdict(set), defaultdict(list)
+    titles = [normalize(v.title) for v in pool]
+    needed = {key[:2] for names in terms.values() for key, _ in names if len(key) > 1}
+    for i, v in enumerate(pool):
+        for tag in v.tags:
+            tags[normalize(tag)].add(i)
+        title = titles[i]
+        for prefix in {title[j:j + 2] for j in range(len(title) - 1)} & needed:
+            prefixes[prefix].append(i)
+
+    candidates = defaultdict(dict)
+    for pair, names in terms.items():
+        for key, bare in names:
+            tagged = tags.get(key, set())
+            indices = tagged
+            if len(key) > 1:
+                indices = tagged.union(i for i in prefixes.get(key[:2], ())
+                                       if i not in tagged and key in titles[i])
+            for i in indices:
+                # 任一命中词允许裸匹配即可，双字默认仍需作品上下文。
+                hits = candidates[i]
+                hits[pair] = hits.get(pair, False) or bare or len(key) != 2
+    return candidates
 
 
 def _rank(entries):
@@ -60,20 +78,28 @@ class CharacterHeatEngine:
                        OR c.char_id IN (SELECT char_id FROM screened WHERE decision IN ('keep','manual')))
                 ORDER BY s.decision IN ('keep','manual') DESC,s.screen_score DESC,a.anime_id,c.char_id
             """, (season, season))
-            people, roster, terms = {}, defaultdict(set), {}
+            people, terms = {}, {}
             for r in cast:
                 aid, cid = r["anime_id"], r["char_id"]
                 if aid not in targets:
                     continue
                 people.setdefault(cid, r)
-                roster[aid].add(cid)
+                terms[aid, cid] = []
+            aliases = defaultdict(list)
+            for row in con.execute("""
+                SELECT entity_id, term, verdict, match_mode FROM alias
+                WHERE entity_type='char' AND entity_id IN (SELECT value FROM json_each(?))
+                ORDER BY alias_id
+            """, (json.dumps(list(map(str, people))),)):
+                aliases[int(row["entity_id"])].append(row)
+            for aid, cid in terms:
                 t = targets[aid]
                 blocked = {normalize(n) for n in (t.title, t.ip_name, t.name_jp)}
-                terms[aid, cid] = _terms(r, self.store._aliases(con, "char", cid), blocked)
+                terms[aid, cid] = _terms(people[cid], aliases[cid], blocked)
             side = {r[0] for r in con.execute("""
                 SELECT anime_id FROM anime WHERE ip_order IS NULL AND (season=? OR is_ongoing=1)
             """, (season,))}
-        return people, roster, terms, side
+        return people, terms, side
 
     def score_season(self, season: str, *, eval_ts: int | None = None,
                      half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
@@ -82,8 +108,8 @@ class CharacterHeatEngine:
         if eval_ts is None:
             eval_ts = timeutil.ts()
         targets = {t.anime_id: t for t in self.store.character_targets(season)}
-        people, roster, terms, side = self._roster(season, targets)
-        pool = [v for v in self.store.season_videos(season) if v.pubdate <= eval_ts and v.play > 0]
+        people, terms, side = self._roster(season, targets)
+        pool = [v for v in self.store.season_videos(season, eval_ts=eval_ts) if v.play > 0]
         if baseline is None:
             baseline = compute_dynamic_baseline(pool)
         contexts = {aid: {normalize(k) for k in (*t.search_terms, t.title, t.ip_name, t.name_jp)} - {""}
@@ -92,7 +118,9 @@ class CharacterHeatEngine:
         specific = {aid: contexts[aid] - {normalize(targets[aid].ip_name), "剧场版", "电影", "外传"}
                     for aid in side if aid in targets}
         videos = defaultdict(list)
-        for v in pool:
+        candidates = _candidates(pool, terms)
+        for i in sorted(candidates):
+            v = pool[i]
             title = normalize(v.title)
             tags = {normalize(k) for k in v.tags}
 
@@ -107,14 +135,13 @@ class CharacterHeatEngine:
             context = explicit | {aid for aid, keys in contexts.items() if contains(keys)}
             side_ips = {targets[aid].ip_id for aid in explicit}
             hits = set()
-            for aid, ids in roster.items():
+            for (aid, cid), standalone in candidates[i].items():
                 if context and aid not in context:
                     continue
                 if targets[aid].ip_id in side_ips and aid not in explicit:
                     continue
-                for cid in ids:
-                    if _matches(terms[aid, cid], title, tags, aid in context):
-                        hits.add(cid)
+                if standalone or aid in context:
+                    hits.add(cid)
             if hits:
                 shared = replace(v, split=1 / sqrt(len(hits)))
                 for cid in hits:

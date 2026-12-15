@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import sys
 import urllib.request
 
+from backend.db_v2.v2_schema import open_v2
 from backend.lib.db import ANIME_DB
-from maint._run import OUT_DIR, alias_shares, run_season, videos_of
+from maint._run import OUT_DIR, run_season
 
 SHARE_RISK = 0.3            # 别名热度占比达到这个就列出来（低于 30% 的不列）
 COLD_VOTES = 2000           # 评分人数低于这个算冷番
@@ -36,48 +36,50 @@ def _bgm_mains(bgm_id: int) -> list[dict]:
 
 def check(label: str) -> list[str]:
     run = run_season(label)
-    db = sqlite3.connect(f"file:{ANIME_DB}?mode=ro", uri=True)   # 整个体检共用一个只读连接
+    with open_v2(ANIME_DB, readonly=True) as db:
+        return _check_season(db, run, label)
+
+
+def _check_season(db, run, label):
     lines = [f"季度体检 {label}"]
 
-    anime_score = {}
-    for name, info in run.board.animes:
-        bid = (run.board.catalog.get(name) or {}).get("bgm_id")
-        anime_score[bid] = (name, float(info["score"]))
-
+    anime, chars, shares = run
+    anime_score = {e.anime_id: e for e in anime}
+    titles = dict(db.execute("SELECT anime_id, coalesce(name_cn,name_jp) FROM anime"))
     lines.append("\n【1 别名占比高】")
-    for c in sorted(run.board.chars.values(), key=lambda c: -c.score):
-        others = [a for a in c.aliases if a != c.official_name]
-        if not others or c.score <= 0:
-            continue
-        for alias, share in alias_shares(videos_of(c.weighted_videos), others).items():
+    for c in chars:
+        for alias, share in shares(c).items():
             if share >= SHARE_RISK:
-                lines.append(f"  {c.official_name}《{c.anime_name}》 别名「{alias}」占 {share:.0%}，热度 {c.score/1e4:.0f}万")
+                lines.append(f"  {c.title}《{titles[c.anime_id]}》 别名「{alias}」占 {share:.0%}，热度 {c.score/1e4:.0f}万")
 
     lines.append("\n【2 热度可疑】")
-    for c in sorted(run.board.chars.values(), key=lambda c: -c.score):
+    for c in chars:
         if c.score <= 0:
             continue
-        votes = (db.execute("select coalesce(bgm_votes,0) from anime where bgm_id=?", (c.bgm_id,)).fetchone() or [0])[0]
-        a_name, a_score = anime_score.get(c.bgm_id, ("", 0.0))
-        if a_score and c.score > a_score:
-            lines.append(f"  {c.official_name}《{c.anime_name}》 角色 {c.score/1e4:.0f}万 > 番剧 {a_score/1e4:.0f}万")
+        votes = (db.execute("SELECT bgm_votes FROM anime_metric_snapshot WHERE anime_id=? "
+                            "AND bgm_votes IS NOT NULL ORDER BY captured_at DESC LIMIT 1",
+                            (c.anime_id,)).fetchone() or [0])[0]
+        work = anime_score.get(c.anime_id)
+        if work and work.score and c.score > work.score:
+            lines.append(f"  {c.title}《{work.title}》 角色 {c.score/1e4:.0f}万 > 番剧 {work.score/1e4:.0f}万")
         elif votes < COLD_VOTES and c.score > COLD_HEAT:
-            lines.append(f"  {c.official_name}《{c.anime_name}》 冷番（{votes} 人评分）角色却有 {c.score/1e4:.0f}万")
+            lines.append(f"  {c.title}《{titles[c.anime_id]}》 冷番（{votes} 人评分）角色却有 {c.score/1e4:.0f}万")
 
     lines.append("\n【3 漏了人气角色】")
-    for bid, (a_name, _) in sorted(anime_score.items(), key=lambda x: -x[1][1])[:TOP_ANIME]:
-        if not bid or anime_score[bid][1] < MIN_ANIME_HEAT:
+    for work in anime[:TOP_ANIME]:
+        bid, a_name = work.bgm_id, work.title
+        if not bid or work.score < MIN_ANIME_HEAT:
             continue
-        linked = {r[0] for r in db.execute("select bgm_char_id from appearance where bgm_id=?", (bid,))}
+        linked = {r[0] for r in db.execute("SELECT bgm_char_id FROM appearance JOIN character USING(char_id) "
+                                           "WHERE anime_id=?", (work.anime_id,))}
         for ch in _bgm_mains(bid):
             row = db.execute("select name_cn, gender from character where bgm_char_id=?", (ch["id"],)).fetchone()
             if row is None:
                 lines.append(f"  《{a_name}》 {ch['name']}（{ch['id']}）不在库里")
             elif ch["id"] not in linked:
                 lines.append(f"  《{a_name}》 {row[0] or ch['name']}（{ch['id']}）在库里但没挂这部番的出场")
-            elif not row[1]:
+            elif row[1] == "U":
                 lines.append(f"  《{a_name}》 {row[0] or ch['name']}（{ch['id']}）没有性别")
-    db.close()
     return lines
 
 

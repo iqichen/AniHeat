@@ -1,5 +1,6 @@
 """单库集成验证。仅使用 tmp_path，关闭后台调度和网络请求。"""
 import asyncio
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from backend.db_v2 import kizashi_queries
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.heat import AliasResolver, HeatStore
-from backend.heat.models import BoardResult, ScoredEntry
+from backend.heat.models import BoardResult, ScoredEntry, TopVideoEvidence
 from backend.heat_index.repository import HeatIndexRepository
 from backend.lib import db
 from backend.version import DB_SCHEMA_VERSION, HEAT_ALGO
@@ -105,3 +106,46 @@ def test_alias_board_and_web(catalog, monkeypatch):
         curves = web.get("/api/curve/list?year=2026&q=701").json()
         assert curves["total"] == 1 and curves["items"][0]["animeId"] == 7
         assert web.get("/api/curve/windows").json()["items"][0]["nameCn"] == "星海"
+
+
+def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
+    with open_v2(catalog) as con:
+        con.execute("INSERT INTO character(char_id,name_cn,gender) VALUES (7,'小海','M')")
+        indexes = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        assert "ix_video_pool_pubdate" in indexes
+        assert not indexes.intersection({"ix_alias_entity", "ix_metric_time"})
+
+    store = HeatStore(catalog)
+    index = HeatIndexRepository(db_path=catalog)
+    monkeypatch.setattr(repo, "anime_db", catalog)
+    monkeypatch.setattr(repo, "index_db", catalog)
+    runs = {}
+    for period, score in (("seasonal", 90), ("weekly", 7)):
+        def entry(title, cid=None):
+            video = TopVideoEvidence(period + title, title, "UP", 1, 100, 1, score, 1)
+            return ScoredEntry(7, 701, "ip:z", title, score, 1, 1., 1, 1, char_id=cid, top_videos=(video,))
+
+        result = BoardResult("2026-07", period, "2026-09-01", score, HEAT_ALGO, [entry("星海")], {}, {})
+        male, female = entry("小海", 7), entry("小星", 4)
+        runs[period] = store.publish_board(result, males=[male], females=[female])
+        with pytest.raises(ValueError, match="char_id"):
+            store.publish_board(result, males=[male], females=[replace(female, char_id=None)])
+        boards = index.get_boards("2026-07", period)
+        for kind, title in (("anime", "星海"), ("male", "小海"), ("female", "小星")):
+            row, = boards[kind]
+            assert row["board_id"] == runs[period]
+            assert row["top_videos"][0]["bvid"] == period + title
+
+    with TestClient(create_app(enable_background=False)) as web:
+        for period, rid in runs.items():
+            for kind in ("anime", "male", "female"):
+                response = web.get("/api/heat/board", params=dict(season="2026-07", type=kind, period=period))
+                assert response.status_code == 200, response.text
+                data = response.json()
+                assert data["boardId"] == rid
+                assert data["rows"][0]["topVideos"][0]["runId"] == rid
+
+    store.publish_board(replace(result, period_type="seasonal"))
+    assert index.get_board("2026-07", "male")["rows"] == []
+    assert index.get_board("2026-07", "female")["rows"] == []
+    assert index.get_board("2026-07", "male", "weekly")["board_id"] == runs["weekly"]

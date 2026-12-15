@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 
+from backend.db_v2.v2_schema import open_v2
 from backend.version import DB_SCHEMA_VERSION
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 项目根目录
@@ -44,45 +45,15 @@ def is_v2(con: sqlite3.Connection) -> bool:
     return row is not None and str(row[0]) == str(DB_SCHEMA_VERSION)
 
 
-def _attach_v2_compat(con: sqlite3.Connection, anime_path: str) -> None:
-    """旧双库过渡格式（有 sequel_label 无 model_train），自动挂载 heat_index 并建 TEMP VIEW 兼容旧只读 SQL。"""
-    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-    if "sequel_label" not in tables or "model_train" in tables:
-        return
-    idx = os.environ.get("ANIHEAT_INDEX_DB")
-    if not idx or not os.path.isfile(idx):
-        folder = os.path.dirname(os.path.abspath(anime_path))
-        base = os.path.basename(anime_path)
-        cand = "heat_index_v2.db" if "v2" in base else "heat_index.db"
-        idx = os.path.join(folder, cand)
-    if not os.path.isfile(idx):
-        return
-    from pathlib import Path
-    from backend.db_v2.schema import _views, ro_uri
-    con.execute("ATTACH DATABASE ? AS hist", (ro_uri(Path(idx)),))
-    _views(con)
-    con.execute("CREATE TEMP VIEW ip AS SELECT * FROM ip_compat")
-    con.execute("CREATE TEMP VIEW anime AS SELECT * FROM anime_compat")
-
-
 @contextlib.contextmanager
-def read_only(path: str = ANIME_DB, timeout: float = 30, rows: bool = False) -> Iterator[sqlite3.Connection]:
+def read_only(path: str = ANIME_DB, timeout: float = 5, rows: bool = False) -> Iterator[sqlite3.Connection]:
     """只读连接。rows=True 时结果行可按列名取（sqlite3.Row）。库文件不在时抛 FileNotFoundError。"""
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=timeout)
-    try:
-        if is_v2(con):
-            con.execute("PRAGMA foreign_keys = ON")
-        else:
-            _attach_v2_compat(con, path)
-        if rows:
-            con.row_factory = sqlite3.Row
+    with open_v2(path, readonly=True, timeout=timeout) as con:
+        if not rows:
+            con.row_factory = None
         yield con
-    finally:
-        con.close()
-
-
 
 
 def query(sql: str, args: tuple = (), path: str = ANIME_DB, rows: bool = True) -> list:
@@ -96,6 +67,9 @@ def query(sql: str, args: tuple = (), path: str = ANIME_DB, rows: bool = True) -
 
 # ===== web.db：网站运行数据（监控事件、访问统计原始行、按北京时间的日计数）
 WEB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS heat_force_cooldown (
+  ip_id TEXT PRIMARY KEY, next_allowed INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS event (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   time TEXT NOT NULL,          -- 北京时间 ISO
@@ -143,11 +117,13 @@ CREATE TABLE IF NOT EXISTS daily (
 _web_ready = False
 
 
-def web(timeout: float = 10) -> sqlite3.Connection:
+def web(timeout: float = 5) -> sqlite3.Connection:
     """web.db 读写连接（autocommit）；第一次用时建表。调用方自己 close。"""
     global _web_ready
     os.makedirs(os.path.dirname(WEB_DB), exist_ok=True)
     con = sqlite3.connect(WEB_DB, timeout=timeout, isolation_level=None)
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
     if not _web_ready:
         con.executescript(WEB_SCHEMA)
         _refresh_admin(con)

@@ -10,6 +10,7 @@ from itertools import product
 import pandas as pd
 from joblib import Parallel, cpu_count, parallel_config
 
+from backend.lib.db import ANIME_DB
 from . import lab
 
 
@@ -122,7 +123,7 @@ def select(report, folds, targets, pool):
 def evaluate(df, raw, today, args):
     folds, targets, meta = lab.make_splits(df, raw, today, args)
     report = dict(as_of=str(today.date()), n=len(df), seed=0, alpha=lab.legacy.ALPHA,
-                  anime_db=str(args.anime_db), index_db=str(args.index_db),
+                  anime_db=str(args.anime_db),
                   protocol=lab.PROTOCOL, selection=lab.RULE, splits=meta)
     with parallel_config(backend="loky", n_jobs=args.jobs, inner_max_num_threads=1):
         with Parallel() as pool:
@@ -142,8 +143,7 @@ def save(report):
 def main(argv=None):
     warnings.filterwarnings("ignore", category=FutureWarning)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--anime-db", default="data/anime.db")
-    parser.add_argument("--index-db", default="data/heat_index.db")
+    parser.add_argument("--anime-db", default=ANIME_DB)
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     parser.add_argument("--promote", action="store_true")
@@ -154,7 +154,7 @@ def main(argv=None):
     if not args.jobs:
         parser.error("--jobs 不能为 0")
     today = pd.Timestamp(args.as_of)
-    df = lab.cure.load_data(args.anime_db, args.index_db, today)
+    df = lab.cure.load_data(args.anime_db, today)
     raw = lab.raw_features(df, args, today)
     report = evaluate(df, raw, today, args)
     save(report)

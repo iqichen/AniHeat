@@ -16,6 +16,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from backend.db_v2.v2_schema import open_v2  # noqa: E402
 from backend.lib.db import ANIME_DB  # noqa: E402
 from backend.lib import timeutil  # noqa: E402
 
@@ -156,6 +157,8 @@ def now_iso():
 
 def connect():
     con = sqlite3.connect(ANIME_DB)
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA busy_timeout=5000")
     con.row_factory = sqlite3.Row
     return con
 
@@ -179,10 +182,8 @@ def backup(tag: str) -> Path:
     while dst.exists():   # 同一秒连续两次写库，别覆盖前一份
         dst = BACKUP_DIR / f"anime_{tag}_{timeutil.stamp()}_{n}.db"
         n += 1
-    src = sqlite3.connect(ANIME_DB)
-    out = sqlite3.connect(dst)
-    src.backup(out)
-    out.close(), src.close()
+    with open_v2(ANIME_DB, readonly=True) as src, open_v2(dst) as out:
+        src.backup(out)
     if marker is not None:
         marker.write_text(str(dst), encoding="utf-8")
     olds = sorted(BACKUP_DIR.glob("anime_*.db"), key=lambda p: p.stat().st_mtime, reverse=True)

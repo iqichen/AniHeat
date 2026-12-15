@@ -3,7 +3,7 @@
 
   python -m kizashi.training.legacy_shape      # 在项目目录下跑，写 kizashi/weights/shape.pkl
 
-- 训练集：model_train 去掉 excluded / completed，再去掉完结 2 年后才宣布的番（长尾单独用 build.LATE_SHARE 表示）。
+- 训练集：sequel_label 去掉 excluded / completed，再去掉完结 2 年后才宣布的番（长尾单独用 build.LATE_SHARE 表示）。
 - 拟合时每部番的高度 H = p / F(完结+730 天)，p 取续作模型的概率，所以要先跑 legacy_seq。
 - 似然按周：宣布的番取宣布日 ±3.5 天的质量，没宣布的取到今日还没宣布的概率；完结 bump 权重 q 加先验 logit≈1.1(sd 0.3)。
 """

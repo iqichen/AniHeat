@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from contextlib import closing
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.heat import HeatScheduler, HeatStore
-from backend.lib import common, config, manual_lists
+from backend.lib import common, config, db, manual_lists, timeutil
 from backend.rank.names_db import ban_label
 
+from ..auth import require_admin
 from ..shared import current, fail, record, repo, season_key
 from .anime import add_covers
 
@@ -15,10 +17,10 @@ router = APIRouter(prefix="/api/heat")
 
 
 @router.get("/seasons")
-def seasons():
+def seasons(period: Literal["seasonal", "weekly"] = "seasonal"):
     now = current()
     options = [season_key(s) for s in common.build_season_options()]
-    return dict(seasons=repo.list_seasons(), currentSeason=now,
+    return dict(seasons=repo.list_seasons(period), currentSeason=now,
                 openSeasons=sorted((s for s in options if int(s[:4]) >= config.RANK_OPEN_FROM_YEAR
                                     and s <= now), reverse=True))
 
@@ -35,10 +37,10 @@ def heat_store():
 
 
 def weekly_board(key, limit=50):
-    data = heat_store().get_board(key, period_type="weekly", limit=limit)
+    data = repo.get_board(key, period="weekly")
     if not data:
         fail(404, "weekly_board_not_found", "该季度暂无周榜")
-    rows = [decorate(entry) for entry in data["entries"]]
+    rows = [decorate(entry) for entry in data["rows"][:limit]]
     add_covers(rows)
     return dict(data, entries=rows, rows=rows)
 
@@ -51,21 +53,7 @@ def weekly(season: str = "", limit: int = Query(30, ge=1, le=100)):
 @router.get("/weekly/runs")
 def weekly_runs(season: str = "", limit: int = Query(20, ge=1, le=100)):
     key = season_key(season or current())
-    return dict(season=key, runs=heat_store().list_weekly_runs(key, limit=limit))
-
-
-def enrich_season(key, rows):
-    latest = heat_store().get_board(key, period_type="seasonal", limit=2**31 - 1)
-    if not latest:
-        return
-    entries = latest["entries"]
-    anime = {e["anime_id"]: e for e in entries if e.get("anime_id")}
-    bgm = {e["bgm_id"]: e for e in entries if e.get("bgm_id")}
-    fields = ("top_videos", "up_count", "video_count", "rank_delta", "flags")
-    for row in rows:
-        entry = anime.get(row.get("anime_id")) or bgm.get(row.get("bgm_id"))
-        if entry:
-            row.update({field: entry[field] for field in fields})
+    return dict(season=key, runs=repo.list_weekly_runs(key, limit=limit))
 
 
 @router.get("/board")
@@ -74,31 +62,53 @@ def board(season: str, type: Literal["anime", "male", "female"] = "anime",
     key = season_key(season)
     if type == "anime" and period == "weekly":
         return weekly_board(key)
-    data = repo.get_board(key, type)
+    data = repo.get_board(key, type, period=period)
     if not data:
         fail(404, "board_not_found", "该季度暂无榜单")
-    data.update(rows=[decorate(r) for r in data["rows"]], hasPoster=True,
-                posterUrl=f"/api/poster?season={key}&v={data['board_id']}")
+    data["rows"] = [decorate(r) for r in data["rows"]]
+    data["hasPoster"] = period == "seasonal"
+    if period == "seasonal":
+        data["posterUrl"] = f"/api/poster?season={key}&v={data['board_id']}"
     if type == "anime":
-        enrich_season(key, data["rows"])
         add_covers(data["rows"])
     return data
 
 
 @router.get("/trend")
-def trend(ipId: str = "", charId: int | None = Query(None, gt=0, lt=2**63)):
+def trend(ipId: str = "", charId: int | None = Query(None, gt=0, lt=2**63),
+          period: Literal["seasonal", "weekly"] = "seasonal"):
     if bool(ipId.strip()) == (charId is not None):
         fail(400, "invalid_target", "请指定一个 IP 或角色")
-    rows = repo.get_ip_history(ipId.strip()) if ipId.strip() else repo.get_char_history(charId)
+    rows = repo.get_ip_history(ipId.strip(), period) if ipId.strip() else repo.get_char_history(charId, period)
     items = [record(r) for r in rows]
     if ipId.strip():
         add_covers(items)
     return dict(ipId=ipId or None, charId=charId, rows=items)
 
 
+def _reserve_refresh(ip_id: str):
+    # web.db 的条件写入跨请求和进程互斥，在发起网络请求前占用冷却窗口。
+    now = timeutil.ts()
+    with closing(db.web()) as con:
+        changed = con.execute("""
+            INSERT INTO heat_force_cooldown(ip_id,next_allowed) VALUES(?,?)
+            ON CONFLICT(ip_id) DO UPDATE SET next_allowed=excluded.next_allowed
+            WHERE heat_force_cooldown.next_allowed <= ?
+        """, (ip_id, now + 600, now)).rowcount
+    if not changed:
+        fail(429, "heat_cooldown", "同一 IP 每 10 分钟只能强制刷新一次")
+
+
 @router.get("")
 async def live_heat(request: Request, anime_id: int | None = None, bgm_id: str = "",
                     ip_id: str = "", force: bool = False):
+    if force:
+        try:
+            require_admin(request)
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                fail(403, "forbidden", "未启用管理员强制刷新")
+            raise
     ip_id = ip_id.strip()
     if not (ip_id or anime_id or bgm_id):
         fail(400, "invalid_target", "请指定番剧或 IP")
@@ -108,6 +118,12 @@ async def live_heat(request: Request, anime_id: int | None = None, bgm_id: str =
         fail(400, "invalid_target", "番剧编号无效")
     scheduler = request.app.state.heat_scheduler
     target = dict(anime_id=anime_id, bgm_id=int(bgm_id) if bgm_id else None, ip_id=ip_id)
+    if force:
+        by = "ip_id" if ip_id else "anime_id" if anime_id else "bgm_id"
+        resolved = heat_store().load_ip_target(target[by], by=by)
+        if not resolved:
+            fail(404, "heat_not_found", "找不到该番剧或 IP")
+        _reserve_refresh(resolved.ip_id)
     try:
         if scheduler is None:
             return await HeatScheduler(store=heat_store()).lookup_ip_heat(**target, cache_only=True)

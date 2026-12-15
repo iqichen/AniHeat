@@ -1,7 +1,7 @@
-"""跑榜从 anime.db 读的名字：IP 中文名和别名（ip.name_cn / aliases，日文名不参与搜索；番剧表不存别名，用户定）、角色中文名和别名（character）、出场（appearance，跑榜角色池的唯一来源，见 lead_cast）。
+"""跑榜从 anime.db 读的名字：IP 中文名和别名（ip.name_cn / alias，日文名不参与搜索；番剧表不存别名，用户定）、角色中文名和别名（character）、出场（appearance，跑榜角色池的唯一来源，见 lead_cast）。
 
 官名拿去搜、写进屏蔽池时按分隔符只留前面一截（common.split_char_family_name）。别名不切。库里的主名可以仍是全名。
-共用禁用池同组的各季中文名、IP 中文名和 ip.aliases 也进屏蔽（season_work_names）。只扩屏蔽，搜索名不合并。
+共用禁用池同组的各季中文名、IP 中文名和 IP 别名 也进屏蔽（season_work_names）。只扩屏蔽，搜索名不合并。
 挖别名另有两份只挡挖、不影响搜索的名单：名字分段（season_mining_ban_names），
 以及片段规则（同ip角色简称）用的整段名字和 IP（season_pool_char_names / char_pool_ips）。
 
@@ -10,7 +10,6 @@
 """
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 import threading
@@ -23,26 +22,10 @@ from backend.lib.common import _CHAR_NAME_CUTS, _MIDDLE_DOTS, split_char_family_
 from backend.lib.db import ANIME_DB
 
 DB = Path(ANIME_DB)
-GENDER = {"female": "女", "male": "男"}
+GENDER = {"F": "女", "M": "男"}
 
 _mu = threading.Lock()
 _cache: dict = {"mtime": None}
-
-
-def _alias_list(raw) -> list:
-    """character.aliases / ip.aliases：JSON 数组。有几条库存的是纯文本，照单收成一项，别让整库读失败。"""
-    if not raw:
-        return []
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        text = str(raw).strip()
-        return [text] if text else []
-    if isinstance(data, list):
-        return [str(item).strip() for item in data if str(item).strip()]
-    if isinstance(data, str) and data.strip():
-        return [data.strip()]
-    return []
 
 
 def _load() -> dict:
@@ -56,23 +39,30 @@ def _load() -> dict:
             return _cache
         data = {"chars": {}, "apps": {}, "ip_of": {}, "ips": {}, "titles": {}, "restricted_anime": set()}
         try:
-            con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
-            try:
+            with db.read_only(DB) as con:
+                aliases = {}
+                for kind, key, term in con.execute(
+                        "SELECT entity_type, entity_id, term FROM alias WHERE verdict='allow' ORDER BY alias_id"):
+                    aliases.setdefault((kind, key), []).append(term)
                 for bid, ip, order, title in con.execute("select bgm_id, ip_id, ip_order, name_cn from anime where bgm_id is not null"):
                     data["ip_of"][int(bid)] = ip
                     data["titles"][int(bid)] = str(title or "").strip()
                     if order is None or ip in restricted_ips:   # 受限番剧，见 rank/restricted_anime.py
                         data["restricted_anime"].add(int(bid))
-                for ip, n, nj, al in con.execute("select ip_id, name_cn, name_jp, aliases from ip"):
-                    data["ips"][ip] = {"name_cn": n, "name_jp": nj, "aliases": _alias_list(al)}
-                for cid, ip, n, nj, g, al in con.execute(
-                        "select bgm_char_id, ip_id, name_cn, name_jp, gender, aliases from character"):
-                    data["chars"][int(cid)] = {"ip_id": ip, "name_cn": n, "name_jp": nj, "gender": GENDER.get(g or ""),
-                                               "aliases": _alias_list(al)}
-                for cid, bid, role in con.execute("select bgm_char_id, bgm_id, role from appearance"):
-                    data["apps"].setdefault(int(bid), []).append((int(cid), role))
-            finally:
-                con.close()
+                for ip, n, nj in con.execute("SELECT ip_id, name_cn, name_jp FROM ip"):
+                    data["ips"][ip] = {"name_cn": n, "name_jp": nj, "aliases": aliases.get(("ip", ip), [])}
+                for key, cid, ip, n, nj, g in con.execute("""
+                    SELECT char_id, bgm_char_id, ip_id, name_cn, name_jp, gender
+                    FROM character WHERE bgm_char_id IS NOT NULL AND status='active'
+                """):
+                    data["chars"][cid] = {"ip_id": ip, "name_cn": n, "name_jp": nj, "gender": GENDER.get(g),
+                                          "aliases": aliases.get(("char", str(key)), [])}
+                for cid, bid, role in con.execute("""
+                    SELECT bgm_char_id, bgm_id, bgm_relation FROM appearance
+                    JOIN anime USING(anime_id) JOIN character USING(char_id)
+                    WHERE bgm_char_id IS NOT NULL AND bgm_id IS NOT NULL AND character.status='active'
+                """):
+                    data["apps"].setdefault(bid, []).append((cid, role))
         except sqlite3.Error:
             data = {"chars": {}, "apps": {}, "ip_of": {}, "ips": {}, "titles": {}, "restricted_anime": set()}
         _cache.clear()
@@ -225,7 +215,7 @@ def season_cast(bids) -> dict[str, tuple[str, ...]]:
 def season_work_names(bids) -> list[str]:
     """这一季各番所属 IP，以及共用禁用池同组 IP 的番剧官名和别名。
 
-    官名含各季条目的中文名和 IP 中文名，别名是 ip.aliases。只扩屏蔽，搜索名不合并。
+    官名含各季条目的中文名和 IP 中文名，别名是 IP 别名。只扩屏蔽，搜索名不合并。
     """
     data = _load()
     clean = [bid for raw in bids if (bid := _bid(raw))]
@@ -253,7 +243,7 @@ def season_work_names(bids) -> list[str]:
 
 
 def ip_cn_and_aliases(bid: int | None) -> tuple[str, list[str]]:
-    """(ip.name_cn, ip.aliases)。日文名不返回：不展示、也不拿去搜索。没有 IP 时 ("", [])。"""
+    """(ip.name_cn, IP 别名)。日文名不返回：不展示、也不拿去搜索。没有 IP 时 ("", [])。"""
     bid = _bid(bid)
     if not bid:
         return "", []
@@ -274,7 +264,7 @@ def ip_cn_and_aliases(bid: int | None) -> tuple[str, list[str]]:
 
 
 def ip_search_names(bid: int | None) -> list[str]:
-    """搜索用的 IP 名（热度榜、单番热度都按 IP 搜，不按单季番名）：[ip.name_cn, *ip.aliases]，去空去重。
+    """搜索用的 IP 名（热度榜、单番热度都按 IP 搜，不按单季番名）：[ip.name_cn, *IP 别名]，去空去重。
     不含 name_jp。没有 IP 或中文名、别名都空时返回空，调用方退回番名。"""
     cn, aliases = ip_cn_and_aliases(bid)
     return ([cn] if cn else []) + aliases

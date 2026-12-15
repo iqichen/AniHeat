@@ -1,11 +1,21 @@
-"""AniHeat 单库 V2。独立于双库兼容层和线上初始化流程。"""
+"""AniHeat 单库 V2。"""
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 SCHEMA_VERSION = 2
+
+
+def season_key(value: str) -> str:
+    """库内用 YYYY-MM，兼容目录中的中文季度和文件名格式。"""
+    match = re.fullmatch(r"(\d{4})(?:[-_/]|年)(0?[147]|10)月?", str(value).strip())
+    if match:
+        return f"{match[1]}-{int(match[2]):02d}"
+    return value
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -57,7 +67,7 @@ CREATE TABLE IF NOT EXISTS alias (
     match_mode TEXT NOT NULL DEFAULT 'exact' CHECK(match_mode IN ('exact','bare_ok','persona')),
     updated_at TEXT, UNIQUE(entity_type, entity_id, term_norm, verdict)
 );
-CREATE INDEX IF NOT EXISTS ix_alias_entity ON alias(entity_type, entity_id);
+DROP INDEX IF EXISTS ix_alias_entity;
 CREATE INDEX IF NOT EXISTS ix_alias_norm ON alias(term_norm);
 CREATE TABLE IF NOT EXISTS producer (
     producer_id INTEGER PRIMARY KEY AUTOINCREMENT, mal_producer_id INTEGER UNIQUE,
@@ -138,6 +148,7 @@ CREATE TABLE IF NOT EXISTS ranking_top_video (
     contribution REAL NOT NULL, contrib_pct REAL NOT NULL,
     PRIMARY KEY(run_id, entity_type, entity_id, position)
 );
+CREATE INDEX IF NOT EXISTS ix_video_pool_pubdate ON video_pool(pubdate);
 CREATE INDEX IF NOT EXISTS ix_video_season ON video_pool(last_season);
 CREATE INDEX IF NOT EXISTS ix_run_season ON ranking_run(season, period_type, is_current);
 CREATE INDEX IF NOT EXISTS ix_entry_rank ON ranking_entry(run_id, entity_type, rank);
@@ -151,7 +162,7 @@ CREATE TABLE IF NOT EXISTS anime_metric_snapshot (
     anilist_favourites INTEGER, quality TEXT NOT NULL, batch_id TEXT,
     PRIMARY KEY(anime_id, captured_at, source)
 );
-CREATE INDEX IF NOT EXISTS ix_metric_time ON anime_metric_snapshot(anime_id, captured_at DESC);
+DROP INDEX IF EXISTS ix_metric_time;
 CREATE TABLE IF NOT EXISTS ip_metric_snapshot (
     ip_id TEXT NOT NULL REFERENCES ip(ip_id), captured_at TEXT NOT NULL,
     source TEXT NOT NULL, bili_heat INTEGER, pixiv_illusts INTEGER, pixiv_query TEXT,
@@ -177,12 +188,13 @@ CREATE INDEX IF NOT EXISTS ix_curve_window ON curve_snapshot(as_of, model_versio
 
 
 @contextmanager
-def open_v2(path, readonly=False):
+def open_v2(path, readonly=False, *, timeout=5):
     """只读连接不建库、不切换日志模式；写连接正常退出时提交。"""
     uri = Path(path).resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rwc")
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
+        db.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)}")
         if not readonly:
             db.execute("PRAGMA journal_mode = WAL")
         with db:

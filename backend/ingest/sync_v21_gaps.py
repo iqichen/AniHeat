@@ -12,8 +12,10 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
-import sqlite3
 from pathlib import Path
+
+from backend.db_v2.v2_schema import open_v2
+from backend.lib.db import ANIME_DB
 
 ROOT = Path(__file__).resolve().parents[2]
 GAPS_PATH = ROOT / "cache" / "reports" / "audit_2016_2026_gaps.json"
@@ -35,7 +37,7 @@ def _season_str(sd: dict, eps: int | None = None) -> tuple[str | None, str | Non
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--anime-db", default="data/anime.db")
+    p.add_argument("--anime-db", default=ANIME_DB)
     p.add_argument("--include-non-jp-game-ip", action="store_true",
                    help="Set in_kizashi=1 for CN/KR mobile game IPs adapted in Japan (Arknights, Blue Archive, Azur Lane, etc.)")
     args = p.parse_args(argv)
@@ -44,14 +46,13 @@ def main(argv=None):
     ver = json.loads(VER_PATH.read_text(encoding="utf-8"))
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    con = sqlite3.connect(args.anime_db)
-    con.row_factory = sqlite3.Row
-    cols = {r[1] for r in con.execute("PRAGMA table_info(anime)")}
-    if "in_kizashi" not in cols:
-        raise RuntimeError("请先运行: python -m backend.db_v2.upgrade_v21 --anime-db data/anime.db")
+    with open_v2(args.anime_db) as con:
+        con.execute("BEGIN IMMEDIATE")
+        _insert_gaps(con, args, gaps, ver, now)
 
+
+def _insert_gaps(con, args, gaps, ver, now):
     existing_mal = {int(r[0]) for r in con.execute("SELECT mal_id FROM anime WHERE mal_id IS NOT NULL")}
-    next_aid = (con.execute("SELECT MAX(anime_id) FROM anime").fetchone()[0] or 0) + 1
     inserted, skipped = 0, 0
 
     for item in ver:
@@ -73,35 +74,35 @@ def main(argv=None):
         ip_id = f"mal_{mal_id}"
 
         con.execute(
-            "INSERT OR IGNORE INTO ip (ip_id, name_cn, name_jp, aliases, source_type, updated_at) VALUES (?, ?, ?, '[]', NULL, ?)",
+            "INSERT OR IGNORE INTO ip (ip_id, name_cn, name_jp, source_type, updated_at) VALUES (?, ?, ?, NULL, ?)",
             (ip_id, name_jp, name_jp, now),
         )
-        con.execute(
+        cursor = con.execute(
             """INSERT INTO anime (
-                anime_id, bgm_id, ip_id, ip_order, mal_id, anilist_id,
+                ip_id, ip_order, mal_id, anilist_id,
                 name_cn, name_jp, name_en, season, start_date, end_date, episodes, type,
                 story_open, in_kizashi, exclude_reason, updated_at
-            ) VALUES (?, NULL, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TV', ?, ?, ?, ?)""",
+            ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TV', ?, ?, ?, ?)""",
             (
-                next_aid, ip_id, mal_id, g.get("id"),
+                ip_id, mal_id, g.get("id"),
                 name_jp, name_jp, name_en, season, start_date, end_date, eps,
                 item.get("story_open"), in_kiz, reason, now,
             ),
         )
         status = "sequel" if item.get("announced") else ("excluded" if not in_kiz else "unannounced")
         con.execute(
-            """INSERT INTO sequel_label (anime_id, bgm_id, status, s2_announce_date, exclusion_reason, updated_at)
-               VALUES (?, NULL, ?, ?, ?, ?)""",
-            (next_aid, status, item.get("s2_announce_date"), reason, now),
+            """INSERT INTO sequel_label (anime_id, status, s2_announce_date, exclusion_reason, updated_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (cursor.lastrowid, status, item.get("s2_announce_date"), reason, now),
         )
-        next_aid += 1
+        existing_mal.add(mal_id)
         inserted += 1
 
     con.commit()
     print(f"Inserted {inserted} gap shows into {args.anime_db} (skipped {skipped} already present).")
-    print("Current in_kizashi summary:", con.execute(
+    print("Current in_kizashi summary:", [tuple(row) for row in con.execute(
         "SELECT in_kizashi, exclude_reason, COUNT(*) FROM anime GROUP BY in_kizashi, exclude_reason ORDER BY in_kizashi DESC, COUNT(*) DESC"
-    ).fetchall())
+    )])
 
 
 if __name__ == "__main__":

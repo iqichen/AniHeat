@@ -13,6 +13,8 @@ import warnings
 from datetime import date
 from pathlib import Path
 
+from backend.lib.db import ANIME_DB
+
 import numpy as np
 import pandas as pd
 from joblib import Parallel, cpu_count, parallel_config
@@ -88,8 +90,7 @@ def main(argv=None):
     p.add_argument("--add", default="")
     p.add_argument("--drop", default="")
     p.add_argument("--as-of", type=date.fromisoformat, default=date(2026, 12, 15))
-    p.add_argument("--anime-db", default="data/anime.db")
-    p.add_argument("--index-db", default="data/heat_index.db")
+    p.add_argument("--anime-db", default=ANIME_DB)
     p.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     p.add_argument("--leave-one-out", action="store_true", help="Run 1-pass leave-one-out drop scan to rank weak features")
     p.add_argument("--promote", action="store_true")
@@ -104,7 +105,7 @@ def main(argv=None):
     cols = [c for c in cols if c not in drops]
 
     today = pd.Timestamp(args.as_of)
-    df = lab.cure.load_data(args.anime_db, args.index_db, today)
+    df = lab.cure.load_data(args.anime_db, today)
     raw = lab.raw_features(df, args, today)
     folds, targets, meta = lab.make_splits(df, raw, today, args)
 

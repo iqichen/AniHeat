@@ -8,15 +8,17 @@ Strict anti-leakage design:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
-import sqlite3
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pandas as pd
 
+from backend.db_v2.v2_schema import open_v2
+from backend.lib.db import ANIME_DB
 from kizashi.training import cure
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,10 +86,11 @@ def _build_prompt(batch: list[dict], mode: str) -> str:
 
 
 def _run_batch(idx: int, batch: list[dict], mode: str, model: str) -> tuple[int, list[dict]]:
-    cache_file = CACHE_DIR / f"{mode}_batch_{idx:03d}.json"
+    prompt = _build_prompt(batch, mode)
+    digest = hashlib.sha256((model + prompt).encode()).hexdigest()[:16]
+    cache_file = CACHE_DIR / f"{mode}_batch_{idx:03d}_{digest}.json"
     if cache_file.exists():
         return idx, json.loads(cache_file.read_text(encoding="utf-8"))
-    prompt = _build_prompt(batch, mode)
     out = _call_grok(prompt, model=model)
     parsed = _extract_json(out)
     valid_ids = {r["anime_id"] for r in batch}
@@ -104,43 +107,31 @@ def _run_batch(idx: int, batch: list[dict], mode: str, model: str) -> tuple[int,
     return idx, cleaned
 
 
-def load_cohort(anime_db: str, index_db: str, as_of: str, mode: str) -> list[dict]:
-    df = cure.load_data(anime_db, index_db, pd.Timestamp(as_of))
+def load_cohort(anime_db: str, as_of: str, mode: str) -> list[dict]:
+    df = cure.load_data(anime_db, pd.Timestamp(as_of))
     if mode == "original":
         sub = df[df["source_type"].fillna("").isin(["原创", "original", "Original"])]
     else:
         sub = df[~df["source_type"].fillna("").isin(["原创", "original", "Original"])]
-    bgm_ids = [int(x) for x in sub["bgm_id"].dropna().tolist()]
-    con = sqlite3.connect(anime_db)
-    con.row_factory = sqlite3.Row
-    rows = []
-    for i in range(0, len(bgm_ids), 500):
-        chunk = bgm_ids[i:i + 500]
-        marks = ",".join("?" for _ in chunk)
-        rows.extend(dict(r) for r in con.execute(
-            f"SELECT anime_id, bgm_id, name_cn, name_jp, season, episodes FROM anime WHERE bgm_id IN ({marks}) ORDER BY anime_id",
-            chunk,
-        ))
-    rows.sort(key=lambda r: r["anime_id"])
-    return rows
+    fields = ["anime_id", "name_cn", "name_jp", "season", "episodes"]
+    return sub.sort_values("anime_id")[fields].to_dict("records")
 
 
 def apply_to_db(anime_db: str, records: list[dict], mode: str) -> int:
-    con = sqlite3.connect(anime_db)
-    updated = 0
-    for rec in records:
-        if mode == "original":
-            con.execute(
-                "UPDATE anime SET story_open=?, is_split_cour=? WHERE anime_id=?",
-                (rec["story_open"], rec["is_split_cour"], rec["anime_id"]),
-            )
-        else:
-            con.execute(
-                "UPDATE anime SET is_split_cour=? WHERE anime_id=?",
-                (rec["is_split_cour"], rec["anime_id"]),
-            )
-        updated += 1
-    con.commit()
+    with open_v2(anime_db) as con:
+        updated = 0
+        for rec in records:
+            if mode == "original":
+                con.execute(
+                    "UPDATE anime SET story_open=?, is_split_cour=? WHERE anime_id=?",
+                    (rec["story_open"], rec["is_split_cour"], rec["anime_id"]),
+                )
+            else:
+                con.execute(
+                    "UPDATE anime SET is_split_cour=? WHERE anime_id=?",
+                    (rec["is_split_cour"], rec["anime_id"]),
+                )
+            updated += 1
     return updated
 
 
@@ -151,13 +142,12 @@ def main():
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--model", default="grok-4.7-medium-fast")
     p.add_argument("--as-of", default="2026-12-15")
-    p.add_argument("--anime-db", default="data/anime.db")
-    p.add_argument("--index-db", default="data/heat_index.db")
+    p.add_argument("--anime-db", default=ANIME_DB)
     args = p.parse_args()
 
     modes = ["original", "non_original"] if args.mode == "all" else [args.mode]
     for mode in modes:
-        cohort = load_cohort(args.anime_db, args.index_db, args.as_of, mode)
+        cohort = load_cohort(args.anime_db, args.as_of, mode)
         batches = [cohort[i:i + args.batch_size] for i in range(0, len(cohort), args.batch_size)]
         print(f"[{mode}] cohort={len(cohort)} batches={len(batches)} workers={args.workers}", flush=True)
         all_recs = []

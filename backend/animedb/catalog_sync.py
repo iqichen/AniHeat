@@ -9,7 +9,11 @@ from backend.lib.db import ANIME_DB as DB_PATH
 
 MOVIE_TYPES = ("剧场版", "movie")
 
-_SELECT = """select a.bgm_id, a.ip_id, a.name_cn, a.name_jp, a.type, a.start_date, a.bgm_votes, a.bgm_score
+_SELECT = """select a.bgm_id, a.ip_id, a.name_cn, a.name_jp, a.type, a.start_date,
+    (SELECT bgm_votes FROM anime_metric_snapshot m WHERE m.anime_id=a.anime_id
+     AND bgm_votes IS NOT NULL ORDER BY captured_at DESC, source LIMIT 1) AS bgm_votes,
+    (SELECT bgm_score FROM anime_metric_snapshot m WHERE m.anime_id=a.anime_id
+     AND bgm_score IS NOT NULL ORDER BY captured_at DESC, source LIMIT 1) AS bgm_score
 from anime a"""
 
 
@@ -79,10 +83,9 @@ def peer_rows_by_bgm(bgm_id: int) -> list[dict]:
     return rows_by_bgm([int(bgm_id)])
 
 
-# ===== heat_store：B站热度按 IP 存（ip.bili_heat / heat_updated_at），同一 IP 的各季共用一个值；
+# ===== heat_store：B站热度按 IP 存（ip_metric_snapshot），同一 IP 的各季共用一个值；
 # 时间窗从这个 IP 最早一部开播到现在（不设 120 天上限）。库外的番不存。
 import os
-import sqlite3
 
 from backend.lib import timeutil
 
@@ -95,7 +98,7 @@ def ip_heat_target(bgm_id: int) -> dict | None:
         return None
     ip_id = rows[0][0]
     today = timeutil.today_str()
-    seasons = _query("select bgm_id, start_date from anime where ip_id=? order by start_date", (ip_id,))
+    seasons = _query("select bgm_id, start_date from anime where ip_id=? and bgm_id is not null order by start_date", (ip_id,))
     aired = [(int(b), str(d)[:10]) for b, d in seasons if d and str(d)[:10] <= today]
     if not aired:
         return None
@@ -105,7 +108,7 @@ def ip_heat_target(bgm_id: int) -> dict | None:
 
 
 def ip_bgm_ids(ip_id: str) -> list[int]:
-    return [int(r[0]) for r in _query("select bgm_id from anime where ip_id=?", (ip_id,))]
+    return [int(r[0]) for r in _query("select bgm_id from anime where ip_id=? and bgm_id is not null", (ip_id,))]
 
 
 def _every_season_banned(ip_id: str) -> bool:

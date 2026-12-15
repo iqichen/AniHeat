@@ -5,10 +5,10 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import astuple, replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
-from backend.heat_index.schema import season_key
+from backend.db_v2.v2_schema import season_key
 from backend.lib import db, timeutil
 
 from .models import AliasProfile, AnimeTarget, BoardResult, ScoredEntry, VideoRecord
@@ -18,11 +18,6 @@ from .scoring import derive_search_terms, extract_movie_signals, normalize
 
 def _json(value) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
-
-
-def _decode(row) -> dict:
-    return {k.removesuffix("_json"): json.loads(v) if k.endswith("_json") else v
-            for k, v in dict(row).items()}
 
 
 def _date(value) -> str | None:
@@ -93,12 +88,16 @@ class HeatStore:
     def character_targets(self, season: str) -> list[AnimeTarget]:
         return self._targets("a.season=? OR a.is_ongoing=1", (season_key(season),))
 
-    def season_videos(self, season: str) -> list[VideoRecord]:
+    def season_videos(self, season: str, eval_ts: int | None = None) -> list[VideoRecord]:
+        start = date.fromisoformat(season_key(season) + "-01") - timedelta(days=180)
+        lower = int(timeutil.day_start(start).timestamp())
+        upper = timeutil.ts() if eval_ts is None else eval_ts
         with read_only(self.db_path) as con:
             return [VideoRecord(r["bvid"], r["mid"], r["author"], r["title"],
                                 tuple(json.loads(r["tags_json"])), r["pubdate"], r["play"],
                                 r["likes"], r["favorites"], r["danmaku"], r["reply"], r["duration"])
-                    for r in con.execute("SELECT * FROM video_pool WHERE last_season=?", (season_key(season),))]
+                    for r in con.execute("SELECT * FROM video_pool WHERE pubdate BETWEEN ? AND ?",
+                                         (lower, upper))]
 
     def load_ip_target(self, ip_id_or_anime_id: str | int | None, *,
                        by: str | None = None) -> AnimeTarget | None:
@@ -163,7 +162,8 @@ class HeatStore:
             """, ((v.bvid, v.mid, v.author, v.title, _json(v.tags), v.pubdate, v.play, v.like,
                    v.favorites, v.danmaku, v.reply, v.duration, season, now) for v in videos)).rowcount
 
-    def publish_board(self, result: BoardResult) -> int:
+    def publish_board(self, result: BoardResult, males: Sequence[ScoredEntry] | None = None,
+                      females: Sequence[ScoredEntry] | None = None) -> int:
         season, period = result.season, result.period_type
         key = season
         if period == "weekly":
@@ -179,30 +179,14 @@ class HeatStore:
                 SELECT entity_id,rank,score FROM ranking_entry JOIN ranking_run USING(run_id)
                 WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft' AND entity_type='anime'
             """, (season, period))}
-            old_run = con.execute("""
+            con.execute("""
                 UPDATE ranking_run SET is_current=0 WHERE season=? AND period_type=? AND is_current=1
-                RETURNING run_id, status
-            """, (season, period)).fetchone()
+            """, (season, period))
             run = con.execute("""
                 INSERT INTO ranking_run(season,period_type,period_key,as_of,half_days,algorithm_version,
                                         baseline_json,stats_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)
             """, (season, period, key, result.as_of, result.half_days, result.algorithm_version,
                   _json(result.baseline), _json(result.stats), now)).lastrowid
-            if period == "seasonal" and old_run and old_run["status"] != "draft":
-                # 本引擎只重算番榜，季榜换版时保留同季角色与证据。
-                con.execute("""
-                    INSERT INTO ranking_entry(run_id,entity_type,entity_id,anime_id,char_id,ip_id,
-                        title,rank,score,season_pct,video_count,up_count,rank_delta,score_change_pct,flags_json)
-                    SELECT ?,entity_type,entity_id,anime_id,char_id,ip_id,title,rank,score,season_pct,
-                           video_count,up_count,rank_delta,score_change_pct,flags_json
-                    FROM ranking_entry WHERE run_id=? AND entity_type IN ('char_m','char_f')
-                """, (run, old_run["run_id"]))
-                con.execute("""
-                    INSERT INTO ranking_top_video(run_id,entity_type,entity_id,position,bvid,title,
-                        author,mid,play,pubdate,contribution,contrib_pct)
-                    SELECT ?,entity_type,entity_id,position,bvid,title,author,mid,play,pubdate,contribution,contrib_pct
-                    FROM ranking_top_video WHERE run_id=? AND entity_type IN ('char_m','char_f')
-                """, (run, old_run["run_id"]))
             for e in result.entries:
                 old = previous.get(str(e.anime_id))
                 delta = old["rank"] - e.rank if old else None
@@ -214,16 +198,11 @@ class HeatStore:
                     flags.append("RISING")
                 if (delta or 0) >= 5 or (change or 0) >= 50 or (old and not old["score"] and e.score):
                     flags.append("BREAKOUT")
-                con.execute("""
-                    INSERT INTO ranking_entry(run_id,entity_id,anime_id,ip_id,title,rank,score,season_pct,
-                        video_count,up_count,rank_delta,score_change_pct,flags_json)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """, (run, str(e.anime_id), e.anime_id, e.ip_id, e.title, e.rank, e.score, e.season_pct,
-                      e.video_count, e.up_count, delta, change, _json(flags)))
-                con.executemany("""
-                    INSERT INTO ranking_top_video(run_id,entity_id,position,bvid,title,author,mid,
-                        play,pubdate,contribution,contrib_pct) VALUES(?,?,?,?,?,?,?,?,?,?,?)
-                """, ((run, e.anime_id, i, *astuple(v)) for i, v in enumerate(e.top_videos, 1)))
+                self._write_entry(con, run, "anime", replace(
+                    e, rank_delta=delta, score_change_pct=change, flags=tuple(flags)))
+            for kind, entries in (("char_m", males), ("char_f", females)):
+                for e in entries or ():
+                    self._write_entry(con, run, kind, e)
             return run
 
     def publish_char_board(self, run_id: int, males: Sequence[ScoredEntry],
@@ -236,19 +215,24 @@ class HeatStore:
                 for table in ("ranking_top_video", "ranking_entry"):
                     con.execute(f"DELETE FROM {table} WHERE run_id=? AND entity_type=?", (run_id, kind))
                 for e in entries:
-                    if e.char_id is None:
-                        raise ValueError("角色榜缺少 char_id")
-                    con.execute("""
-                        INSERT INTO ranking_entry(run_id,entity_type,entity_id,anime_id,char_id,ip_id,
-                            title,rank,score,season_pct,video_count,up_count,rank_delta,score_change_pct,flags_json)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                    """, (run_id, kind, str(e.char_id), e.anime_id, e.char_id, e.ip_id, e.title,
-                          e.rank, e.score, e.season_pct, e.video_count, e.up_count,
-                          e.rank_delta, e.score_change_pct, _json(e.flags)))
-                    con.executemany("""
-                        INSERT INTO ranking_top_video(run_id,entity_type,entity_id,position,bvid,title,
-                            author,mid,play,pubdate,contribution,contrib_pct) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-                    """, ((run_id, kind, e.char_id, i, *astuple(v)) for i, v in enumerate(e.top_videos, 1)))
+                    self._write_entry(con, run_id, kind, e)
+
+    @staticmethod
+    def _write_entry(con, run_id: int, kind: str, e: ScoredEntry) -> None:
+        entity_id = e.anime_id if kind == "anime" else e.char_id
+        if entity_id is None:
+            raise ValueError("角色榜缺少 char_id")
+        con.execute("""
+            INSERT INTO ranking_entry(run_id,entity_type,entity_id,anime_id,char_id,ip_id,
+                title,rank,score,season_pct,video_count,up_count,rank_delta,score_change_pct,flags_json)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """, (run_id, kind, str(entity_id), e.anime_id, e.char_id, e.ip_id, e.title,
+              e.rank, e.score, e.season_pct, e.video_count, e.up_count,
+              e.rank_delta, e.score_change_pct, _json(e.flags)))
+        con.executemany("""
+            INSERT INTO ranking_top_video(run_id,entity_type,entity_id,position,bvid,title,
+                author,mid,play,pubdate,contribution,contrib_pct) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        """, ((run_id, kind, entity_id, i, *astuple(v)) for i, v in enumerate(e.top_videos, 1)))
 
     def append_ip_heat(self, ip_id: str, heat: int, *, quality: str = "measured",
                        source: str = "bili_v2", batch_id: str | None = None) -> int:
@@ -273,35 +257,6 @@ class HeatStore:
             if not stamp or timeutil.ts() - stamp.timestamp() > max_age_hours * 3600:
                 return None
         return dict(row)
-
-    def get_board(self, season: str, period_type: str = "seasonal", limit: int = 50) -> dict | None:
-        with read_only(self.db_path) as con:
-            row = con.execute("SELECT * FROM ranking_run WHERE season=? AND period_type=? "
-                              "AND is_current=1 AND status<>'draft'",
-                              (season_key(season), period_type)).fetchone()
-            if not row:
-                return None
-            board = _decode(row)
-            entries = {r["entity_id"]: dict(_decode(r), top_videos=[])
-                       for r in con.execute("""
-                           SELECT e.*, a.bgm_id FROM ranking_entry e LEFT JOIN anime a USING(anime_id)
-                           WHERE run_id=? AND entity_type='anime'
-                           ORDER BY rank LIMIT ?
-                       """, (row["run_id"], max(0, limit)))}
-            for v in con.execute("""
-                SELECT * FROM ranking_top_video WHERE run_id=? AND entity_type='anime'
-                ORDER BY entity_id,position
-            """, (row["run_id"],)):
-                if str(v["entity_id"]) in entries:
-                    entries[str(v["entity_id"])]["top_videos"].append(dict(v))
-            return dict(board, entries=list(entries.values()))
-
-    def list_weekly_runs(self, season: str | None = None, limit: int = 20) -> list[dict]:
-        with read_only(self.db_path) as con:
-            return [_decode(r) for r in con.execute("""
-                SELECT * FROM ranking_run WHERE period_type='weekly' AND status<>'draft' AND (? IS NULL OR season=?)
-                ORDER BY as_of DESC,run_id DESC LIMIT ?
-            """, (season, season_key(season) if season else None, max(0, limit)))]
 
     @staticmethod
     def _aliases(con, kind, key):

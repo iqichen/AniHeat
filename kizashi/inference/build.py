@@ -20,7 +20,6 @@ import hashlib
 import json
 import os
 import pickle
-import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -240,16 +239,7 @@ def load_rows(db_path=ANIME_DB):
     from backend.db_v2.kizashi_queries import load_kizashi_inference_rows
 
     with db.read_only(db_path, rows=True) as con:
-        if db.is_v2(con):
-            rows = load_kizashi_inference_rows(con)
-        else:
-            rows = con.execute("""
-                SELECT m.bgm_id, m.mal_id, a.name_jp, a.name_cn, m.s2_announce_date,
-                       m.start_date, m.end_date, m.status
-                FROM model_train m LEFT JOIN anime a ON a.bgm_id=m.bgm_id
-                WHERE m.mal_id IS NOT NULL AND m.start_date IS NOT NULL AND m.end_date IS NOT NULL
-                ORDER BY m.bgm_id
-            """)
+        rows = load_kizashi_inference_rows(con)
         return [_curve_row(r) for r in rows if r["bgm_id"] is not None]
 
 
@@ -259,17 +249,7 @@ def load_train_rows(db_path=ANIME_DB):
     from backend.db_v2.kizashi_queries import load_kizashi_training_rows
 
     with db.read_only(db_path, rows=True) as con:
-        if db.is_v2(con):
-            rows = load_kizashi_training_rows(con)
-        else:
-            rows = con.execute("""
-                SELECT m.bgm_id, m.mal_id, a.name_jp, a.name_cn, m.anime_drive, m.s2_announce_date,
-                       m.mal_members, m.mal_score, m.start_date, m.end_date,
-                       coalesce(m.source_type, i.source_type) AS source_type,
-                       m.studio, m.streaming, m.tags, m.pixiv_illusts, m.status, m.bili_heat
-                FROM model_train m LEFT JOIN ip i ON i.ip_id=m.ip_id
-                LEFT JOIN anime a ON a.bgm_id=m.bgm_id ORDER BY m.bgm_id
-            """)
+        rows = load_kizashi_training_rows(con)
         result = []
         for r in rows:
             if any(r[k] is None for k in ("bgm_id", "mal_id", "start_date", "end_date")):

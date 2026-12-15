@@ -6,12 +6,11 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sqlite3
 import unicodedata
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WEB_DB = os.environ.get("FJ_WEB_DB") or os.path.join(ROOT, "data", "web.db")
+from backend.lib.db import WEB_DB, read_only
+
 ORDER = {"progress": "avg DESC, plays DESC", "plays": "plays DESC, avg DESC", "skips": "skips DESC, plays DESC"}
 
 
@@ -24,11 +23,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--by", choices=ORDER, default="progress")
     a = ap.parse_args()
-    con = sqlite3.connect(f"file:{WEB_DB}?mode=ro", uri=True)
     try:
-        rows = con.execute(f"SELECT title, progress_sum * 1.0 / plays AS avg, plays, skips FROM song "
-                           f"WHERE plays > 0 ORDER BY {ORDER[a.by]}").fetchall()
-    except sqlite3.OperationalError:
+        with read_only(WEB_DB) as con:
+            rows = con.execute(f"SELECT title, progress_sum * 1.0 / plays AS avg, plays, skips FROM song "
+                               f"WHERE plays > 0 ORDER BY {ORDER[a.by]}").fetchall()
+    except (FileNotFoundError, sqlite3.OperationalError):
         rows = []
     if not rows:
         print("还没有听歌记录")

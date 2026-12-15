@@ -4,7 +4,7 @@
   python -m kizashi.training.legacy_seq            # 在项目目录下，用装了 sklearn 的 Python 跑
 
 模型说明：
-- 训练集：model_train 里开播 ≤ 今日−730 天、status ∈ {sequel, announced, unannounced} 的番；标签 = 最终宣布续作（不限时间；auc_all 0.889 用这个标签，0.877 是两年 AUC，见下面评估）。
+- 训练集：sequel_label 里开播 ≤ 今日−730 天、status ∈ {sequel, announced, unannounced} 的番；标签 = 最终宣布续作（不限时间；auc_all 0.889 用这个标签，0.877 是两年 AUC，见下面评估）。
 - 特征（方案A，18 个）：drive、MAL 分、Prime、平台数、日本/欧美/国内/港台平台数、标签 7 类命中数、标签数；
   B站热度 / Pixiv 改成「同开播年内的百分位」（防老番累积偏高）。
 - 模型：HistGBDT(depth=3, max_features=0.3, drive/B站/Pixiv 单调递增) ×0.3 + ExtraTrees(500, leaf=5, mf=0.5) ×0.7。
@@ -17,12 +17,13 @@ from __future__ import annotations
 import json
 import os
 import pickle
-import sqlite3
 import warnings
 
 import numpy as np
 import pandas as pd
 
+from . import training_frame
+from backend.db_v2.v2_schema import open_v2
 from backend.lib.db import ANIME_DB, ensure_parent
 from backend.lib import timeutil
 
@@ -107,9 +108,8 @@ def main():
 
     today = pd.Timestamp(timeutil.today())
     cut = today - pd.Timedelta(days=WIN)
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-    df = pd.read_sql("select * from model_train", con)
-    con.close()
+    with open_v2(DB, readonly=True) as con:
+        df = training_frame(con, today)
     df["sd"] = pd.to_datetime(df.start_date, errors="coerce")
     df["ad"] = pd.to_datetime(df.s2_announce_date, errors="coerce")
     ex = df.status.isin(["excluded", "completed"]).to_numpy()   # 不进训练/评估：excluded 与 completed（没宣布但已完结）
@@ -134,7 +134,7 @@ def main():
     eday = ((ed - df.sd).dt.days.clip(lower=0) + WIN).to_numpy()
     tpt = df.sd + pd.to_timedelta(eday, "D")
     curve = Mo.load(Bd.MODEL_PATH)
-    fr = Bd.frame(Bd.load_train_rows())
+    fr = Bd.frame(Bd.load_train_rows(DB))
     Lmap = {int(m): float(l) for m, l in zip(fr.mal_id, fr.L)}
     s2 = np.array([1.0 - curve.cdf_at([Lmap[int(m)]], [d - 0.5])[0, 0] if pd.notna(m) and int(m) in Lmap else np.nan
                    for m, d in zip(df.mal_id, eday)])[trm]

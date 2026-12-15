@@ -8,22 +8,20 @@ def fetch(pool, ids):
 
 def write(store, aid, response, stamp):
     anime = response["data"]
-    pk = store.col("producer", "producer_id", "id", "mal_id")
-    external = store.col("producer", "mal_id", "mal_producer_id", "producer_mal_id", required=False)
     for role in ("producer", "licensor"):
         for item in anime.get(role + "s") or []:
             if not item.get("mal_id"):
                 continue
             name = item.get("name")
             url = item.get("url")
-            pid = store.put("producer", {external or pk: item["mal_id"]},
-                            dict(name=name, name_en=name, url=url, mal_url=url,
-                                 site_url=url, updated_at=stamp), return_id=pk)
-            aid_col = store.col("anime_producer", "bgm_id", "anime_id")
-            store.put("anime_producer", {aid_col: aid, "producer_id": pid, "role": role},
-                      dict(source="jikan", evidence_url=url, captured_at=stamp, updated_at=stamp))
+            if not name:
+                continue
+            pid = store.put("producer", {"mal_producer_id": item["mal_id"]},
+                            {"name": name}, return_id="producer_id")
+            store.put("anime_producer", {"anime_id": aid, "producer_id": pid, "role": role},
+                      dict(source="jikan", evidence_url=url, captured_at=stamp))
     store.metric(aid, "jikan", stamp, mal_score=anime.get("score"),
-                 mal_members=anime.get("members"), mal_favorites=anime.get("favorites"))
+                 mal_members=anime.get("members"))
 
 
 def run(args):

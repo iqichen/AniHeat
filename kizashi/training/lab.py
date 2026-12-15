@@ -10,6 +10,8 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from backend.lib.db import ANIME_DB
+
 import numpy as np
 import pandas as pd
 from joblib import Parallel, cpu_count, delayed, parallel_config
@@ -22,6 +24,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 from threadpoolctl import threadpool_limits
 
+from backend.db_v2.v2_schema import open_v2
 from . import cure, legacy_train as legacy
 from .legacy_shape import Q_PRIOR
 
@@ -58,6 +61,7 @@ FIELDS = ("auc", "brier", "logloss", "ece10")
 
 def raw_features(df, args, cutoff):
     """快照按字段取最后一个非空值。监督名单留在 df，raw 只返回浮点列。"""
+    snapshots = cure.snapshots_at(df, args.anime_db, cutoff)
     sm, tg = df.streaming.map(SEQ._lst), df.tags.map(SEQ._lst)
     x = pd.DataFrame({
         "drive": df.anime_drive.map({**SEQ.DRIVE, "SS": 4}).fillna(0),
@@ -77,9 +81,9 @@ def raw_features(df, args, cutoff):
     x["is_manga"] = src.str.contains("漫画|Manga", case=False)
     x["is_novel"] = src.str.contains("小说|Novel", case=False)
     x["is_game"] = src.str.contains("游戏|Game", case=False)
-    x["source_releasing"] = df.work_status.eq("RELEASING")
-    x["source_finished"] = df.work_status.eq("FINISHED")
-    volumes = pd.to_numeric(df.work_volumes, errors="coerce").clip(lower=0)
+    x["source_releasing"] = snapshots.work_status.eq("RELEASING")
+    x["source_finished"] = snapshots.work_status.eq("FINISHED")
+    volumes = pd.to_numeric(snapshots.work_volumes, errors="coerce").clip(lower=0)
     x["log_source_volumes"] = np.log1p(volumes)
     x["source_vol_per_ep"] = volumes / df.episodes.where(df.episodes > 0)
     western = re.compile(r"netflix|crunchyroll|amazon|prime video|disney|hulu|hidive|funimation", re.I)
@@ -87,84 +91,31 @@ def raw_features(df, args, cutoff):
         x["sm_" + brand] = [any(brand in str(v).lower() for v in row) for row in sm]
     x["sm_west_ratio"] = [sum(bool(western.search(str(v))) for v in row) / max(len(row), 1)
                           for row in sm]
-    with cure.open_compat_ro(args.anime_db, args.index_db) as con:
-        anime_cols = {r[1] for r in con.execute("PRAGMA table_info(anime)")}
-        if "directors" not in df or df["directors"].isna().any():
-            directors = {}
-            if "director" in anime_cols:
-                for bid, value in con.execute(
-                    "SELECT bgm_id, director FROM anime WHERE bgm_id IS NOT NULL AND director IS NOT NULL"
-                ):
-                    directors[bid] = tuple(sorted({s.strip() for s in re.split(r"[/、,]", value)
-                                                   if s.strip()}))
-            df["directors"] = [directors.get(bid, ()) for bid in df.bgm_id]
-
-        # current_* 是当前版本的榜单，历史折仍需限制采集日期。
-        boards = {r[0] for r in con.execute(
-            "SELECT name FROM hist.sqlite_master WHERE type IN ('table', 'view')"
-        )}
-        anime_heat, char_heat, char_counts = {}, {}, {}
-        as_of = (str(cutoff.date()),)
-        if "current_anime_rank" in boards:
-            anime_heat = dict(con.execute("""
-                SELECT bgm_id, MAX(season_pct) FROM hist.current_anime_rank
-                WHERE bgm_id IS NOT NULL AND substr(captured_at, 1, 10) <= ?
-                GROUP BY bgm_id
-            """, as_of))
-        if "current_char_rank" in boards:
-            for bid, heat, count in con.execute("""
-                SELECT bgm_id, MAX(season_pct),
-                       COUNT(DISTINCT COALESCE(CAST(char_id AS TEXT), char_raw))
-                FROM hist.current_char_rank
-                WHERE bgm_id IS NOT NULL AND substr(captured_at, 1, 10) <= ?
-                GROUP BY bgm_id
-            """, as_of):
-                char_heat[bid], char_counts[bid] = heat, count
-        x["season_heat_pct"] = df.bgm_id.map(anime_heat).fillna(0.0)
-        x["char_heat_max"] = df.bgm_id.map(char_heat).fillna(0.0)
-        x["char_rank_count"] = df.bgm_id.map(char_counts).fillna(0.0)
-        if "is_split_cour" in anime_cols:
-            sc_map = dict(con.execute("SELECT bgm_id, coalesce(is_split_cour, 0) FROM anime WHERE bgm_id IS NOT NULL"))
-            x["is_split_cour"] = df["bgm_id"].map(sc_map).fillna(0).astype(float)
-        else:
-            x["is_split_cour"] = 0.0
-        if "story_open" in anime_cols:
-            so_map = dict(con.execute("SELECT bgm_id, story_open FROM anime WHERE bgm_id IS NOT NULL AND story_open IS NOT NULL"))
-            so = df["bgm_id"].map(so_map)
-            x["is_original_closed"] = (x["is_original"] & so.eq(0)).astype(float)
-            x["is_original_open"] = (x["is_original"] & so.eq(1)).astype(float)
-        else:
-            x["is_original_closed"] = 0.0
-            x["is_original_open"] = 0.0
-        if "tv_station_count" in anime_cols:
-            tv_map = dict(con.execute("SELECT bgm_id, tv_station_count FROM anime WHERE bgm_id IS NOT NULL"))
-            slot_map = dict(con.execute("SELECT bgm_id, broadcast_slot FROM anime WHERE bgm_id IS NOT NULL"))
-            day_map = dict(con.execute("SELECT bgm_id, broadcast_day FROM anime WHERE bgm_id IS NOT NULL"))
-            x["tv_station_count"] = df["bgm_id"].map(tv_map).astype(float)
-            x["is_nhk"] = df["bgm_id"].map(slot_map).fillna("").str.contains("NHK", case=False).astype(float)
-            x["is_weekend_slot"] = df["bgm_id"].map(day_map).fillna("").str.contains("星期六|星期日").astype(float)
-        x["episodes_log"] = np.log1p(pd.to_numeric(df.episodes, errors="coerce").clip(lower=0))
-        x["is_2cour"] = pd.to_numeric(df.episodes, errors="coerce").ge(20).astype(float)
-        snap_cols = {r[1] for r in con.execute("PRAGMA hist.table_info(anime_metric_snapshot)")}
-        snap_key = "anime_id" if ("anime_id" in df.columns and df["anime_id"].notna().all() and "anime_id" in snap_cols) else "bgm_id"
-        for key, table, fields in [
-            (snap_key, "anime_metric_snapshot", {"mal_score": "mal_score",
-             "mal_members": "log_mal_members", "anilist_popularity": "log_anilist_pop",
-             "anilist_favourites": "_fav"}),
-            ("ip_id", "ip_metric_snapshot", {"bili_heat": "bili_yr", "pixiv_illusts": "pixiv_yr"}),
-        ]:
-            for field, col in fields.items():
-                lookup = dict(con.execute(f"""
-                    SELECT {key}, {field} FROM (
-                        SELECT {key}, {field}, row_number() OVER (
-                            PARTITION BY {key} ORDER BY captured_at DESC, source
-                        ) AS rn FROM hist.{table}
-                        WHERE (substr(captured_at,1,10) <= ? OR quality='legacy')
-                          AND {field} IS NOT NULL AND {key} IS NOT NULL
-                    ) WHERE rn=1
-                """, (str(cutoff.date()),)))
-                x[col] = df[key].map(lookup).astype(float)
-    x["anilist_fav_ratio"] = x.pop("_fav") / x.log_anilist_pop.clip(lower=1)
+    df["directors"] = [tuple(sorted({s.strip() for s in re.split(r"[/、,]", value) if s.strip()}))
+                       for value in df.director.fillna("")]
+    with open_v2(args.anime_db, readonly=True) as con:
+        heat = pd.read_sql_query("""
+            SELECT e.anime_id,
+                   max(CASE WHEN e.entity_type='anime' THEN e.season_pct END) AS season_heat_pct,
+                   max(CASE WHEN e.entity_type<>'anime' THEN e.season_pct END) AS char_heat_max,
+                   count(DISTINCT CASE WHEN e.entity_type<>'anime' THEN e.entity_id END) AS char_rank_count
+            FROM ranking_entry e JOIN ranking_run r USING(run_id)
+            WHERE r.is_current=1 AND r.period_type='seasonal' AND r.status<>'draft'
+              AND substr(r.as_of,1,10)<=? AND e.anime_id IS NOT NULL
+            GROUP BY e.anime_id
+        """, con, params=(str(cutoff.date()),), index_col="anime_id")
+    for field in heat:
+        x[field] = df.anime_id.map(heat[field]).fillna(0.0)
+    x["is_split_cour"] = df.is_split_cour.astype(float)
+    x["is_original_closed"] = x["is_original"] & df.story_open.eq(0)
+    x["is_original_open"] = x["is_original"] & df.story_open.eq(1)
+    x["tv_station_count"] = df.tv_station_count.astype(float)
+    x["is_nhk"] = df.broadcast_slot.fillna("").str.contains("NHK", case=False)
+    x["is_weekend_slot"] = df.broadcast_day.fillna("").str.contains("星期六|星期日")
+    x["episodes_log"] = np.log1p(pd.to_numeric(df.episodes, errors="coerce").clip(lower=0))
+    x["is_2cour"] = pd.to_numeric(df.episodes, errors="coerce").ge(20)
+    cure.add_metrics(x, snapshots)
+    x["anilist_fav_ratio"] = x.pop("_al_fav") / x.log_anilist_pop.clip(lower=1)
     for col in ("log_mal_members", "log_anilist_pop"):
         x[col] = np.log1p(x[col].clip(lower=0))
     return x.astype(float).replace([np.inf, -np.inf], np.nan)
@@ -473,7 +424,7 @@ def evaluate(df, raw, today, args):
     configs = initial_rounds()
     results = {}
     report = dict(as_of=str(today.date()), n=len(df), seed=0, alpha=legacy.ALPHA,
-                  anime_db=str(args.anime_db), index_db=str(args.index_db),
+                  anime_db=str(args.anime_db),
                   protocol=PROTOCOL, selection=RULE, splits=meta, results=results,
                   pruned=[c for c in ALL if c not in CORE_FEATS])
     checks = []
@@ -623,8 +574,7 @@ def save(report):
 def main(argv=None):
     warnings.filterwarnings("ignore", category=FutureWarning)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--anime-db", default="data/anime.db")
-    parser.add_argument("--index-db", default="data/heat_index.db")
+    parser.add_argument("--anime-db", default=ANIME_DB)
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     parser.add_argument("--promote", action="store_true")
@@ -639,7 +589,7 @@ def main(argv=None):
     if not args.jobs:
         parser.error("--jobs 不能为 0")
     today = pd.Timestamp(args.as_of)
-    df = cure.load_data(args.anime_db, args.index_db, today)
+    df = cure.load_data(args.anime_db, today)
     raw = raw_features(df, args, today)
     report = evaluate(df, raw, today, args)
     save(report)

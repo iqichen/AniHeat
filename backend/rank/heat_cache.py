@@ -5,17 +5,19 @@ import json
 import os
 import re
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from backend.lib import timeutil
 from backend.lib.db import ensure_parent
-
-from backend.rank.cast import RankBoard
 
 if TYPE_CHECKING:
     from backend.rank.season import SeasonContext
 
 
+class RankBoard(Protocol):
+    animes: list
+    males: list
+    females: list
 
 
 def _write_json(path: str, data: dict) -> None:
@@ -96,8 +98,12 @@ def partial_deep_heat(season: "SeasonContext", job_id: str) -> dict | None:
 def save_deep_heat(season: "SeasonContext", board: RankBoard, now: int, job_id: str = "") -> None:
     """三栏都满时写这一季的公共榜单（精排热度），没满另存 partial，空结果什么都不写。"""
     record = _board_record(board, now)
-    from backend.rank import banned_slots   # 搜索词屏蔽：进了可见榜留原位，否则接到番剧榜尾
-    record = banned_slots.apply(record)
+    # 可见位置保持不变，未上榜的屏蔽词条排在其余候选之后。
+    from backend.lib import config, manual_lists
+    n = config.DASHBOARD_RANK_COUNT
+    tail = record["animes"][n:]
+    tail.sort(key=lambda row: len(row) > 2 and manual_lists.ban_status(row[2]) == "hard")
+    record["animes"][n:] = tail
     if not record["animes"] and not record["males"] and not record["females"]:
         return
     # 只有三栏都满才写公共榜单；没满的这一轮另存到 cache/heat/partial/，

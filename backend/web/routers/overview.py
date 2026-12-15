@@ -28,13 +28,13 @@ def meta():
 def overview(season: str = ""):
     seasons = repo.list_seasons()
     key = season_key(season) if season else (seasons[0]["season"] if seasons else current())
+    boards = repo.get_boards(key)
     top = {}
     for kind, n in (("anime", 10), ("male", 6), ("female", 6)):
-        board = repo.get_board(key, kind)
-        top[kind] = [decorate(r) for r in board["rows"][:n]] if board else []
+        top[kind] = [decorate(r) for r in boards[kind][:n]] if boards else []
     lines = quotes()
     q_season = key
-    groups = repo.get_quadrants(q_season)
+    groups = repo.group_quadrants(boards["anime"] if boards else [])
     if not season and not any(v for k, v in groups.items() if k != "unknown"):
         for item in seasons[1:8]:
             cand = repo.get_quadrants(item["season"])

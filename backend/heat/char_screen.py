@@ -15,7 +15,7 @@ from pathlib import Path
 import requests
 
 from backend.animedb.bgm_common import API, Bgm
-from backend.heat_index.schema import season_key
+from backend.db_v2.v2_schema import season_key
 from backend.lib import db, timeutil
 
 from .schema import read_only, read_write

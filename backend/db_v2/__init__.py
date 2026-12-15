@@ -1,2 +1,4 @@
-"""AniHeat v2 双库与只读兼容接口。"""
-from .schema import ANIME_V2_SCHEMA, INDEX_V2_SCHEMA, open_anime, open_index, open_compat_ro
+"""AniHeat 单库 V2。"""
+from .v2_schema import init_v2_db, open_v2, season_key
+
+__all__ = ["init_v2_db", "open_v2", "season_key"]
