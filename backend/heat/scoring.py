@@ -57,18 +57,23 @@ def extract_movie_signals(title: str, ip_name: str) -> tuple[str, ...]:
     rest = _SUFFIX.sub("", re.sub(r"^\s*第\d+弹", "", rest)).strip(" ：:～~-—·《》「」【】〈〉（）()[]！!？?")
     parts = re.split(r"[：:～~]|(?:\s+[-—]\s+)", rest)
     cores = [_SUFFIX.sub("", s).strip(" ！!？?") for s in (parts[-1].strip(), rest)]
-    cores = [s for s in cores if len(normalize(s)) >= 2 and normalize(s) != normalize(ip_name)]
+    cores = [s for s in cores if len(normalize(s)) >= 3 and normalize(s) != normalize(ip_name)]
     return _unique([*_MOVIE, *cores])
 
 
 def derive_search_terms(title: str, ip_name: str, auto_aliases: Sequence[str],
-                        manual_aliases: Sequence[str], is_franchise_movie: bool) -> tuple[str, ...]:
+                        manual_aliases: Sequence[str], is_franchise_movie: bool, *,
+                        movie_primary: str = "") -> tuple[str, ...]:
     if is_franchise_movie:
         cores = extract_movie_signals(title, ip_name)[len(_MOVIE):]
         terms = [*cores[:1], f"{ip_name} 剧场版" if ip_name else title, *manual_aliases]
+        if len(normalize(movie_primary)) >= 3 and not _SUFFIX.fullmatch(movie_primary.strip()):
+            terms.append(movie_primary)
         return _unique([s for s in terms if normalize(s) != normalize(ip_name)])
     left = re.split(r"[～~：:]|\s+[-—]\s+", title, 1)[0]
     core = _SUFFIX.sub("", left if len(normalize(left)) >= 3 else title).strip()
+    if len(normalize(core)) < 3:
+        core = title
     return _unique([core or title or ip_name, *manual_aliases, *auto_aliases])[:4]
 
 

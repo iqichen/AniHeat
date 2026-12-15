@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
 from backend.db_v2.v2_schema import season_key
@@ -18,6 +18,7 @@ from .store import HeatStore
 _COLLISION_3PLUS = frozenset("""
 孙悟空 太宰治 诸葛孔明 宫本武藏 秦始皇 波塞冬 哈迪斯 佐佐木 爱丽丝 艾尔莎 维克托 芙蕾雅 迪亚波罗
 白细胞 红细胞 血小板 癌细胞 阿童木 杀生丸 犬夜叉 朱丽叶 史蒂芬 塞巴斯蒂安 克拉拉 露易丝 潘多拉
+初音未来 小次郎
 """.split())
 
 
@@ -94,25 +95,27 @@ class CharacterHeatEngine:
     def load_season(self, season):
         season = season_key(season)
         targets = {t.anime_id: t for t in self.store.character_targets(season) if not t.is_sensitive}
+        target_ids = json.dumps(list(targets))
         with read_only(self.store.db_path) as con:
-            # 有快照时仅使用入选或人工保留的角色；无快照时可直接使用已维护的出演表。
+            # 同 IP 扩展保留没有出演日期的老角色，排除首演在未来季的角色。
             cast = con.execute("""
                 WITH screened AS (SELECT * FROM char_screen WHERE season=?)
                 SELECT a.anime_id,c.*,s.screen_score FROM anime a JOIN character c
-                  ON (a.ip_order IS NOT NULL AND c.ip_id=a.ip_id)
+                  ON (a.ip_order IS NOT NULL AND c.ip_id=a.ip_id AND COALESCE((
+                        SELECT min(coalesce(w.season || '-01', date(w.start_date)))
+                        FROM appearance p JOIN anime w ON w.anime_id=p.anime_id
+                        WHERE p.char_id=c.char_id
+                      ), '') < date(? || '-01', '+3 months'))
                      OR EXISTS(SELECT 1 FROM appearance p
                                WHERE p.anime_id=a.anime_id AND p.char_id=c.char_id)
                 LEFT JOIN screened s ON s.anime_id=a.anime_id AND s.char_id=c.char_id
-                WHERE (a.season=? OR a.is_ongoing=1) AND c.status='active'
-                  AND (NOT EXISTS(SELECT 1 FROM screened)
-                       OR c.char_id IN (SELECT char_id FROM screened WHERE decision IN ('keep','manual')))
+                WHERE a.anime_id IN (SELECT value FROM json_each(?)) AND c.status='active'
+                  AND COALESCE(s.decision, 'keep') <> 'drop'
                 ORDER BY s.decision IN ('keep','manual') DESC,s.screen_score DESC,a.anime_id,c.char_id
-            """, (season, season))
+            """, (season, season, target_ids))
             people, terms = {}, {}
             for r in cast:
                 aid, cid = r["anime_id"], r["char_id"]
-                if aid not in targets:
-                    continue
                 people.setdefault(cid, r)
                 terms[aid, cid] = {}
             aliases = defaultdict(list)
@@ -144,8 +147,9 @@ class CharacterHeatEngine:
                 elif key in names:
                     queries[cid] = f"{t.ip_name} {name}"
             side = {r[0] for r in con.execute("""
-                SELECT anime_id FROM anime WHERE ip_order IS NULL AND (season=? OR is_ongoing=1)
-            """, (season,))}
+                SELECT anime_id FROM anime WHERE ip_order IS NULL
+                  AND anime_id IN (SELECT value FROM json_each(?))
+            """, (target_ids,))}
         return CharacterRoster(targets, people, terms, side, queries)
 
     def score_season(self, season: str, pool: list[VideoRecord], **kwargs):
@@ -177,7 +181,7 @@ class CharacterRoster:
 
     def score(self, pool: list[VideoRecord], *, eval_ts: int | None = None,
               half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
-              top_k_videos: int = 3) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
+              top_k_videos: int = 3, drop_zero: bool = False) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
         targets, people, terms, side = self.targets, self.people, self.terms, self.side
         if eval_ts is None:
             eval_ts = timeutil.ts()
@@ -189,6 +193,7 @@ class CharacterRoster:
         specific = {aid: contexts[aid] - {normalize(targets[aid].ip_name), "剧场版", "电影", "外传"}
                     for aid in side if aid in targets}
         videos = defaultdict(list)
+        owners = defaultdict(Counter)
         candidates = _candidates(pool, terms, contexts)
         for i in sorted(candidates):
             v = pool[i]
@@ -203,7 +208,7 @@ class CharacterRoster:
                 t = targets[aid]
                 if t.ip_name and contains([normalize(t.ip_name)]) and contains(("剧场版", "电影", "映画", "大电影", "外传")):
                     explicit.add(aid)
-            context = explicit | {aid for aid, keys in contexts.items() if contains(keys)}
+            context = explicit | {aid for aid, keys in contexts.items() if aid not in specific and contains(keys)}
             side_ips = {targets[aid].ip_id for aid in explicit}
             hits = set()
             for (aid, cid), standalone in candidates[i].items():
@@ -213,6 +218,7 @@ class CharacterRoster:
                     continue
                 if standalone or aid in context:
                     hits.add(cid)
+                    owners[cid][aid] += 1
             for cid in hits:
                 videos[cid].append(v)
 
@@ -222,7 +228,12 @@ class CharacterRoster:
                 continue
             score, count, ups, top = score_videos(videos[cid], baseline, half_days=half_days,
                                                  eval_ts=eval_ts, top_k_videos=top_k_videos)
+            if drop_zero and score <= 0:
+                continue
             aid = r["anime_id"]
+            leaders = owners[cid].most_common(2)
+            if leaders and (len(leaders) == 1 or leaders[0][1] > leaders[1][1]):
+                aid = leaders[0][0]
             boards[r["gender"]].append(ScoredEntry(
                 aid, r["bgm_char_id"], targets[aid].ip_id, r["name_cn"], score, 0, 0.,
                 count, ups, top_videos=top, char_id=cid))

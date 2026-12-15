@@ -212,11 +212,12 @@ class HeatEngine:
             targets, windows, half, eval_ts, deep_count, weekly, progress_cb)
         roster = CharacterHeatEngine(self.store.db_path).load_season(season)
         params = dict(half_days=half, eval_ts=eval_ts, baseline=baseline)
-        males, females = roster.score(list(videos.values()), **params)
-        plan = roster.search_plan((males, females), weekly) if windows else []
-        if plan:
-            stats["character_outcomes"] = await self._supplement(plan, videos, _begin(start), eval_ts)
-            males, females = roster.score(list(videos.values()), **params)
+        if windows and roster.queries:
+            rough = roster.score(list(videos.values()), **params)
+            plan = roster.search_plan(rough, weekly)
+            if plan:
+                stats["character_outcomes"] = await self._supplement(plan, videos, _begin(start), eval_ts)
+        males, females = roster.score(list(videos.values()), drop_zero=True, **params)
         stats["merged_videos"] = len(videos)
         if dump_cache is not None:
             path = dump_cache if dump_cache.suffix == ".json" else dump_cache / f"{season}-{period_type}.json"

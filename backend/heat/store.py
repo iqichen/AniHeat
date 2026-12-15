@@ -50,9 +50,8 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
     primary = next((r["term"] for r in aliases if r["entity_type"] == "anime"
                     and r["origin"] == "bili" and r["verdict"] == "allow"
                     and normalize(r["term"]) not in blocked), title)
-    if movie and normalize(primary) != normalize(ip):
-        manual.append(primary)
-    terms = derive_search_terms(title if movie else primary, ip, auto, manual, movie)
+    terms = derive_search_terms(title if movie else primary, ip, auto, manual, movie,
+                                movie_primary=primary)
     terms = tuple(s for s in terms if normalize(s) not in blocked)
     return AnimeTarget(row["anime_id"], row["bgm_id"], row["ip_id"], ip, title,
                        row["name_jp"] or row["ip_jp"] or "", kind, _date(row["start_date"]),
@@ -87,7 +86,11 @@ class HeatStore:
         return self._targets("a.season=?", (season_key(season),))
 
     def character_targets(self, season: str) -> list[AnimeTarget]:
-        return self._targets("a.season=? OR a.is_ongoing=1", (season_key(season),))
+        key = season_key(season)
+        return self._targets("""
+            a.season=? OR (a.is_ongoing=1 AND
+                (a.season <= ? OR (a.season IS NULL AND date(a.start_date) < date(? || '-01', '+3 months'))))
+        """, (key, key, key))
 
     def load_ip_target(self, ip_id_or_anime_id: str | int | None, *,
                        by: str | None = None) -> AnimeTarget | None:
@@ -180,7 +183,8 @@ class HeatStore:
                     e, rank_delta=delta, score_change_pct=change, flags=tuple(flags)))
             for kind, entries in (("char_m", males), ("char_f", females)):
                 for e in entries or ():
-                    self._write_entry(con, run, kind, e)
+                    if e.score > 0:
+                        self._write_entry(con, run, kind, e)
             if period == "seasonal" and males is not None and females is not None:
                 self.sync_appearances_from_heat(con, males, females)
             return run
@@ -213,7 +217,8 @@ class HeatStore:
                 for table in ("ranking_top_video", "ranking_entry"):
                     con.execute(f"DELETE FROM {table} WHERE run_id=? AND entity_type=?", (run_id, kind))
                 for e in entries:
-                    self._write_entry(con, run_id, kind, e)
+                    if e.score > 0:
+                        self._write_entry(con, run_id, kind, e)
 
     @staticmethod
     def _write_entry(con, run_id: int, kind: str, e: ScoredEntry) -> None:

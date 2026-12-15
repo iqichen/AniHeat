@@ -3,6 +3,7 @@ import json
 import math
 import sqlite3
 from contextlib import closing, contextmanager
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -10,6 +11,7 @@ from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.heat.char_screen import CharacterScreener
 from backend.heat.character import CharacterHeatEngine
 from backend.heat.models import VideoRecord
+from backend.heat.scoring import derive_search_terms
 from backend.heat.store import HeatStore
 
 SEASON = "2026-01"
@@ -116,6 +118,32 @@ def test_continuous_screen_reference_and_snapshot(database, tmp_path):
         """)] == [1]
 
 
+def test_filtered_current_member_can_return_from_previous_cast(database):
+    engine = _engine(database, {102: [_member(501, "客串")], 101: [_member(501, "主角")]},
+                     {501: {"name": "前代勇者"}})
+    assert [(c.bgm_char_id, c.source_id) for c in engine.screen(SEASON)] == [(501, 1)]
+
+
+def test_failed_prefetch_preserves_snapshot_and_retries_next_screen(database):
+    engine = _engine(database, {102: [_member(501)]}, {501: {"name": "前代勇者"}})
+    engine.screen(SEASON, apply=True)
+    engine.bgm = Mock()
+    del engine.cache["subjects"]["103"]
+    engine.cache["subjects"]["102"] = [_member(502)]
+    engine.cache["characters"]["502"] = {"name": "新勇者"}
+    with patch("httpx.Client") as client:
+        get = client.return_value.get
+        get.side_effect = [TimeoutError(), TimeoutError(), Mock(status_code=200, json=lambda: [])]
+        with pytest.raises(RuntimeError, match="subjects/103"):
+            engine.screen(SEASON, apply=True)
+        assert "103" not in engine.cache["subjects"]
+        with open_v2(database, readonly=True) as con:
+            assert [r[0] for r in con.execute(
+                "SELECT bgm_char_id FROM char_screen JOIN character USING(char_id)")] == [501]
+        assert [c.bgm_char_id for c in engine.screen(SEASON, apply=True)] == [502]
+        assert engine.cache["subjects"]["103"] == []
+
+
 def test_missing_heat_defaults_to_zero_and_no_cast_cap(database):
     ids = range(1, 43)
     engine = _engine(database, {104: [_member(i) for i in ids]},
@@ -141,6 +169,58 @@ def roster(database):
             INSERT INTO appearance(anime_id,char_id) VALUES(1,11),(3,12),(2,13),(2,14),(2,15);
         """)
     return database
+
+
+def test_ongoing_dates_and_first_appearance(database):
+    with open_v2(database) as con:
+        con.executescript("""
+            INSERT INTO anime(anime_id,ip_id,ip_order,season,start_date,is_ongoing) VALUES
+              (5,'a',3,'2026-04','2026-03-01',1),(6,'a',NULL,NULL,'2026-03-31',1),
+              (7,'a',NULL,NULL,'2026-04-01',1),(8,'a',NULL,NULL,NULL,1);
+            INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES
+              (21,'a','未来角色','M'),(22,'a','老角色','M'),(23,'a','回归角色','M'),(24,'a','未来外传角色','F');
+            INSERT INTO appearance(anime_id,char_id) VALUES(5,21),(5,23),(1,23),(7,24);
+        """)
+    roster = CharacterHeatEngine(database).load_season(SEASON)
+    assert set(roster.targets) == {2, 3, 4, 6}
+    assert roster.side == {3, 6}
+    assert set(roster.people) == {22, 23}
+
+
+def test_drop_zero_before_ranking_preserves_rough_candidates(roster):
+    with open_v2(roster) as con:
+        con.execute("INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES(16,'a','零分角色','M')")
+    cast = CharacterHeatEngine(roster).load_season(SEASON)
+    pool = [_video("a", "男主角"), _video("b", "星之旅 男主角", ("D",))]
+    rough = cast.score(pool, eval_ts=NOW)
+    assert ("零分角色", "click", 1) in cast.search_plan(rough, False)
+    males, females = cast.score(pool, eval_ts=NOW, drop_zero=True)
+    assert [(e.char_id, e.rank, e.season_pct) for e in males] == [(11, 1, 1), (13, 2, 0)]
+    assert not females
+
+
+def test_owner_follows_video_majority_and_ties_use_default(roster):
+    cast = CharacterHeatEngine(roster).load_season(SEASON)
+    pool = [_video("a", "星之旅 第二季 女主角"), _video("b", "星之旅 外传 女主角")]
+    assert cast.score(pool, eval_ts=NOW)[1][0].anime_id == 2
+    pool.append(_video("c", "星之旅 外传 女主角", ("女主角",)))
+    winner = cast.score(pool, eval_ts=NOW)[1][0]
+    assert (winner.anime_id, winner.video_count) == (3, 3)
+
+
+@pytest.mark.parametrize("primary,allowed", [("星旅", False), ("第二季", False),
+                                            ("Season 12", False), ("远方的星光", True)])
+def test_movie_primary_and_short_manual_alias(database, primary, allowed):
+    store = HeatStore(database)
+    store.save_alias("anime", 3, primary, origin="bili")
+    store.save_alias("anime", 3, "星外")
+    terms = store.load_ip_target(3, by="anime_id").search_terms
+    assert "星外" in terms
+    assert (primary in terms) == allowed
+
+
+def test_short_core_falls_back_to_full_title():
+    assert derive_search_terms("星旅 第二季：归来", "星旅", (), (), False) == ("星旅 第二季：归来",)
 
 
 def test_group_full_credit_l2_evidence_and_publish(roster):

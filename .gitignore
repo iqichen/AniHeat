@@ -15,6 +15,7 @@ proxy/nodes.json
 proxy/*.local.json
 proxy/identities.json
 proxy/identities.json.lock
+proxy/cache.db
 
 # Python / Node / 构建与测试缓存
 .venv/

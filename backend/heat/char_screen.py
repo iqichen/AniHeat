@@ -100,8 +100,7 @@ class CharacterScreener:
         if str(key) not in group:
             if self.bgm is None:
                 raise KeyError(f"Bangumi 缓存缺少 {kind}/{key}")
-            group[str(key)] = (self.bgm.characters(key) if kind == "subjects" else
-                               self.bgm.get("character", key, f"{API}/characters/{key}") or {})
+            self._prefetch(kind, [key])
         return group[str(key)]
 
     def _tag(self, name):
@@ -187,12 +186,12 @@ class CharacterScreener:
                 try:
                     r = client.get(url)
                     if r.status_code == 200:
-                        return str(k), r.json()
-                    if r.status_code == 404:
-                        return str(k), ([] if kind == "subjects" else {})
-                except Exception:
+                        data = r.json()
+                        if isinstance(data, list if kind == "subjects" else dict):
+                            return str(k), data
+                except (httpx.HTTPError, ValueError, OSError):
                     pass
-            return str(k), ([] if kind == "subjects" else {})
+            raise RuntimeError(f"Bangumi 请求失败 {kind}/{k}，取消本季初筛")
         try:
             with ThreadPoolExecutor(max_workers=10) as pool:
                 for k, val in pool.map(fetch, missing):
@@ -210,7 +209,6 @@ class CharacterScreener:
 
     def _cast(self, t, heat):
         current = self._get("subjects", t.bgm_id) if t.bgm_id else []
-        seen = {int(item["id"]) for item in current}
         want_cur = [item for item in current if self._want_fetch(item, len(current))]
         self._prefetch("characters", [int(item["id"]) for item in want_cur])
         cast = {c.bgm_char_id: c for item in want_cur if (c := self._candidate(t, t.anime_id, item))}
@@ -224,7 +222,7 @@ class CharacterScreener:
             self._prefetch("subjects", [bgm for _, bgm in previous])
             for aid, bgm in previous:
                 items = self._get("subjects", bgm)
-                want_prev = [it for it in items if int(it["id"]) not in seen and self._want_fetch(it, len(items))
+                want_prev = [it for it in items if int(it["id"]) not in cast and self._want_fetch(it, len(items))
                              and (it.get("relation") == "主角" or int(it["id"]) in self.by_id)]
                 self._prefetch("characters", [int(it["id"]) for it in want_prev])
                 for item in want_prev:
