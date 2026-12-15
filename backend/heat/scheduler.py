@@ -60,7 +60,7 @@ class HeatScheduler:
         return job.copy()
 
     def submit_board(self, season: str, *, period_type: str = "seasonal",
-                     deep_count: int = 25, publish: bool = True) -> dict:
+                     deep_count: int = 20, publish: bool = True) -> dict:
         if period_type not in ("weekly", "seasonal"):
             raise ValueError("榜单周期无效")
         for job in self._active():
@@ -167,6 +167,8 @@ class HeatScheduler:
             raise LookupError("找不到该番剧或 IP")
         ip = target.ip_id
         info = dict(ip_id=ip, ip_name=target.ip_name, anime_id=target.anime_id, bgm_id=target.bgm_id)
+        if target.is_sensitive:
+            return dict(info, heat=0, cached=False, quality="rule_override")
         if not force or cache_only:
             row = self.store.get_latest_ip_heat(ip, max_age_hours=24)
             if row:

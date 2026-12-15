@@ -35,6 +35,7 @@ class AnimeTarget:
     search_terms: tuple[str, ...]
     movie_signals: tuple[str, ...] = ()
     ban_status: str = "none"
+    is_sensitive: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,8 +52,6 @@ class VideoRecord:
     danmaku: int
     reply: int
     duration: str
-    coef: float = 1.0
-    split: float = 1.0
 
 
 @dataclass(frozen=True, slots=True)

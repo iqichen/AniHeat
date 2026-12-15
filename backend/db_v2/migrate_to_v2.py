@@ -150,15 +150,11 @@ def transfer(db):
     for schema, tables in (
         ("fact", ("ip", "anime", "producer", "anime_producer", "source_work",
                   "anime_source", "sequel_label")),
-        ("hist", ("video_pool", "anime_metric_snapshot", "ip_metric_snapshot",
+        ("hist", ("anime_metric_snapshot", "ip_metric_snapshot",
                   "source_snapshot", "curve_snapshot")),
     ):
         for table in tables:
             source = f"{schema}.{table}"
-            if table == "video_pool" and not columns(db, schema, table):
-                # 早期热度库尚未初始化视频池。
-                report.append((table, 0, 0, "源表不存在"))
-                continue
             before = count(db, source)
             copy_table(db, schema, table)
             after = count(db, f"main.{table}")

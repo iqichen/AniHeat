@@ -2,7 +2,7 @@
 from contextlib import closing
 from datetime import date
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 import sqlite3
 
 import numpy as np
@@ -194,3 +194,13 @@ def test_force_heat_requires_admin_and_shared_cooldown(client, monkeypatch, tmp_
     assert get(client, url, params=dict(anime_id=first["anime_id"]))["heat"] == 123
     now += 1
     assert get(client, url, params=params, headers=headers)["heat"] == 123
+
+
+def test_admin_default_deep_count(client, monkeypatch):
+    monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
+    submit = Mock(return_value={"status": "queued"})
+    monkeypatch.setattr(client.app.state, "heat_scheduler", SimpleNamespace(submit_board=submit), raising=False)
+    response = client.post("/api/admin/jobs", json={"season": "2026-10"},
+                           headers={"Authorization": "Bearer test-token"})
+    assert response.status_code == 202
+    submit.assert_called_once_with("2026-10", period_type="seasonal", deep_count=20)

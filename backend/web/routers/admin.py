@@ -107,7 +107,7 @@ def scheduler_for(request):
 async def start(request: Request, body: dict):
     jobs = scheduler_for(request)
     key = season_key(str(body.get("season") or ""))
-    count = body.get("deepCount", 25)
+    count = body.get("deepCount", 20)
     if type(count) is not int or count < 0:
         fail(400, "invalid_job", "deepCount 必须为非负整数")
     try:

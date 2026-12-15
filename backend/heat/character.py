@@ -3,34 +3,56 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from dataclasses import replace
-from math import sqrt
+from dataclasses import dataclass, replace
 
-from backend.heat_index.percentiles import compute_season_percentiles
 from backend.db_v2.v2_schema import season_key
+from backend.heat_index.percentiles import compute_season_percentiles
 from backend.lib import timeutil
 
-from .models import ScoredEntry
+from .models import AnimeTarget, ScoredEntry, VideoRecord
 from .schema import read_only
 from .scoring import SEASONAL_HALF_DAYS, compute_dynamic_baseline, normalize, score_videos
 from .store import HeatStore
 
 
-def _terms(row, aliases, blocked):
+_COLLISION_3PLUS = frozenset("""
+孙悟空 太宰治 诸葛孔明 宫本武藏 秦始皇 波塞冬 哈迪斯 佐佐木 爱丽丝 艾尔莎 维克托 芙蕾雅 迪亚波罗
+白细胞 红细胞 血小板 癌细胞 阿童木 杀生丸 犬夜叉 朱丽叶 史蒂芬 塞巴斯蒂安 克拉拉 露易丝 潘多拉
+""".split())
+
+
+def _ambiguous(con):
+    ips = defaultdict(set)
+    for ip, cn, jp in con.execute("SELECT ip_id,name_cn,name_jp FROM character WHERE ip_id IS NOT NULL"):
+        for name in (cn, jp):
+            key = normalize(name)
+            if len(key) >= 3:
+                ips[key].add(ip)
+    return _COLLISION_3PLUS | {key for key, owners in ips.items() if len(owners) >= 2}
+
+
+def _terms(row, aliases, blocked, ambiguous):
     denied = {normalize(a["term"]) for a in aliases if a["verdict"] == "deny"}
     names = {normalize(row["name_cn"]): False, normalize(row["name_jp"]): False}
     for a in aliases:
         if a["verdict"] == "allow":
             key = normalize(a["term"])
             names[key] = names.get(key, False) or a["match_mode"] == "bare_ok"
-    return [(k, bare) for k, bare in names.items() if k and k not in denied and k not in blocked]
+    return {k: bare or (len(k) >= 3 and k not in ambiguous) for k, bare in names.items()
+            if k and k not in denied and k not in blocked}
 
 
-def _candidates(pool, terms):
-    """单字仅查完整标签。其余词只在含首两个字的标题里补查子串。"""
+def _strip_super(title: str, supers: tuple[str, ...]) -> str:
+    for st in supers:
+        title = title.replace(st, " ")
+    return title
+
+
+def _candidates(pool, terms, contexts=None):
+    """单字仅查完整标签。其余词只在含首两个字的标题里补查子串；若词是所属番名/IP名的子串，标题匹配前先剔除番名。"""
     tags, prefixes = defaultdict(set), defaultdict(list)
     titles = [normalize(v.title) for v in pool]
-    needed = {key[:2] for names in terms.values() for key, _ in names if len(key) > 1}
+    needed = {key[:2] for names in terms.values() for key in names if len(key) > 1}
     for i, v in enumerate(pool):
         for tag in v.tags:
             tags[normalize(tag)].add(i)
@@ -40,16 +62,22 @@ def _candidates(pool, terms):
 
     candidates = defaultdict(dict)
     for pair, names in terms.items():
-        for key, bare in names:
+        ctx_terms = contexts.get(pair[0], ()) if contexts else ()
+        for key, bare in names.items():
             tagged = tags.get(key, set())
             indices = tagged
             if len(key) > 1:
-                indices = tagged.union(i for i in prefixes.get(key[:2], ())
-                                       if i not in tagged and key in titles[i])
+                supers = tuple(sorted((c for c in ctx_terms if len(c) > len(key) and key in c),
+                                      key=len, reverse=True))
+                if supers:
+                    indices = tagged.union(i for i in prefixes.get(key[:2], ())
+                                           if i not in tagged and key in _strip_super(titles[i], supers))
+                else:
+                    indices = tagged.union(i for i in prefixes.get(key[:2], ())
+                                           if i not in tagged and key in titles[i])
             for i in indices:
-                # 任一命中词允许裸匹配即可，双字默认仍需作品上下文。
                 hits = candidates[i]
-                hits[pair] = hits.get(pair, False) or bare or len(key) != 2
+                hits[pair] = hits.get(pair, False) or bare
     return candidates
 
 
@@ -63,7 +91,9 @@ class CharacterHeatEngine:
     def __init__(self, db_path=None):
         self.store = HeatStore(db_path)
 
-    def _roster(self, season, targets):
+    def load_season(self, season):
+        season = season_key(season)
+        targets = {t.anime_id: t for t in self.store.character_targets(season) if not t.is_sensitive}
         with read_only(self.store.db_path) as con:
             # 有快照时仅使用入选或人工保留的角色；无快照时可直接使用已维护的出演表。
             cast = con.execute("""
@@ -84,7 +114,7 @@ class CharacterHeatEngine:
                 if aid not in targets:
                     continue
                 people.setdefault(cid, r)
-                terms[aid, cid] = []
+                terms[aid, cid] = {}
             aliases = defaultdict(list)
             for row in con.execute("""
                 SELECT entity_id, term, verdict, match_mode FROM alias
@@ -92,33 +122,74 @@ class CharacterHeatEngine:
                 ORDER BY alias_id
             """, (json.dumps(list(map(str, people))),)):
                 aliases[int(row["entity_id"])].append(row)
+            ambiguous = _ambiguous(con)
+            queries = {}
             for aid, cid in terms:
                 t = targets[aid]
                 blocked = {normalize(n) for n in (t.title, t.ip_name, t.name_jp)}
-                terms[aid, cid] = _terms(people[cid], aliases[cid], blocked)
+                person = people[cid]
+                names = _terms(person, aliases[cid], blocked, ambiguous)
+                terms[aid, cid] = names
+                if aid != person["anime_id"]:
+                    continue
+                name = person["name_cn"]
+                key = normalize(name)
+                if len(key) > 1 and names.get(key):
+                    queries[cid] = name
+                    continue
+                bare = next((a["term"] for a in aliases[cid] if a["match_mode"] == "bare_ok"
+                             and names.get(normalize(a["term"])) and len(normalize(a["term"])) > 1), None)
+                if bare:
+                    queries[cid] = bare
+                elif key in names:
+                    queries[cid] = f"{t.ip_name} {name}"
             side = {r[0] for r in con.execute("""
                 SELECT anime_id FROM anime WHERE ip_order IS NULL AND (season=? OR is_ongoing=1)
             """, (season,))}
-        return people, terms, side
+        return CharacterRoster(targets, people, terms, side, queries)
 
-    def score_season(self, season: str, *, eval_ts: int | None = None,
-                     half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
-                     top_k_videos: int = 3) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
-        season = season_key(season)
+    def score_season(self, season: str, pool: list[VideoRecord], **kwargs):
+        return self.load_season(season).score(pool, **kwargs)
+
+
+@dataclass
+class CharacterRoster:
+    targets: dict[int, AnimeTarget]
+    people: dict
+    terms: dict[tuple[int, int], dict[str, bool]]
+    side: set[int]
+    queries: dict[int, str]
+
+    def search_plan(self, boards, weekly):
+        limit, extra = (10, 3) if weekly else (20, 5)
+        plan = []
+        for board, quota in zip(boards, (6, 6) if weekly else (13, 12)):
+            eligible = [e for e in board if e.char_id in self.queries]
+            head = [e.char_id for e in eligible if e.score > 0][:quota]
+            rest = sorted((e.char_id for e in eligible[len(head):]),
+                          key=lambda cid: -(self.people[cid]["screen_score"] or 0))
+            for i, cid in enumerate((head + rest)[:limit]):
+                term = self.queries[cid]
+                plan.append((term, "click", 1))
+                if i < extra:
+                    plan.append((term, "totalrank", 1) if weekly else (term, "click", 2))
+        return plan
+
+    def score(self, pool: list[VideoRecord], *, eval_ts: int | None = None,
+              half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
+              top_k_videos: int = 3) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
+        targets, people, terms, side = self.targets, self.people, self.terms, self.side
         if eval_ts is None:
             eval_ts = timeutil.ts()
-        targets = {t.anime_id: t for t in self.store.character_targets(season)}
-        people, terms, side = self._roster(season, targets)
-        pool = [v for v in self.store.season_videos(season, eval_ts=eval_ts) if v.play > 0]
         if baseline is None:
-            baseline = compute_dynamic_baseline(pool)
+            baseline = compute_dynamic_baseline([v for v in pool if v.pubdate <= eval_ts])
         contexts = {aid: {normalize(k) for k in (*t.search_terms, t.title, t.ip_name, t.name_jp)} - {""}
                     for aid, t in targets.items()}
         # 外传的专有标题优先于同 IP 共用词，避免正篇借共用词命中外传。
         specific = {aid: contexts[aid] - {normalize(targets[aid].ip_name), "剧场版", "电影", "外传"}
                     for aid in side if aid in targets}
         videos = defaultdict(list)
-        candidates = _candidates(pool, terms)
+        candidates = _candidates(pool, terms, contexts)
         for i in sorted(candidates):
             v = pool[i]
             title = normalize(v.title)
@@ -142,10 +213,8 @@ class CharacterHeatEngine:
                     continue
                 if standalone or aid in context:
                     hits.add(cid)
-            if hits:
-                shared = replace(v, split=1 / sqrt(len(hits)))
-                for cid in hits:
-                    videos[cid].append(shared)
+            for cid in hits:
+                videos[cid].append(v)
 
         boards = {"M": [], "F": []}
         for cid, r in people.items():
@@ -158,23 +227,3 @@ class CharacterHeatEngine:
                 aid, r["bgm_char_id"], targets[aid].ip_id, r["name_cn"], score, 0, 0.,
                 count, ups, top_videos=top, char_id=cid))
         return _rank(boards["M"]), _rank(boards["F"])
-
-    def sync_appearances_from_heat(self, males: list[ScoredEntry], females: list[ScoredEntry], *,
-                                   min_ups: int = 5, top_n: int = 30) -> int:
-        """用当季 B 站高热角色反哺补录漏挂的 appearance（不覆盖已有记录）。"""
-        rows = [
-            (e.anime_id, e.char_id, 1, "bili_inferred")
-            for board in (males[:top_n], females[:top_n])
-            for e in board
-            if e.anime_id and e.char_id and e.up_count >= min_ups and e.score > 0
-        ]
-        if not rows:
-            return 0
-        from backend.heat.schema import read_write
-        with read_write(self.store.db_path) as con:
-            before = con.total_changes
-            con.executemany(
-                "INSERT OR IGNORE INTO appearance(anime_id,char_id,has_cv,bgm_relation) VALUES(?,?,?,?)",
-                rows,
-            )
-            return con.total_changes - before

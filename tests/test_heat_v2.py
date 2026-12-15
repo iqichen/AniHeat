@@ -2,20 +2,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
+from dataclasses import replace
 from datetime import date, timedelta
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 
 from backend.db_v2.v2_schema import init_v2_db, open_v2
-from backend.heat.character import CharacterHeatEngine
-from backend.heat.engine import HeatEngine
-from backend.heat.models import AliasProfile, AnimeTarget, BoardResult, VideoRecord
+from backend.heat.engine import HeatEngine, _window
+from backend.heat.models import AliasProfile, AnimeTarget, BoardResult, SearchOutcome, SearchResult, VideoRecord
 from backend.heat.scoring import (
     ALGORITHM_VERSION,
     SEASONAL_HALF_DAYS,
     WEEKLY_HALF_DAYS,
+    compute_video_relevance,
     derive_search_terms,
     extract_movie_signals,
     score_season_pool,
@@ -48,7 +50,7 @@ def _target(anime_id: int, title: str, ip_id: str = "ip:1", bgm_id: int | None =
 def _vid(bvid: str, mid: int, play: int, pubdate: int, title: str = "测试视频",
          like: int | None = None, favorites: int | None = None,
          danmaku: int | None = None, reply: int | None = None,
-         duration: str = "3:00", coef: float = 1.0, split: float = 1.0) -> VideoRecord:
+         duration: str = "3:00") -> VideoRecord:
     return VideoRecord(
         bvid=bvid,
         mid=mid,
@@ -62,8 +64,6 @@ def _vid(bvid: str, mid: int, play: int, pubdate: int, title: str = "测试视�
         danmaku=int(play * 0.005) if danmaku is None else danmaku,
         reply=int(play * 0.002) if reply is None else reply,
         duration=duration,
-        coef=coef,
-        split=split,
     )
 
 
@@ -113,11 +113,37 @@ def test_cauchy_time_kernel_and_noise_filters():
     # 9-day 1M retains 1/(1+(9/7)^2) = 37.7% -> ~377 > 1-day 100k (~310)
     assert by_id[1].score > by_id[2].score
 
-    # Title-dominance anti-tag-spam + compilation downweight
-    v_spam = _vid("BVspam", mid=3, play=1_000_000, pubdate=now, title="达尔文事变究竟有多逆天")
-    v_comp = _vid("BVcomp", mid=4, play=1_000_000, pubdate=now, title="2026年7月新番导视合集 咒术回战")
-    e_noise, _ = score_season_pool([t_a, t_b], {1: [v_spam, v_comp], 2: []}, half_days=90.0, eval_ts=now, baseline=baseline)
-    assert e_noise[0].score < 450.0  # 150 + 250 = 400 << 2000
+    assert by_id[1].score == pytest.approx(1000 / (1 + (9 / 7) ** 2))
+    spam = replace(v_9d, title="达尔文事变神回", tags=("咒术回战",))
+    assert not compute_video_relevance(spam, t_a, {"达尔文事变"})
+    assert compute_video_relevance(replace(spam, title="精彩剪辑"), t_a, {"达尔文事变"})
+
+
+def test_duration_gate_full_credit_quality_and_projection():
+    now = 1_780_000_000
+    target = _target(1, "星之旅")
+    videos = [_vid(str(i), 1, 10000, now, "盘点 星之旅", duration=d, like=1500)
+              for i, d in enumerate(("0:14", "0:15", "2:00:00", "2:00:01", "unknown"))]
+    assert compute_video_relevance(videos[1], target)
+    baseline = {"p0": 0, "rates": {"like": .05}}
+    entries, _ = score_season_pool([target], {1: videos}, half_days=7, eval_ts=now, baseline=baseline)
+    entry, = entries
+    expected = 100 * (math.sqrt(2) + 3) / 4 * math.sqrt(3)
+    assert entry.score == pytest.approx(expected)
+    assert {v.bvid for v in entry.top_videos} == {"1", "2", "4"}
+    assert all(v.contribution == pytest.approx(expected / 3) for v in entry.top_videos)
+
+
+def test_sensitive_excluded_from_baseline_and_percentiles():
+    normal = [_target(1, "星之旅"), _target(2, "常青树", "ip:2")]
+    hidden = replace(_target(3, "隐藏番"), is_sensitive=True)
+    pool = {1: [_vid("a", 1, 100, 1)], 3: [_vid("b", 2, 1000000, 1)]}
+    expected, base = score_season_pool(normal, pool, half_days=7, eval_ts=1)
+    entries, actual = score_season_pool([hidden, *normal], pool, half_days=7, eval_ts=1)
+    assert actual == base and entries[:-1] == expected
+    last = entries[-1]
+    assert last.rank == 3 and last.flags == ("SENSITIVE",)
+    assert last.score == last.season_pct == last.video_count == 0
 
 
 def test_franchise_movie_search_terms():
@@ -250,45 +276,59 @@ def test_web_v2_weekly_and_live_heat_routes(tmp_path, monkeypatch):
         assert live.json()["cached"] is True
 
 
-def test_pool_window_ignores_last_season(tmp_path, monkeypatch):
-    store = HeatStore(tmp_path / "pool.db")
+def test_premiere_window():
     start = date(2026, 7, 1)
-    lower = int(timeutil.day_start(start - timedelta(days=180)).timestamp())
-    upper = int(timeutil.day_start(start).timestamp())
-    previous = _vid("previous", 1, 100, upper - 86400)
-    store.upsert_videos([previous, _vid("early", 1, 100, lower - 1), _vid("lower", 1, 100, lower),
-                         _vid("upper", 1, 100, upper), _vid("future", 1, 100, upper + 1)], "2026-04")
-    store.upsert_videos([previous], "2026-10")
-    monkeypatch.setattr(timeutil, "ts", lambda: upper)
-    assert {v.bvid for v in store.season_videos("2026-07")} == {"previous", "lower", "upper"}
-    assert {v.bvid for v in store.season_videos("2026-07", upper - 1)} == {"previous", "lower"}
+    for first in (date(2026, 6, 1), date(2026, 8, 1)):
+        target = replace(_target(1, "星海"), start_date=first.isoformat())
+        lower = int(timeutil.day_start(min(first, start) - timedelta(days=30)).timestamp())
+        assert _window(target, start, 1_783_500_000) == (lower, 1_783_500_000)
 
 
-@pytest.mark.parametrize("period,half", [("weekly", WEEKLY_HALF_DAYS), ("seasonal", SEASONAL_HALF_DAYS)])
-def test_engine_publishes_before_seasonal_feedback(tmp_path, monkeypatch, period, half):
+@pytest.mark.parametrize("period,extra", [("weekly", ("totalrank", 1)), ("seasonal", ("click", 2))])
+def test_engine_memory_merge_and_publish(tmp_path, monkeypatch, period, extra):
     now = 1_783_500_000
     monkeypatch.setattr(timeutil, "ts", lambda: now)
-    store = HeatStore(tmp_path / "engine.db")
-    target = _target(1, "星海")
-    monkeypatch.setattr(store, "load_season_targets", lambda _: [target])
-    engine = HeatEngine(store=store)
-    monkeypatch.setattr(engine, "_collect", AsyncMock(return_value=([], {}, {}, [])))
-    score = Mock(return_value=([], []))
-    sync = Mock()
-    publish = Mock()
-    monkeypatch.setattr(CharacterHeatEngine, "score_season", score)
-    monkeypatch.setattr(CharacterHeatEngine, "sync_appearances_from_heat", sync)
-    monkeypatch.setattr(store, "publish_board", publish)
-    result = asyncio.run(engine.run_season("2026-07", period_type=period))
-    score.assert_called_once_with("2026-07", half_days=half, eval_ts=now)
-    publish.assert_called_once_with(result, males=[], females=[])
-    if period == "seasonal":
-        sync.assert_called_once_with([], [], min_ups=5, top_n=30)
-    else:
-        sync.assert_not_called()
+    path = tmp_path / "engine.db"
+    init_v2_db(path)
+    with open_v2(path) as con:
+        con.executescript("""
+            INSERT INTO ip(ip_id,name_cn) VALUES('a','星之旅'),('b','隐藏番');
+            INSERT INTO anime(anime_id,ip_id,ip_order,name_cn,season,is_sensitive)
+            VALUES(1,'a',1,'星之旅','2026-07',0),(2,'b',1,'隐藏番','2026-07',1);
+            INSERT INTO character(char_id,ip_id,name_cn,gender)
+            VALUES(1,'a','蕾姆','F'),(2,'a','山田','M'),(3,'b','隐藏角色','M');
+            INSERT INTO alias(entity_type,entity_id,term,term_norm,origin,verdict,match_mode)
+            VALUES('char','1','蕾姆','蕾姆','manual','allow','bare_ok');
+        """)
+    lower = int(timeutil.day_start(date(2026, 6, 1)).timestamp())
+    original = dict(bvid="pv", title="星之旅 蕾姆 山田", play=100, pubdate=lower, duration="0:15", mid=1)
+    additions = [dict(original, bvid=str(i), title="蕾姆", mid=i, play=10000) for i in range(2, 6)]
 
-    sync.reset_mock()
-    publish.side_effect = RuntimeError("publish failed")
-    with pytest.raises(RuntimeError, match="publish failed"):
-        asyncio.run(engine.run_season("2026-07", period_type=period))
-    sync.assert_not_called()
+    async def search(term, **kwargs):
+        videos = [original]
+        if term != "星之旅":
+            videos += [*additions, dict(original, bvid="short", duration="0:14"),
+                       dict(original, bvid="long", duration="2:00:01"),
+                       dict(original, bvid="old", pubdate=lower - 1)]
+        return SearchResult(SearchOutcome.VIDEOS, videos)
+
+    client = AsyncMock()
+    client.search_videos.side_effect = search
+    engine = HeatEngine(db_path=path, client=client)
+    result = asyncio.run(engine.run_season("2026-07", period_type=period, dump_cache=tmp_path))
+    calls = client.search_videos.await_args_list
+    assert all(c.kwargs["begin_s"] == lower and c.kwargs["end_s"] == now for c in calls)
+    assert {c.args[0] for c in calls} == {"星之旅", "蕾姆", "星之旅 山田"}
+    for term in ("蕾姆", "星之旅 山田"):
+        assert {(c.kwargs["order"], c.kwargs["page"]) for c in calls if c.args[0] == term} == {
+            ("click", 1), extra}
+    assert result.baseline["p0"] == 100
+    assert result.entries[0].season_pct == 1 and result.entries[0].video_count == 1
+    data = json.loads((tmp_path / f"2026-07-{period}.json").read_text(encoding="utf8"))
+    assert data["matched"] == {"1": ["pv"]} and len(data["videos"]) == 5
+    with open_v2(path, readonly=True) as con:
+        assert dict(con.execute("SELECT title,video_count FROM ranking_entry")) == {
+            "星之旅": 1, "隐藏番": 0, "蕾姆": 5, "山田": 1}
+        flags = con.execute("SELECT flags_json FROM ranking_entry WHERE title='隐藏番'").fetchone()[0]
+        assert json.loads(flags) == ["SENSITIVE"]
+        assert con.execute("SELECT count(*) FROM appearance").fetchone()[0] == int(period == "seasonal")

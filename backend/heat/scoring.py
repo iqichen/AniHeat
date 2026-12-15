@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import replace
 from functools import lru_cache
-from math import exp, isfinite, sqrt
+from math import isfinite, sqrt
 from statistics import fmean, median
 
 from backend.heat_index.percentiles import compute_season_percentiles
@@ -17,11 +17,10 @@ from .models import AnimeTarget, ScoredEntry, TopVideoEvidence, VideoRecord
 ALGORITHM_VERSION = HEAT_ALGO
 WEEKLY_HALF_DAYS = 7.0
 SEASONAL_HALF_DAYS = 90.0
-COMPILATION_RE = re.compile(r"合集|导视|导览|盘点|总览|一览|汇总|B萌|萌战应援|年度动画巡礼|新番.{0,6}(?:吐槽|推荐|扫雷|杂谈|点评)", re.I)
 _METRICS = ("like", "favorites", "danmaku", "reply")
 _MOVIE = ("剧场版", "电影", "映画", "大电影")
 _FILM_RE = re.compile(r"新?[剧劇][场場]版|大?电影|映画|总集篇|前篇|后篇")
-_SUFFIX = re.compile(r"\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季期部]|S(?:eason)?\s*\d+|\d+(?:st|nd|rd|th) Season)\s*$", re.I)
+_SUFFIX = re.compile(r"\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季期部幕弹弾]|S(?:eason)?\s*\d+|\d+(?:st|nd|rd|th) Season)\s*$", re.I)
 
 
 @lru_cache(maxsize=32768)
@@ -39,6 +38,10 @@ def parse_duration_minutes(duration_str: str) -> float:
         return 1.0
 
 
+def valid_duration(duration: str) -> bool:
+    return 0.25 <= parse_duration_minutes(duration) <= 120.0
+
+
 def _unique(words: Sequence[str]) -> tuple[str, ...]:
     seen = {}
     for word in words:
@@ -51,10 +54,10 @@ def extract_movie_signals(title: str, ip_name: str) -> tuple[str, ...]:
     rest = _FILM_RE.sub("", title)
     if ip_name:
         rest = re.sub(re.escape(ip_name), "", rest, flags=re.I)
-    rest = re.sub(r"^\s*第\d+弹", "", rest).strip(" ：:～~-—·《》「」【】〈〉（）()[]")
+    rest = _SUFFIX.sub("", re.sub(r"^\s*第\d+弹", "", rest)).strip(" ：:～~-—·《》「」【】〈〉（）()[]！!？?")
     parts = re.split(r"[：:～~]|(?:\s+[-—]\s+)", rest)
-    cores = [s for s in (parts[-1].strip(), rest) if len(normalize(s)) >= 2
-             and normalize(s) != normalize(ip_name)]
+    cores = [_SUFFIX.sub("", s).strip(" ！!？?") for s in (parts[-1].strip(), rest)]
+    cores = [s for s in cores if len(normalize(s)) >= 2 and normalize(s) != normalize(ip_name)]
     return _unique([*_MOVIE, *cores])
 
 
@@ -64,7 +67,8 @@ def derive_search_terms(title: str, ip_name: str, auto_aliases: Sequence[str],
         cores = extract_movie_signals(title, ip_name)[len(_MOVIE):]
         terms = [*cores[:1], f"{ip_name} 剧场版" if ip_name else title, *manual_aliases]
         return _unique([s for s in terms if normalize(s) != normalize(ip_name)])
-    core = _SUFFIX.sub("", re.split(r"[～~：:]|\s+[-—]\s+", title, 1)[0]).strip()
+    left = re.split(r"[～~：:]|\s+[-—]\s+", title, 1)[0]
+    core = _SUFFIX.sub("", left if len(normalize(left)) >= 3 else title).strip()
     return _unique([core or title or ip_name, *manual_aliases, *auto_aliases])[:4]
 
 
@@ -78,10 +82,9 @@ def video_tags(video: dict) -> Sequence[str]:
     return ()
 
 
-def compute_video_relevance(video: dict, target: AnimeTarget,
-                            season_term_groups: list[list[str]]) -> tuple[float, float]:
-    tags = [normalize(t) for t in video_tags(video)]
-    title = normalize(re.sub("<[^>]+>", "", str(video.get("title") or video.get("title_clean") or "")))
+def compute_video_relevance(video: VideoRecord, target: AnimeTarget, long_keys=()) -> bool:
+    tags = [normalize(t) for t in video.tags]
+    title = normalize(video.title)
 
     def tagged(terms):
         return any(key in tag for term in terms if (key := normalize(term)) for tag in tags)
@@ -93,12 +96,11 @@ def compute_video_relevance(video: dict, target: AnimeTarget,
         ip = normalize(target.ip_name)
         tag_hit |= bool(ip and any(ip in t for t in tags) and tagged(target.movie_signals))
         title_hit |= bool(ip and ip in title and any(normalize(s) in title for s in target.movie_signals))
-    coef = 1.0 if tag_hit else 0.85 if title_hit else 0.0
-    return coef, 1.0 / max(1, sum(tagged(group) for group in season_term_groups))
+    return title_hit or (tag_hit and not any(key in title for key in long_keys))
 
 
 def compute_dynamic_baseline(all_videos: Sequence[VideoRecord]) -> dict:
-    valid = [v for v in all_videos if v.play > 0 and v.coef >= 0.5]
+    valid = [v for v in all_videos if v.play > 0 and valid_duration(v.duration)]
     plays = sorted(v.play for v in valid)
     if not plays:
         return {"p0": 0.0, "rates": dict.fromkeys(_METRICS, 0.0)}
@@ -115,8 +117,8 @@ def compute_dynamic_baseline(all_videos: Sequence[VideoRecord]) -> dict:
 
 
 def score_videos(videos: Sequence[VideoRecord], baseline: dict, *, half_days: float, eval_ts: int,
-                 top_k_videos: int = 3, own=(), long_keys=()):
-    """单实体 L2 热度、视频数、UP 数与反投影证据。跨番标题降权仅由番榜传入。"""
+                 top_k_videos: int = 3):
+    """单实体 L2 热度、视频数、UP 数与反投影证据。"""
     if not isfinite(half_days) or half_days <= 0:
         raise ValueError("half_days 必须为正数")
     p0 = baseline["p0"]
@@ -127,19 +129,14 @@ def score_videos(videos: Sequence[VideoRecord], baseline: dict, *, half_days: fl
     squares = defaultdict(float)
     items = []
     for v in videos:
-        if v.play <= 0 or v.coef < 0.5 or v.pubdate > eval_ts:
+        if v.play <= 0 or not valid_duration(v.duration) or v.pubdate > eval_ts:
             continue
-        title = normalize(v.title)
-        extra = 0.25 if COMPILATION_RE.search(v.title) else 1.0
-        if not any(k in title for k in own) and any(k in title for k in long_keys):
-            extra *= 0.15
-        short = exp(min(0.0, parse_duration_minutes(v.duration) / 0.5 - 1))
         quality = fmean(
             sqrt((1 + (getattr(v, key) + r * p0) / (r * (v.play + p0))) / 2) if r else 1.0
             for key, r in metrics
         )
         age = max(eval_ts - v.pubdate, 0) / 86400
-        score = sqrt(v.play) * quality * short * v.coef * v.split * extra / (1 + (age / half_days) ** 2)
+        score = sqrt(v.play) * quality / (1 + (age / half_days) ** 2)
         squares[v.mid] += score ** 2
         items.append((v, score ** 2))
     ups = {mid: sqrt(x) for mid, x in squares.items()}
@@ -156,25 +153,26 @@ def score_season_pool(targets: Sequence[AnimeTarget], videos_by_anime: dict[int,
                       top_k_videos: int = 3) -> tuple[list[ScoredEntry], dict]:
     if not isfinite(half_days) or half_days <= 0:
         raise ValueError("half_days 必须为正数")
+    normal = [t for t in targets if not t.is_sensitive]
     if baseline is None:
-        pool = {v.bvid: v for t in targets for v in videos_by_anime.get(t.anime_id, ())
-                if v.play > 0 and v.coef >= 0.5 and v.pubdate <= eval_ts}
+        pool = {v.bvid: v for t in normal for v in videos_by_anime.get(t.anime_id, ())
+                if v.play > 0 and valid_duration(v.duration) and v.pubdate <= eval_ts}
         baseline = compute_dynamic_baseline(list(pool.values()))
-    if not targets:
-        return [], baseline
-    keys = {t.anime_id: {normalize(s) for s in t.search_terms} - {""} for t in targets}
-    long_keys = {k for group in keys.values() for k in group if len(k) >= 3}
     entries = []
-    for t in targets:
-        own = keys[t.anime_id]
+    for t in normal:
         total, count, up_count, top = score_videos(
             videos_by_anime.get(t.anime_id, ()), baseline, half_days=half_days, eval_ts=eval_ts,
-            top_k_videos=top_k_videos, own=own, long_keys=long_keys)
+            top_k_videos=top_k_videos)
         entries.append(ScoredEntry(t.anime_id, t.bgm_id, t.ip_id, t.title, total, 0, 0.0,
                                    count, up_count, top_videos=top))
     winners = {}
     for entry in sorted(entries, key=lambda e: (-e.score, e.anime_id)):
         winners.setdefault(entry.ip_id, entry)
     percentiles = compute_season_percentiles([e.score for e in winners.values()])
-    return [replace(e, rank=i, season_pct=p) for i, (e, p) in
-            enumerate(zip(winners.values(), percentiles), 1)], baseline
+    ranked = [replace(e, rank=i, season_pct=p) for i, (e, p) in
+              enumerate(zip(winners.values(), percentiles), 1)]
+    for t in targets:
+        if t.is_sensitive:
+            ranked.append(ScoredEntry(t.anime_id, t.bgm_id, t.ip_id, t.title, 0.0, len(ranked) + 1,
+                                      0.0, 0, 0, flags=("SENSITIVE",)))
+    return ranked, baseline

@@ -1,13 +1,13 @@
-"""从单库视频池离线重算体检证据，不发布榜单。"""
+"""从季榜 JSON 缓存离线重算体检证据，不发布榜单。"""
+import json
 from collections import defaultdict
-from dataclasses import replace
 from pathlib import Path
 
-from backend.db_v2.v2_schema import open_v2
+from backend.db_v2.v2_schema import open_v2, season_key
 from backend.heat.character import CharacterHeatEngine
-from backend.heat.scoring import SEASONAL_HALF_DAYS, compute_video_relevance, normalize, score_season_pool
+from backend.heat.models import VideoRecord
+from backend.heat.scoring import normalize, score_season_pool
 from backend.heat.store import HeatStore
-from backend.lib import timeutil
 from backend.lib.db import CACHE_DIR
 
 OUT_DIR = Path(CACHE_DIR) / "maint"
@@ -15,21 +15,19 @@ OUT_DIR = Path(CACHE_DIR) / "maint"
 
 def run_season(label):
     store = HeatStore()
-    now = timeutil.ts()
-    targets = store.load_season_targets(label)
-    pool = store.season_videos(label, eval_ts=now)
-    groups = [list(t.search_terms) for t in targets]
-    matched = defaultdict(list)
-    for v in pool:
-        raw = {"title": v.title, "tags": v.tags}
-        for t in targets:
-            coef, split = compute_video_relevance(raw, t, groups)
-            if coef:
-                matched[t.anime_id].append(replace(v, coef=coef, split=split))
-    anime, _ = score_season_pool(targets, matched, half_days=SEASONAL_HALF_DAYS,
-                                 eval_ts=now, top_k_videos=len(pool))
+    season = season_key(label)
+    path = Path(CACHE_DIR) / f"{season}-seasonal.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"请先使用 --season {season} --dump-cache --no-publish 导出季榜缓存")
+    data = json.loads(path.read_text(encoding="utf8"))
+    pool = [VideoRecord(**v) for v in data["videos"]]
+    videos = {v.bvid: v for v in pool}
+    matched = {int(aid): [videos[key] for key in keys] for aid, keys in data["matched"].items()}
+    params = dict(half_days=data["half_days"], eval_ts=data["eval_ts"], top_k_videos=len(pool))
+    targets = [t for t in store.load_season_targets(season) if t.is_sensitive or t.anime_id in matched]
+    anime, baseline = score_season_pool(targets, matched, **params)
     males, females = CharacterHeatEngine(store.db_path).score_season(
-        label, eval_ts=now, top_k_videos=len(pool))
+        season, pool, baseline=baseline, **params)
     aliases = defaultdict(list)
     with open_v2(store.db_path, readonly=True) as con:
         for kind, key, term in con.execute("SELECT entity_type, entity_id, term FROM alias WHERE verdict='allow'"):

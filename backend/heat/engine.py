@@ -3,22 +3,24 @@ from __future__ import annotations
 import argparse
 import asyncio
 import inspect
+import json
 import re
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date, timedelta
 from html import unescape
-from types import SimpleNamespace
+from pathlib import Path
 
 from backend.db_v2.v2_schema import season_key
 from backend.lib import timeutil
+from backend.lib.db import CACHE_DIR
 
 from .character import CharacterHeatEngine
 from .client import BiliSearchClient
 from .models import AnimeTarget, BoardResult, SearchOutcome, SearchResult, VideoRecord
 from .scoring import (
     ALGORITHM_VERSION, SEASONAL_HALF_DAYS, WEEKLY_HALF_DAYS,
-    compute_video_relevance, normalize, score_season_pool, video_tags,
+    compute_video_relevance, normalize, score_season_pool, valid_duration, video_tags,
 )
 from .store import HeatStore
 
@@ -27,13 +29,13 @@ class SearchUnavailable(RuntimeError):
     """所有有效搜索均失败，不能将本次结果记作零热度。"""
 
 
-def _record(raw: dict, target: AnimeTarget, groups: list[list[str]]) -> VideoRecord | None:
+def _record(raw: dict) -> VideoRecord | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("bvid"), str) or not raw["bvid"]:
         return None
     if not isinstance(raw.get("title", ""), str):
         return None
-    coef, split = compute_video_relevance(raw, target, groups)
-    if coef < 0.5:
+    duration = str(raw.get("duration", ""))
+    if not valid_duration(duration):
         return None
 
     def number(*names: str) -> int:
@@ -49,26 +51,19 @@ def _record(raw: dict, target: AnimeTarget, groups: list[list[str]]) -> VideoRec
                        unescape(re.sub("<[^>]+>", "", raw.get("title") or "")), tuple(video_tags(raw)),
                        number("pubdate"), number("play"), number("like", "likes"),
                        number("favorites", "favorite"), number("danmaku", "video_review"),
-                       number("reply", "review"), str(raw.get("duration") or "1:0"), coef, split)
+                       number("reply", "review"), duration)
 
 
-def _window(target: AnimeTarget, start: date, eval_ts: int, history: bool,
-            dates: list[str]) -> tuple[int, int]:
-    from backend.lib import bili
+def _begin(start: date) -> int:
+    return int(timeutil.day_start(start - timedelta(days=30)).timestamp())
 
+
+def _window(target: AnimeTarget, start: date, eval_ts: int) -> tuple[int, int]:
     try:
         first = date.fromisoformat(target.start_date[:10]) if target.start_date else start
     except ValueError:
         first = start
-    context = SimpleNamespace(history=history, now=eval_ts)
-    begin, end = bili.anime_search_window(first.isoformat(), context)
-    if history:
-        nxt = next((d for d in dates if d > first.isoformat()), None)
-        if nxt:
-            days = max(bili.PAST_WINDOW_MIN_DAYS, min(bili.PAST_WINDOW_MAX_DAYS,
-                       (date.fromisoformat(nxt) - first).days))
-            end = min(end, int(timeutil.day_end(first + timedelta(days=days - 1)).timestamp()))
-    return max(begin, int(timeutil.day_start(start).timestamp())), min(end, eval_ts)
+    return _begin(min(first, start)), eval_ts
 
 
 class HeatEngine:
@@ -78,32 +73,40 @@ class HeatEngine:
         self.client = client or BiliSearchClient()
         self.concurrency = max(1, concurrency)
 
+    async def _search(self, sem, term, order, page, begin, end):
+        try:
+            async with sem:
+                return await self.client.search_videos(term, page=page, order=order, begin_s=begin, end_s=end)
+        except Exception as exc:
+            return SearchResult(SearchOutcome.ERROR, [], error=str(exc))
+
     async def _collect(self, targets: list[AnimeTarget], windows: dict[int, tuple[int, int]],
                        half_days: float, eval_ts: int, deep_count: int, weekly: bool,
                        progress_cb=None, strict: bool = False):
-        groups = [list(t.search_terms) for t in targets]
-        pool: dict[int, dict[str, VideoRecord]] = {t.anime_id: {} for t in targets}
+        sensitive = [t for t in targets if t.is_sensitive]
+        targets = [t for t in targets if not t.is_sensitive]
+        long_keys = {k for t in targets for term in t.search_terms if len(k := normalize(term)) >= 3}
+        videos: dict[str, VideoRecord] = {}
+        matched: dict[int, dict[str, None]] = {t.anime_id: {} for t in targets}
         winners: dict[int, tuple[str, SearchResult]] = {}
         outcomes = Counter()
         sem = asyncio.Semaphore(self.concurrency)
 
         async def page(t: AnimeTarget, term: str, order: str, n: int) -> tuple[SearchResult, int]:
             begin, end = windows[t.anime_id]
-            try:
-                async with sem:
-                    result = await self.client.search_videos(term, page=n, order=order, begin_s=begin, end_s=end)
-            except Exception as exc:
-                result = SearchResult(SearchOutcome.ERROR, [], error=str(exc))
+            result = await self._search(sem, term, order, n, begin, end)
             outcomes[result.outcome.value] += 1
             if result.outcome != SearchOutcome.VIDEOS:
                 return result, 0
             plays = 0
             seen = set()
             for raw in result.videos:
-                video = _record(raw, t, groups)
-                if video and begin <= video.pubdate <= end and video.bvid not in seen:
+                video = _record(raw)
+                if (video and begin <= video.pubdate <= end and video.bvid not in seen
+                        and compute_video_relevance(video, t, long_keys)):
                     seen.add(video.bvid)
-                    pool[t.anime_id][video.bvid] = video
+                    videos.setdefault(video.bvid, video)
+                    matched[t.anime_id][video.bvid] = None
                     plays += video.play
             return result, plays
 
@@ -148,33 +151,44 @@ class HeatEngine:
 
         def score():
             valid = [t for t in targets if t.anime_id in winners]
-            return score_season_pool(valid, {k: list(v.values()) for k, v in pool.items()},
-                                     half_days=half_days, eval_ts=eval_ts)
+            pool = {aid: [videos[key] for key in keys] for aid, keys in matched.items()}
+            return score_season_pool(valid + sensitive, pool, half_days=half_days, eval_ts=eval_ts)
 
         def reject_incomplete(reason):
             error = SearchUnavailable if outcomes["packet"] or outcomes["error"] else RuntimeError
             raise error(f"{reason}，拒绝写入零热度 {dict(outcomes)}")
 
-        if not any(t.search_terms for t in targets):
+        if targets and not any(t.search_terms for t in targets):
             raise ValueError("没有可用搜索词")
         await stage("screen", targets, screen)
-        if not winners:
+        if targets and not winners:
             reject_incomplete("BILI_NO_VALID_PAGE 无有效首屏")
         rough, _ = score()
         selected = {e.anime_id for e in rough[:max(0, deep_count)]}
         deep = [t for t in targets if t.anime_id in selected]
         await stage("deep", deep, deepen)
-        videos = {v.bvid: v for items in pool.values() for v in items.values()}
         entries, baseline = score()
         if strict and not any(e.video_count for e in entries) and any(
                 outcomes[k.value] for k in (SearchOutcome.ERROR, SearchOutcome.PACKET, SearchOutcome.BANNED)):
             reject_incomplete("BILI_INCOMPLETE 搜索不完整")
-        stats = dict(targets=len(targets), deep=len(deep), videos=len(videos),
+        stats = dict(targets=len(targets), sensitive=len(sensitive), deep=len(deep), videos=len(videos),
                      outcomes=dict(outcomes), missing_first_pages=len(targets) - len(winners))
-        return entries, baseline, stats, list(videos.values())
+        return entries, baseline, stats, videos, {aid: list(matched[aid]) for aid in matched if aid in winners}
 
-    async def run_season(self, season: str, *, period_type: str = "seasonal", deep_count: int = 25,
-                         publish: bool = True, progress_cb=None) -> BoardResult:
+    async def _supplement(self, plan, videos, begin, end):
+        sem = asyncio.Semaphore(self.concurrency)
+        results = await asyncio.gather(*(self._search(sem, *query, begin, end) for query in plan))
+        for result in results:
+            if result.outcome != SearchOutcome.VIDEOS:
+                continue
+            for raw in result.videos:
+                video = _record(raw)
+                if video and begin <= video.pubdate <= end:
+                    videos.setdefault(video.bvid, video)
+        return dict(Counter(r.outcome.value for r in results))
+
+    async def run_season(self, season: str, *, period_type: str = "seasonal", deep_count: int = 20,
+                         publish: bool = True, progress_cb=None, dump_cache: Path | None = None) -> BoardResult:
         season = season_key(season)
         if period_type not in ("seasonal", "weekly") or not re.fullmatch(r"\d{4}-(01|04|07|10)", season):
             raise ValueError((season, period_type))
@@ -191,54 +205,57 @@ class HeatEngine:
         eval_ts = now
         if history:
             eval_ts = min(now, int(timeutil.day_end(next_start + timedelta(days=6)).timestamp()))
-        dates = {ip: self.store.ip_dates(ip) for ip in {t.ip_id for t in targets}} if history else {}
-        windows = {t.anime_id: _window(t, start, eval_ts, history, dates.get(t.ip_id, [])) for t in targets}
-        skipped = [t.anime_id for t in targets if windows[t.anime_id][0] >= windows[t.anime_id][1]]
-        targets = [t for t in targets if windows[t.anime_id][0] < windows[t.anime_id][1]]
-        if not targets:
-            raise ValueError(f"{season} 暂无有效搜索窗口")
+        windows = {t.anime_id: _window(t, start, eval_ts) for t in targets if not t.is_sensitive}
         weekly = period_type == "weekly"
         half = WEEKLY_HALF_DAYS if weekly else SEASONAL_HALF_DAYS
-        entries, baseline, stats, videos = await self._collect(
+        entries, baseline, stats, videos, matched = await self._collect(
             targets, windows, half, eval_ts, deep_count, weekly, progress_cb)
-        stats["skipped_windows"] = skipped
-        self.store.upsert_videos(videos, season)
+        roster = CharacterHeatEngine(self.store.db_path).load_season(season)
+        params = dict(half_days=half, eval_ts=eval_ts, baseline=baseline)
+        males, females = roster.score(list(videos.values()), **params)
+        plan = roster.search_plan((males, females), weekly) if windows else []
+        if plan:
+            stats["character_outcomes"] = await self._supplement(plan, videos, _begin(start), eval_ts)
+            males, females = roster.score(list(videos.values()), **params)
+        stats["merged_videos"] = len(videos)
+        if dump_cache is not None:
+            path = dump_cache if dump_cache.suffix == ".json" else dump_cache / f"{season}-{period_type}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = dict(season=season, eval_ts=eval_ts, half_days=half, matched=matched,
+                           videos=[asdict(v) for v in videos.values()])
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf8")
         result = BoardResult(season, period_type, timeutil.iso(timeutil.from_ts(eval_ts)), half,
                              ALGORITHM_VERSION, entries, baseline, stats)
-        characters = CharacterHeatEngine(self.store.db_path)
-        males, females = characters.score_season(season, half_days=half, eval_ts=eval_ts)
         if publish:
             self.store.publish_board(result, males=males, females=females)
-            if period_type == "seasonal":
-                characters.sync_appearances_from_heat(males, females, min_ups=5, top_n=30)
         return result
 
     async def compute_ip_heat(self, target_id: str | int, *, save: bool = True) -> dict:
         target = self.store.load_ip_target(target_id)
         if not target:
             raise LookupError(f"未找到作品 {target_id}")
+        first = self.store.load_ip_target(target.ip_id) or target
+        if target.is_sensitive or first.is_sensitive:
+            return dict(ip_id=target.ip_id, heat=0, bili_heat=0, quality="rule_override",
+                        video_count=0, up_count=0, stats={})
         dates = self.store.ip_dates(target.ip_id)
         if not dates:
             raise ValueError(f"{target.ip_id} 没有首播日")
-        begin = int(timeutil.day_start(date.fromisoformat(dates[0])).timestamp())
+        begin = _begin(date.fromisoformat(dates[0]))
         now = int(timeutil.ts())
         if begin > now:
             raise ValueError(f"{target.ip_id} 尚未首播")
-        first = target
-        if target_id != target.ip_id:
-            first = self.store.load_ip_target(target.ip_id) or target
         denied = {normalize(term) for term in self.store.denied_terms(first.ip_id, first.anime_id)}
         terms = tuple(dict.fromkeys(term for term in (first.ip_name, *first.search_terms)
                                     if normalize(term) not in denied))
         target = replace(first, search_terms=tuple(filter(None, terms)), is_franchise_movie=False,
                          movie_signals=())
-        entries, _, stats, videos = await self._collect(
+        entries, _, stats, _, _ = await self._collect(
             [target], {target.anime_id: (begin, now)}, SEASONAL_HALF_DAYS, now, 1, False, strict=True)
         entry = entries[0]
         heat = round(entry.score)
         quality = "measured" if entry.video_count else "confirmed_empty"
         if save:
-            self.store.upsert_videos(videos, target.season)
             self.store.append_ip_heat(target.ip_id, heat, quality=quality)
         return dict(ip_id=target.ip_id, heat=heat, bili_heat=heat, quality=quality,
                     video_count=entry.video_count, up_count=entry.up_count, stats=stats)
@@ -254,10 +271,12 @@ async def _main() -> None:
     parser.add_argument("--period", choices=["seasonal", "weekly"], default="seasonal")
     parser.add_argument("--no-publish", action="store_true")
     parser.add_argument("--concurrency", type=int, default=6)
+    parser.add_argument("--dump-cache", nargs="?", const=Path(CACHE_DIR), type=Path,
+                        help="导出视频及番剧归属，可指定 JSON 文件或目录，默认 cache/")
     args = parser.parse_args()
     async with BiliSearchClient() as client:
         result = await HeatEngine(client=client, db_path=args.db_path, concurrency=args.concurrency).run_season(
-            args.season, period_type=args.period, publish=not args.no_publish)
+            args.season, period_type=args.period, publish=not args.no_publish, dump_cache=args.dump_cache)
     print(result.season, result.period_type, result.as_of, result.stats)
     for entry in result.entries:
         print(entry.rank, entry.title, round(entry.score))

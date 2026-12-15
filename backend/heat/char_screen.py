@@ -19,7 +19,7 @@ from backend.db_v2.v2_schema import season_key
 from backend.lib import db, timeutil
 
 from .schema import read_only, read_write
-from .scoring import compute_video_relevance, normalize
+from .scoring import normalize
 from .store import HeatStore
 
 V1 = Path(db.DATA_DIR) / "archive/v1/anime.db"
@@ -125,18 +125,7 @@ class CharacterScreener:
                   AND entity_type='anime' AND anime_id IS NOT NULL
             """, (season,)))
         peak = max(scores.values(), default=0) or 1
-        heat = {key: value / peak for key, value in scores.items()}
-        if any(t.anime_id not in heat for t in targets):
-            # 两种信号量纲不同，池内按全季最高聚合值归一化，只填缺项。
-            totals = defaultdict(float)
-            for v in self.store.season_videos(season):
-                for t in targets:
-                    coef, _ = compute_video_relevance({"title": v.title, "tags": v.tags}, t, [])
-                    totals[t.anime_id] += coef * sqrt(max(0, v.play))
-            peak = max(totals.values(), default=0) or 1
-            for t in targets:
-                heat.setdefault(t.anime_id, totals[t.anime_id] / peak)
-        return heat
+        return {t.anime_id: scores.get(t.anime_id, 0) / peak for t in targets}
 
     def _candidate(self, t, source, item):
         if not item.get("has_cv", bool(item.get("actors"))):
@@ -247,7 +236,7 @@ class CharacterScreener:
         season = season_key(season)
         if top_k < 0 or not re.fullmatch(r"\d{4}-(01|04|07|10)", season):
             raise ValueError((season, top_k))
-        targets = self.store.character_targets(season)
+        targets = [t for t in self.store.character_targets(season) if not t.is_sensitive]
         heat = self._heat(season, targets)
         active_targets = [t for t in targets if heat.get(t.anime_id, 0) > 0]
         self._prefetch("subjects", [t.bgm_id for t in active_targets if t.bgm_id])

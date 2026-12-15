@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS ip (
 CREATE TABLE IF NOT EXISTS anime (
     anime_id INTEGER PRIMARY KEY AUTOINCREMENT, ip_id TEXT REFERENCES ip(ip_id),
     ip_order INTEGER, is_split_cour INTEGER NOT NULL DEFAULT 0,
-    is_ongoing INTEGER NOT NULL DEFAULT 0, bgm_id INTEGER UNIQUE,
+    is_ongoing INTEGER NOT NULL DEFAULT 0, is_sensitive INTEGER NOT NULL DEFAULT 0,
+    bgm_id INTEGER UNIQUE,
     mal_id INTEGER, anilist_id INTEGER, bili_season_id INTEGER,
     name_cn TEXT, name_jp TEXT, name_en TEXT, cover_url TEXT, season TEXT,
     start_date TEXT, end_date TEXT, episodes INTEGER, type TEXT, airing_status TEXT,
@@ -110,14 +111,6 @@ CREATE TABLE IF NOT EXISTS char_screen (
     decision TEXT NOT NULL DEFAULT 'keep' CHECK(decision IN ('keep','drop','manual')),
     screened_at TEXT NOT NULL, PRIMARY KEY(season, anime_id, char_id)
 );
-CREATE TABLE IF NOT EXISTS video_pool (
-    bvid TEXT PRIMARY KEY, mid INTEGER NOT NULL DEFAULT 0, author TEXT NOT NULL DEFAULT '',
-    title TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]',
-    pubdate INTEGER NOT NULL DEFAULT 0, play INTEGER NOT NULL DEFAULT 0,
-    likes INTEGER NOT NULL DEFAULT 0, favorites INTEGER NOT NULL DEFAULT 0,
-    danmaku INTEGER NOT NULL DEFAULT 0, reply INTEGER NOT NULL DEFAULT 0,
-    duration TEXT NOT NULL DEFAULT '1:0', last_season TEXT, fetched_at TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS ranking_run (
     run_id INTEGER PRIMARY KEY AUTOINCREMENT, season TEXT NOT NULL,
     period_type TEXT NOT NULL CHECK(period_type IN ('weekly','seasonal')),
@@ -148,8 +141,6 @@ CREATE TABLE IF NOT EXISTS ranking_top_video (
     contribution REAL NOT NULL, contrib_pct REAL NOT NULL,
     PRIMARY KEY(run_id, entity_type, entity_id, position)
 );
-CREATE INDEX IF NOT EXISTS ix_video_pool_pubdate ON video_pool(pubdate);
-CREATE INDEX IF NOT EXISTS ix_video_season ON video_pool(last_season);
 CREATE INDEX IF NOT EXISTS ix_run_season ON ranking_run(season, period_type, is_current);
 CREATE INDEX IF NOT EXISTS ix_entry_rank ON ranking_entry(run_id, entity_type, rank);
 

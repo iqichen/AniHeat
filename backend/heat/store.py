@@ -5,13 +5,13 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import astuple, replace
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 from backend.db_v2.v2_schema import season_key
 from backend.lib import db, timeutil
 
-from .models import AliasProfile, AnimeTarget, BoardResult, ScoredEntry, VideoRecord
+from .models import AliasProfile, AnimeTarget, BoardResult, ScoredEntry
 from .schema import read_only, read_write
 from .scoring import derive_search_terms, extract_movie_signals, normalize
 
@@ -57,7 +57,8 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
     return AnimeTarget(row["anime_id"], row["bgm_id"], row["ip_id"], ip, title,
                        row["name_jp"] or row["ip_jp"] or "", kind, _date(row["start_date"]),
                        row["season"] or "", movie, terms,
-                       extract_movie_signals(title, ip) if movie else (), row.get("ban_status") or "none")
+                       extract_movie_signals(title, ip) if movie else (), row.get("ban_status") or "none",
+                       is_sensitive=bool(row["is_sensitive"]))
 
 
 class HeatStore:
@@ -88,17 +89,6 @@ class HeatStore:
     def character_targets(self, season: str) -> list[AnimeTarget]:
         return self._targets("a.season=? OR a.is_ongoing=1", (season_key(season),))
 
-    def season_videos(self, season: str, eval_ts: int | None = None) -> list[VideoRecord]:
-        start = date.fromisoformat(season_key(season) + "-01") - timedelta(days=180)
-        lower = int(timeutil.day_start(start).timestamp())
-        upper = timeutil.ts() if eval_ts is None else eval_ts
-        with read_only(self.db_path) as con:
-            return [VideoRecord(r["bvid"], r["mid"], r["author"], r["title"],
-                                tuple(json.loads(r["tags_json"])), r["pubdate"], r["play"],
-                                r["likes"], r["favorites"], r["danmaku"], r["reply"], r["duration"])
-                    for r in con.execute("SELECT * FROM video_pool WHERE pubdate BETWEEN ? AND ?",
-                                         (lower, upper))]
-
     def load_ip_target(self, ip_id_or_anime_id: str | int | None, *,
                        by: str | None = None) -> AnimeTarget | None:
         key = ip_id_or_anime_id
@@ -127,7 +117,7 @@ class HeatStore:
             rows = con.execute("""
                 SELECT ip_id, max(substr(a.start_date,1,10)) AS last_start
                 FROM anime a JOIN ip USING(ip_id)
-                WHERE date(a.start_date) IS NOT NULL AND substr(a.start_date,1,10) <= ?
+                WHERE a.is_sensitive=0 AND date(a.start_date) IS NOT NULL AND substr(a.start_date,1,10) <= ?
                 GROUP BY ip_id ORDER BY last_start DESC, ip_id
             """, (timeutil.today_str(),)).fetchall()
         pending = {r["ip_id"]: r["last_start"] for r in rows if ids is None or r["ip_id"] in ids}
@@ -146,21 +136,6 @@ class HeatStore:
                         if stamp >= cutoff and timeutil.from_ts(stamp).date().isoformat() >= pending[ip]:
                             del pending[ip]
         return list(pending)
-
-    def upsert_videos(self, videos: Sequence[VideoRecord], season: str) -> int:
-        now = timeutil.iso()
-        with read_write(self.db_path) as con:
-            return con.executemany("""
-                INSERT INTO video_pool(bvid,mid,author,title,tags_json,pubdate,play,likes,
-                    favorites,danmaku,reply,duration,last_season,fetched_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(bvid) DO UPDATE SET mid=excluded.mid,author=excluded.author,
-                    title=excluded.title,tags_json=excluded.tags_json,pubdate=excluded.pubdate,
-                    play=excluded.play,likes=excluded.likes,favorites=excluded.favorites,
-                    danmaku=excluded.danmaku,reply=excluded.reply,duration=excluded.duration,
-                    last_season=excluded.last_season,fetched_at=excluded.fetched_at
-            """, ((v.bvid, v.mid, v.author, v.title, _json(v.tags), v.pubdate, v.play, v.like,
-                   v.favorites, v.danmaku, v.reply, v.duration, season, now) for v in videos)).rowcount
 
     def publish_board(self, result: BoardResult, males: Sequence[ScoredEntry] | None = None,
                       females: Sequence[ScoredEntry] | None = None) -> int:
@@ -188,6 +163,9 @@ class HeatStore:
             """, (season, period, key, result.as_of, result.half_days, result.algorithm_version,
                   _json(result.baseline), _json(result.stats), now)).lastrowid
             for e in result.entries:
+                if "SENSITIVE" in e.flags:
+                    self._write_entry(con, run, "anime", e)
+                    continue
                 old = previous.get(str(e.anime_id))
                 delta = old["rank"] - e.rank if old else None
                 change = (e.score / old["score"] - 1) * 100 if old and old["score"] else None
@@ -203,7 +181,27 @@ class HeatStore:
             for kind, entries in (("char_m", males), ("char_f", females)):
                 for e in entries or ():
                     self._write_entry(con, run, kind, e)
+            if period == "seasonal" and males is not None and females is not None:
+                self.sync_appearances_from_heat(con, males, females)
             return run
+
+    @staticmethod
+    def sync_appearances_from_heat(con, males, females, *, min_ups: int = 5, top_n: int = 30) -> int:
+        """用当季 B 站高热角色反哺补录漏挂的 appearance（不覆盖已有记录）。"""
+        rows = [
+            (e.anime_id, e.char_id, 1, "bili_inferred")
+            for board in (males[:top_n], females[:top_n])
+            for e in board
+            if e.anime_id and e.char_id and e.up_count >= min_ups and e.score > 0
+        ]
+        if not rows:
+            return 0
+        before = con.total_changes
+        con.executemany(
+            "INSERT OR IGNORE INTO appearance(anime_id,char_id,has_cv,bgm_relation) VALUES(?,?,?,?)",
+            rows,
+        )
+        return con.total_changes - before
 
     def publish_char_board(self, run_id: int, males: Sequence[ScoredEntry],
                            females: Sequence[ScoredEntry]) -> None:

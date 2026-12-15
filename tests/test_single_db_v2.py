@@ -112,7 +112,7 @@ def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
     with open_v2(catalog) as con:
         con.execute("INSERT INTO character(char_id,name_cn,gender) VALUES (7,'小海','M')")
         indexes = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
-        assert "ix_video_pool_pubdate" in indexes
+        assert con.execute("SELECT is_sensitive FROM anime WHERE anime_id=7").fetchone()[0] == 0
         assert not indexes.intersection({"ix_alias_entity", "ix_metric_time"})
 
     store = HeatStore(catalog)
@@ -130,6 +130,15 @@ def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
         runs[period] = store.publish_board(result, males=[male], females=[female])
         with pytest.raises(ValueError, match="char_id"):
             store.publish_board(result, males=[male], females=[replace(female, char_id=None)])
+        if period == "seasonal":
+            with monkeypatch.context() as patch:
+                def fail_sync(con, males, females):
+                    assert con.in_transaction
+                    raise RuntimeError("sync failed")
+
+                patch.setattr(store, "sync_appearances_from_heat", fail_sync)
+                with pytest.raises(RuntimeError, match="sync failed"):
+                    store.publish_board(result, males=[male], females=[female])
         boards = index.get_boards("2026-07", period)
         for kind, title in (("anime", "星海"), ("male", "小海"), ("female", "小星")):
             row, = boards[kind]
