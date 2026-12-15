@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from backend.heat_index.repository import HeatIndexRepository
-from backend.lib import common
+from backend.lib import common, db
 
 ROOT = Path(common.app_dir())
-repo = HeatIndexRepository()
+repo = HeatIndexRepository(db_path=db.ANIME_DB)
 
 
 def camel(value):
@@ -52,9 +50,7 @@ def current():
 
 
 def database(path):
-    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
-    con.row_factory = sqlite3.Row
-    return closing(con)
+    return db.read_only(path, timeout=15, rows=True)
 
 
 def record(row):
@@ -71,11 +67,10 @@ def record(row):
 
 
 def stats():
+    meta = repo.get_latest_curve_meta()
     with database(repo.anime_db) as con:
         anime, chars = con.execute('SELECT (SELECT count(*) FROM anime), '
                                    '(SELECT count(*) FROM "character")').fetchone()
-    meta = repo.get_latest_curve_meta()
-    with database(repo.index_db) as con:
         count = con.execute("SELECT count(*) FROM curve_snapshot WHERE as_of=? AND model_version=?",
                             meta).fetchone()[0] if meta else 0
     return dict(animeCount=anime, characterCount=chars, seasonCount=len(repo.list_seasons()),

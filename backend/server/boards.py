@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import datetime
 import threading
+from contextlib import contextmanager
 from io import BytesIO
+from weakref import WeakValueDictionary
 
 from backend.lib import timeutil
 
@@ -18,7 +20,22 @@ from backend.rank import heat_cache
 from backend.rank import names_db
 from backend.rank import poster
 from backend.rank.season import SeasonContext
-from backend.server.runtime import KeyedLocks
+
+
+class KeyedLocks:
+    def __init__(self):
+        self._guard = threading.Lock()
+        self._locks = WeakValueDictionary()
+
+    @contextmanager
+    def __call__(self, key):
+        with self._guard:
+            lock = self._locks.get(key)
+            if lock is None:
+                self._locks[key] = lock = threading.Lock()
+        with lock:
+            yield
+
 
 _paint_lock = KeyedLocks()      # 键：季度名。同一季别同时画两张一样的图
 

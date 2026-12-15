@@ -213,7 +213,7 @@ def main(argv=None):
     return result
 
 
-# ===== 训练表：model_train 里有 MAL id、开播/完结日的行
+# ===== 曲线与训练输入
 
 
 def _list(text):
@@ -224,47 +224,67 @@ def _list(text):
     return v if isinstance(v, list) else []
 
 
+def _curve_row(row):
+    return {
+        "bgm_id": int(row["bgm_id"]), "mal_id": int(row["mal_id"]),
+        "name_jp": row["name_jp"], "name_cn": row["name_cn"],
+        "s2_announce_date": (row["s2_announce_date"] or "")[:10] or None,
+        "start_date": row["start_date"][:10], "end_date": row["end_date"][:10],
+        "status": row["status"],
+    }
+
+
 def load_rows(db_path=ANIME_DB):
-    """曲线计算用：model_train 里能出曲线的行，只取曲线用到的列（id、名字、开播/完结/宣布日、status），按 bgm_id 排。"""
-    from backend.lib import db as _db
-    with _db.read_only(db_path, timeout=30) as con:
-        q = """select m.bgm_id, m.mal_id, a.name_jp, a.name_cn, m.s2_announce_date, m.start_date, m.end_date, m.status
-               from model_train m left join anime a on a.bgm_id = m.bgm_id
-               where m.mal_id is not null and m.start_date is not null and m.end_date is not null
-               order by m.bgm_id"""
-        return [{"bgm_id": int(bid), "mal_id": int(mal), "name_jp": jp, "name_cn": cn,
-                 "s2_announce_date": (s2 or "")[:10] or None,
-                 "start_date": sd[:10], "end_date": ed[:10], "status": status}
-                for (bid, mal, jp, cn, s2, sd, ed, status) in con.execute(q)]
+    """按 Bangumi ID 输出曲线输入。外部 ID 尚未绑定的作品留在 V2 查询层。"""
+    from backend.lib import db
+    from backend.db_v2.kizashi_queries import load_kizashi_inference_rows
+
+    with db.read_only(db_path, rows=True) as con:
+        if db.is_v2(con):
+            rows = load_kizashi_inference_rows(con)
+        else:
+            rows = con.execute("""
+                SELECT m.bgm_id, m.mal_id, a.name_jp, a.name_cn, m.s2_announce_date,
+                       m.start_date, m.end_date, m.status
+                FROM model_train m LEFT JOIN anime a ON a.bgm_id=m.bgm_id
+                WHERE m.mal_id IS NOT NULL AND m.start_date IS NOT NULL AND m.end_date IS NOT NULL
+                ORDER BY m.bgm_id
+            """)
+        return [_curve_row(r) for r in rows if r["bgm_id"] is not None]
 
 
 def load_train_rows(db_path=ANIME_DB):
-    """训练用（legacy_seq / legacy_shape）：同样的行，加上续作模型的全部特征列。"""
-    from backend.lib import db as _db
-    with _db.read_only(db_path, timeout=30) as con:
-        q = """select m.bgm_id, m.mal_id, a.name_jp, a.name_cn, m.anime_drive, m.s2_announce_date,
-                      m.mal_members, m.mal_score, m.start_date, m.end_date, coalesce(m.source_type, i.source_type),
-                      m.studio, m.streaming, m.tags, m.pixiv_illusts, m.status, m.bili_heat
-               from model_train m left join ip i on i.ip_id = m.ip_id
-               left join anime a on a.bgm_id = m.bgm_id
-               where m.mal_id is not null and m.start_date is not null and m.end_date is not null
-               order by m.bgm_id"""
-        rows = []
-        for (bid, mal, jp, cn, drive, s2, members, score, sd, ed, src, studio, streaming, tags, pix, status, bili) in con.execute(q):
-            rows.append({
-                "bgm_id": int(bid), "mal_id": int(mal), "name_jp": jp, "name_cn": cn,
-                "anime_drive": drive or "C", "s2_announce_date": (s2 or "")[:10] or None,
-                "mal_member": int(members or 0), "mal_score": score,
-                "start_date": sd[:10], "end_date": ed[:10],
-                "source": src or "",
-                "studio": [s.strip() for s in (studio or "").split("、") if s.strip()],
-                "streaming": _list(streaming),
-                "tags": _list(tags),
-                "pixiv_illusts": int(pix or 0),
-                "status": status,
-                "bili_heat": float(bili or 0),
+    """训练用（legacy_seq / legacy_shape），保留原有字段名、类型和默认值。"""
+    from backend.lib import db
+    from backend.db_v2.kizashi_queries import load_kizashi_training_rows
+
+    with db.read_only(db_path, rows=True) as con:
+        if db.is_v2(con):
+            rows = load_kizashi_training_rows(con)
+        else:
+            rows = con.execute("""
+                SELECT m.bgm_id, m.mal_id, a.name_jp, a.name_cn, m.anime_drive, m.s2_announce_date,
+                       m.mal_members, m.mal_score, m.start_date, m.end_date,
+                       coalesce(m.source_type, i.source_type) AS source_type,
+                       m.studio, m.streaming, m.tags, m.pixiv_illusts, m.status, m.bili_heat
+                FROM model_train m LEFT JOIN ip i ON i.ip_id=m.ip_id
+                LEFT JOIN anime a ON a.bgm_id=m.bgm_id ORDER BY m.bgm_id
+            """)
+        result = []
+        for r in rows:
+            if any(r[k] is None for k in ("bgm_id", "mal_id", "start_date", "end_date")):
+                continue
+            result.append({
+                **_curve_row(r),
+                "anime_drive": r["anime_drive"] or "C",
+                "mal_member": int(r["mal_members"] or 0), "mal_score": r["mal_score"],
+                "source": r["source_type"] or "",
+                "studio": [s.strip() for s in (r["studio"] or "").split("、") if s.strip()],
+                "streaming": _list(r["streaming"]), "tags": _list(r["tags"]),
+                "pixiv_illusts": int(r["pixiv_illusts"] or 0),
+                "bili_heat": float(r["bili_heat"] or 0),
             })
-        return rows
+        return result
 
 
 def rows_digest(db_path=ANIME_DB):

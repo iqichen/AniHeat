@@ -1,3 +1,6 @@
+# 本地内部文档（仅限本地多 Agent 维护使用，不推公开库）
+docs/
+
 # 机密与凭据：绝不进 git
 *.env
 bili_cred.env
@@ -9,6 +12,7 @@ proxy/mihomo-*.yaml
 proxy/*.tmp
 proxy/*.new
 proxy/nodes.json
+proxy/*.local.json
 proxy/identities.json
 proxy/identities.json.lock
 
@@ -45,7 +49,6 @@ kizashi/weights/*_models.pkl
 *.ttc
 *.ttf
 music/*
-!music/README_music.md
 !music/*.py
 !music/songs.json
 

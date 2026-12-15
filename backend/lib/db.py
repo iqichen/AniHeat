@@ -8,6 +8,8 @@ import ipaddress
 import json
 import os
 
+from backend.version import DB_SCHEMA_VERSION
+
 APP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 项目根目录
 DATA_DIR = os.path.join(APP_DIR, "data")
 CACHE_DIR = os.path.join(APP_DIR, "cache")
@@ -35,8 +37,15 @@ import sqlite3
 from typing import Iterator
 
 
+def is_v2(con: sqlite3.Connection) -> bool:
+    if not con.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='schema_meta'").fetchone():
+        return False
+    row = con.execute("SELECT value FROM main.schema_meta WHERE key='schema_version'").fetchone()
+    return row is not None and str(row[0]) == str(DB_SCHEMA_VERSION)
+
+
 def _attach_v2_compat(con: sqlite3.Connection, anime_path: str) -> None:
-    """若目标库是 v2（有 sequel_label 无 model_train），自动挂载 heat_index 并建 TEMP VIEW 兼容旧只读 SQL。"""
+    """旧双库过渡格式（有 sequel_label 无 model_train），自动挂载 heat_index 并建 TEMP VIEW 兼容旧只读 SQL。"""
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     if "sequel_label" not in tables or "model_train" in tables:
         return
@@ -63,7 +72,10 @@ def read_only(path: str = ANIME_DB, timeout: float = 30, rows: bool = False) -> 
         raise FileNotFoundError(path)
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=timeout)
     try:
-        _attach_v2_compat(con, path)
+        if is_v2(con):
+            con.execute("PRAGMA foreign_keys = ON")
+        else:
+            _attach_v2_compat(con, path)
         if rows:
             con.row_factory = sqlite3.Row
         yield con

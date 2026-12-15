@@ -1,0 +1,107 @@
+"""单库集成验证。仅使用 tmp_path，关闭后台调度和网络请求。"""
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.db_v2 import kizashi_queries
+from backend.db_v2.v2_schema import init_v2_db, open_v2
+from backend.heat import AliasResolver, HeatStore
+from backend.heat.models import BoardResult, ScoredEntry
+from backend.heat_index.repository import HeatIndexRepository
+from backend.lib import db
+from backend.version import DB_SCHEMA_VERSION, HEAT_ALGO
+from backend.web.app import create_app
+from backend.web.shared import repo
+from kizashi.inference import build, service
+
+
+@pytest.fixture
+def catalog(tmp_path):
+    path = tmp_path / "anime.db"
+    init_v2_db(path)
+    with open_v2(path) as con:
+        con.executescript("""
+            INSERT INTO ip(ip_id,name_cn,source_type) VALUES ('ip:z','星海','漫画');
+            INSERT INTO anime(anime_id,bgm_id,mal_id,ip_id,name_cn,name_jp,season,start_date,
+                              end_date,studio,tags,cover_url)
+            VALUES (7,701,99,'ip:z','星海','星海JP','2026-07','2026-07-01T00:00:00',
+                    '2026-09-30','A、B','["科幻"]',' cover ');
+            INSERT INTO anime(anime_id,mal_id,name_cn,start_date,end_date)
+            VALUES (8,100,'未绑定','2026-07-01','2026-09-30');
+            INSERT INTO sequel_label(anime_id,status) VALUES (7,'unannounced');
+            INSERT INTO anime_metric_snapshot(anime_id,captured_at,source,mal_score,mal_members,quality)
+            VALUES (7,'2026-09-01','mal',8.5,100,'measured');
+            INSERT INTO anime_metric_snapshot(anime_id,captured_at,source,bgm_votes,quality)
+            VALUES (7,'2026-09-02','bgm',0,'measured');
+            INSERT INTO character(char_id,name_cn,gender) VALUES (4,'小星','F');
+            INSERT INTO appearance(anime_id,char_id,bgm_relation) VALUES (7,4,'主角');
+        """)
+    HeatStore(path).append_ip_heat("ip:z", 321)
+    return path
+
+
+def test_kizashi_single_db(catalog, monkeypatch):
+    with db.read_only(catalog) as con:
+        assert db.is_v2(con)
+        assert [r[1] for r in con.execute("PRAGMA database_list")] == ["main"]
+        assert not con.execute("SELECT 1 FROM sqlite_temp_master WHERE type='view'").fetchone()
+        assert {r["anime_id"] for r in kizashi_queries.load_kizashi_inference_rows(con)} == {7, 8}
+        assert [r["anime_id"] for r in kizashi_queries.load_kizashi_training_rows(con)] == [7]
+    base = dict(bgm_id=701, mal_id=99, name_cn="星海", name_jp="星海JP",
+                start_date="2026-07-01", end_date="2026-09-30",
+                s2_announce_date=None, status="unannounced")
+    assert build.load_rows(catalog) == [base]
+    assert build.load_train_rows(catalog) == [dict(
+        base, anime_drive="C", mal_member=100, mal_score=8.5, source="漫画",
+        studio=["A", "B"], streaming=[], tags=["科幻"], pixiv_illusts=0, bili_heat=321.0)]
+    monkeypatch.setattr(service, "_ANIME_DB", catalog)
+    monkeypatch.setattr(service, "_BY_BGM", None)
+    monkeypatch.setattr(service, "_BY_BGM_MTIME", None)
+    extra = service._load_by_bgm()[701]
+    assert extra.keys() == service._EXTRA_EMPTY.keys()
+    assert (extra["mal_score"], extra["bgm_votes"], extra["tags"]) == (8.5, 0, ["科幻"])
+
+
+def test_alias_board_and_web(catalog, monkeypatch):
+    store = HeatStore(catalog)
+    store.save_alias("ip", "ip:z", "禁用词", verdict="deny")
+    client = AsyncMock()
+    client.search_bangumi_media.return_value = [
+        dict(title="禁用词", org_title="星海JP"), dict(title="星海动画", org_title="星海JP")]
+    resolver = AliasResolver(store, client)
+    monkeypatch.setattr(resolver, "_redirects", AsyncMock(return_value=(None, [])))
+    target, = store.load_season_targets("2026-07")
+    assert asyncio.run(resolver.resolve(target)).primary_name == "星海动画"
+    assert [a["term"] for a in store.list_aliases("anime", 7)] == ["星海动画"]
+    entry = ScoredEntry(7, 701, "ip:z", "星海", 10, 1, 1.0, 1, 1)
+    store.publish_board(BoardResult("2026-07", "seasonal", "2026-10-01", 90, HEAT_ALGO,
+                                    [entry], {}, {}))
+    index = HeatIndexRepository(db_path=catalog)
+    index.upsert_curve_snapshots("2026-10-01", "test", [
+        dict(bgm_id=701, ip_id="ip:z", announced=0, status="pending", p_total=0.8,
+             p_remain=0.6, window_prob=0.2),
+        dict(anime_id=8, announced=0, status="pending", p_total=0.3)])
+    assert index.get_board("2026-07")["rows"][0]["p_remain"] == 0.6
+    monkeypatch.setattr(repo, "anime_db", catalog)
+    monkeypatch.setattr(repo, "index_db", catalog)
+    monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
+    with TestClient(create_app(enable_background=False)) as web:
+        web.headers["Authorization"] = "Bearer test-token"
+        health = web.get("/api/admin/health").json()
+        assert health["dbSchemaVersion"] == DB_SCHEMA_VERSION
+        assert health["stats"]["modelCount"] == 2
+        assert web.get("/api/admin/catalog?season=2026-07").json()["rows"][0]["bgmId"] == 701
+        assert web.get("/api/admin/catalog/chars?ids=701").json()["rows"][0]["charId"] == 4
+        assert web.get("/api/heat/board?season=2026-07").json()["rows"][0]["coverUrl"] == "cover"
+        assert web.get("/api/heat?anime_id=7").json()["heat"] == 321
+        assert web.get("/api/search", params={"q": "星海动画"}).json()["anime"][0]["animeId"] == 7
+        assert not web.get("/api/search", params={"q": "禁用词"}).json()["ips"]
+        profile = web.get("/api/anime/701").json()
+        assert profile["anime"]["malScore"] == 8.5 and profile["ip"]["biliHeat"] == 321
+        assert profile["curve"]["animeId"] == 7 and profile["characters"][0]["role"] == "主角"
+        assert web.get("/api/anime/8").json()["curve"]["bgmId"] is None
+        curves = web.get("/api/curve/list?year=2026&q=701").json()
+        assert curves["total"] == 1 and curves["items"][0]["animeId"] == 7
+        assert web.get("/api/curve/windows").json()["items"][0]["nameCn"] == "星海"

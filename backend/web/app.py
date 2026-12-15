@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
-import threading
 from contextlib import asynccontextmanager
-from functools import lru_cache
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -13,51 +10,38 @@ from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException
 
 from kizashi.inference.service import service as curve_service
-from backend.heat_index.schema import read_write
+from backend.heat import HeatScheduler, HeatStore, init_v2_schema
+from backend.version import APP_VERSION
 
 from .index import rebuild
 from .routers import admin, anime, curve, heat, media, overview
 from .shared import ApiResponse, ROOT, repo
 
 
-@lru_cache(maxsize=1)
-def start_workers():
-    from backend.lib import bili
-    from backend.server import runtime
-    from .queue import jobs
-
-    async def probe():
-        try:
-            result = bili._ensure_probe()
-            if inspect.isawaitable(result):
-                await result
-        except Exception:
-            logging.exception("B 站探测启动失败")
-
-    curve_service.start()
-    threading.Thread(target=jobs.watch_thread, name="rank-watch", daemon=True).start()
-    asyncio.run_coroutine_threadsafe(probe(), runtime.loop)
-    return jobs
-
-
 def create_app(*, enable_background: bool = True):
     @asynccontextmanager
     async def lifespan(app):
-        with read_write(repo.index_db):
-            pass
-        task = None
-        if enable_background:
-            app.state.jobs = start_workers()
-            task = asyncio.create_task(asyncio.to_thread(rebuild, startup=True))
+        init_v2_schema(repo.anime_db)
+        scheduler = task = None
         try:
+            if enable_background:
+                store = HeatStore(db_path=repo.anime_db)
+                scheduler = HeatScheduler(store=store)
+                await scheduler.start()
+                app.state.heat_scheduler = app.state.jobs = scheduler
+                curve_service.start()
+                task = asyncio.create_task(asyncio.to_thread(rebuild, startup=True))
             yield
         finally:
+            app.state.heat_scheduler = app.state.jobs = None
+            if scheduler:
+                await scheduler.stop()
             if task:
                 await task
 
-    app = FastAPI(title="AniHeat", version="2.0.0", lifespan=lifespan, default_response_class=ApiResponse,
+    app = FastAPI(title="AniHeat", version=APP_VERSION, lifespan=lifespan, default_response_class=ApiResponse,
                   docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.jobs = None
+    app.state.heat_scheduler = app.state.jobs = None
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):

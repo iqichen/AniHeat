@@ -137,10 +137,8 @@ def record_ip_heat(ip_id: str, heat: int) -> int:
     value = adjusted_ip(ip_id, heat)
     if not os.path.isfile(DB_PATH):
         return value
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    try:
-        con.execute("update ip set bili_heat=?, heat_updated_at=? where ip_id=?", (value, timeutil.iso(), ip_id))
-        con.commit()
-    finally:
-        con.close()
+    from backend.heat import HeatStore
+
+    quality = "rule_override" if value == 0 and _every_season_banned(ip_id) else "measured"
+    HeatStore(anime_db=DB_PATH).append_ip_heat(ip_id, value, quality=quality, source="bili_legacy")
     return value

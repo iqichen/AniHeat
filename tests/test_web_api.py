@@ -1,4 +1,4 @@
-"""Integration tests against the installed AniHeat catalog and season index."""
+"""Integration tests against the installed AniHeat V2 database."""
 from contextlib import closing
 from datetime import date
 from types import SimpleNamespace
@@ -16,11 +16,12 @@ from backend.web.windows import forecast
 
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
-    # 在副本里设置可预测的快照，不依赖后台建模进度，也不修改宿主索引。
-    target = tmp_path_factory.mktemp("web") / "index.db"
-    with database(repo.index_db) as source, closing(sqlite3.connect(target)) as dest:
+    # 在副本里设置可预测的快照，不依赖后台建模进度，也不修改宿主数据库。
+    target = tmp_path_factory.mktemp("web") / "anime.db"
+    with database(repo.anime_db) as source, closing(sqlite3.connect(target)) as dest:
         source.backup(dest)
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(repo, "anime_db", target)
         patch.setattr(repo, "index_db", target)
         with TestClient(create_app(enable_background=False)) as connection:
             board = repo.get_board("2026-10")

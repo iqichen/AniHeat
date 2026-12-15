@@ -1,0 +1,184 @@
+"""角色引擎仅使用临时 V2、只读 V1 样本和离线 API 响应。"""
+import json
+import math
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+from backend.db_v2.v2_schema import init_v2_db, open_v2
+from backend.heat.char_screen import CharacterScreener
+from backend.heat.character import CharacterHeatEngine
+from backend.heat.models import VideoRecord
+from backend.heat.store import HeatStore
+
+SEASON = "2026-01"
+NOW = 1770000000
+
+
+@pytest.fixture
+def database(tmp_path):
+    path = tmp_path / "v2.db"
+    init_v2_db(path)
+    with open_v2(path) as con:
+        con.executescript("""
+            INSERT INTO ip(ip_id,name_cn) VALUES('a','星之旅'),('b','常青树');
+            INSERT INTO anime(anime_id,ip_id,ip_order,bgm_id,name_cn,season,is_ongoing) VALUES
+              (1,'a',1,101,'星之旅 第一季','2025-01',0),
+              (2,'a',2,102,'星之旅 第二季','2026-01',0),
+              (3,'a',NULL,103,'星之旅 外传','2026-01',0),
+              (4,'b',1,104,'常青树','1990-01',1);
+            INSERT INTO ranking_run(season,period_type,period_key,as_of,half_days,algorithm_version,created_at)
+              VALUES('2026-01','seasonal','2026-01','2026-02-02',90,'test','2026-02-02');
+            INSERT INTO ranking_entry(run_id,entity_id,anime_id,ip_id,title,rank,score,season_pct)
+              VALUES(1,'2',2,'a','星之旅 第二季',1,100,1),
+                    (1,'3',3,'a','星之旅 外传',2,20,0);
+        """)
+    return path
+
+
+def _video(key, title, tags=(), mid=1):
+    return VideoRecord(key, mid, "作者", title, tags, NOW, 10000, 500, 200, 50, 20, "2:00")
+
+
+def _member(cid, relation="配角", cv=True):
+    return {"id": cid, "relation": relation, "actors": [{"id": 1}] if cv else []}
+
+
+def _engine(path, subjects, details, ref=None, tags=None):
+    bgm, tag = path.parent / "bgm.json", path.parent / "tag.json"
+    bgm.write_text(json.dumps({"subjects": {101: [], 102: [], 103: [], 104: [], **subjects},
+                               "characters": details}), encoding="utf8")
+    tag.write_text(json.dumps(tags or {}), encoding="utf8")
+    return CharacterScreener(path, v1_ref=ref, bgm_cache=bgm, tag_cache=tag)
+
+
+def test_continuous_screen_reference_and_snapshot(database, tmp_path):
+    v1 = tmp_path / "v1.db"
+    with closing(sqlite3.connect(v1)) as con:
+        con.executescript("""
+            CREATE TABLE character(bgm_char_id INTEGER PRIMARY KEY,name_cn,name_jp,gender,aliases);
+            INSERT INTO character VALUES
+              (501,'爱丽丝·莉亚','Alice','女','["小莉","星·之旅","星之旅 第二季","角色列表"]'),
+              (999,'前代勇者','Old Hero','男','[]'),
+              (998,'无关人物','Nobody','男','[]');
+        """)
+    original = v1.read_bytes()
+    subjects = {101: [_member(502, "主角")],
+                102: [_member(501), _member(503, "客串"), _member(504, "背景"),
+                      _member(505, cv=False), _member(506)]}
+    details = {
+        501: {"name": "Alice", "gender": "male", "stat": {"collects": 3000, "comments": 50},
+              "infobox": [{"key": "别名", "value": [{"v": "星 之 旅"}, {"v": "小爱"}]}]},
+        502: {"name": "Old-Hero", "stat": {"collects": 300}},
+        503: {"name": "客串甲", "stat": {"collects": 1000}},
+        504: {"name": "背景乙", "stat": {"collects": 999, "comments": 10000}},
+        506: {"name": "无性角色", "gender": "other"},
+    }
+    engine = _engine(database, subjects, details, v1, {"爱丽丝·莉亚": 99, "莉亚": 999999})
+    rows = engine.screen(SEASON, top_k=2)
+    assert [c.bgm_char_id for c in rows] == [501, 503, 502, 506]
+    assert [c.decision for c in rows] == ["keep", "keep", "drop", "drop"]
+    assert [c.active_w for c in rows] == [1, .90, .85, 1]
+    assert [c.gender for c in rows] == ["F", "U", "M", "X"]
+    assert rows[2].name_cn == "前代勇者"
+    expected = 3115**.30 * (3125 / (3100 + 1000 + 300 + 4 * 25))**.30 * math.sqrt(math.log(100) + 2)
+    assert rows[0].screen_score == pytest.approx(expected)
+    with open_v2(database, readonly=True) as con:
+        assert not con.execute("SELECT 1 FROM character").fetchone()
+
+    engine.screen(SEASON, top_k=2, apply=True)
+    with open_v2(database, readonly=True) as con:
+        cid = con.execute("SELECT char_id FROM character WHERE bgm_char_id=501").fetchone()[0]
+    HeatStore(database).save_alias("char", cid, "星之旅", verdict="deny")
+    engine.screen(SEASON, top_k=2, apply=True)
+    assert v1.read_bytes() == original
+    with open_v2(database, readonly=True) as con:
+        assert con.execute("SELECT count(*) FROM character").fetchone()[0] == 2
+        assert con.execute("SELECT count(*) FROM char_screen").fetchone()[0] == 2
+        row = con.execute("""
+            SELECT * FROM char_screen JOIN character USING(char_id) WHERE bgm_char_id=501
+        """).fetchone()
+        assert row["char_id"] != 501 and row["decision"] == "keep"
+        assert row["screen_score"] == pytest.approx(expected)
+        assert row["bili_tag_use"] == 99 and row["gender"] == "F"
+        assert {"小莉", "小爱"} <= set(r[0] for r in con.execute(
+            "SELECT term FROM alias WHERE entity_type='char' AND verdict='allow'"))
+        assert [r[0] for r in con.execute("""
+            SELECT anime_id FROM appearance JOIN character USING(char_id) WHERE bgm_char_id=502
+        """)] == []
+    males, females = CharacterHeatEngine(database).score_season(SEASON, eval_ts=NOW)
+    assert not males and [e.char_id for e in females] == [cid]
+    engine.screen(SEASON, top_k=3, apply=True)
+    with open_v2(database, readonly=True) as con:
+        assert [r[0] for r in con.execute("""
+            SELECT anime_id FROM appearance JOIN character USING(char_id) WHERE bgm_char_id=502
+        """)] == [1]
+
+
+def test_ongoing_pool_fallback_and_no_cast_cap(database):
+    HeatStore(database).upsert_videos([_video("a", "常青树")], SEASON)
+    ids = range(1, 43)
+    engine = _engine(database, {104: [_member(i) for i in ids]},
+                     {i: {"name": f"演员{i}", "stat": {"collects": i}} for i in ids})
+    rows = engine.screen(SEASON, top_k=1)
+    assert len(rows) == 42 and rows[0].bgm_char_id == 42
+    assert rows[0].screen_score > 0 and rows[0].anime_id == 4
+
+
+@pytest.fixture
+def roster(database):
+    with open_v2(database) as con:
+        con.executescript("""
+            INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES
+              (11,'a','男主角','M'),(12,'a','女主角','F'),(13,'a','D','M'),
+              (14,'a','小雪','F'),(15,'a','无性角色','X');
+            INSERT INTO appearance(anime_id,char_id) VALUES(1,11),(3,12),(2,13),(2,14),(2,15);
+        """)
+    return database
+
+
+def test_group_split_l2_evidence_and_publish(roster):
+    store = HeatStore(roster)
+    store.upsert_videos([_video(k, "星之旅 第二季 男主角 女主角 小雪", ("D",)) for k in ("a", "b")], SEASON)
+    males, females = CharacterHeatEngine(roster).score_season(SEASON, eval_ts=NOW)
+    assert [e.char_id for e in males] == [11, 13]
+    assert [e.char_id for e in females] == [12, 14]
+    for e in males + females:
+        assert e.score == pytest.approx(100 / math.sqrt(4) * math.sqrt(2))
+        assert e.up_count == 1 and e.video_count == 2
+        assert sum(v.contribution for v in e.top_videos) == pytest.approx(e.score)
+        assert e.top_videos[0].contrib_pct == pytest.approx(.5)
+    store.publish_char_board(1, males, females)
+    store.publish_char_board(1, males, females)
+    with open_v2(roster, readonly=True) as con:
+        assert dict(con.execute("SELECT entity_type,count(*) FROM ranking_entry GROUP BY entity_type")) == {
+            "anime": 2, "char_m": 2, "char_f": 2}
+        assert con.execute("SELECT count(*) FROM ranking_top_video").fetchone()[0] == 8
+        assert con.execute("SELECT entity_id FROM ranking_entry WHERE char_id=11").fetchone()[0] == "11"
+
+
+def test_context_and_movie_and_exact_tag(roster):
+    store = HeatStore(roster)
+    store.save_alias("char", 14, "雪儿", match_mode="bare_ok")
+    store.save_alias("char", 14, "小 雪", verdict="deny")
+    store.upsert_videos([
+        _video("main", "星之旅 第二季 男主角 小雪 D", ("DVD",)),
+        _video("side", "星之旅 外传 男主角 女主角", ("D",)),
+        _video("letter", "星之旅 第二季", ("Ｄ",)),
+        _video("bare", "雪儿"),
+        _video("short", "小雪"),
+    ], SEASON)
+    males, females = CharacterHeatEngine(roster).score_season(SEASON, eval_ts=NOW)
+    assert {e.char_id: [v.bvid for v in e.top_videos] for e in males + females} == {
+        11: ["main"], 12: ["side"], 13: ["letter"], 14: ["bare"]}
+
+
+def test_short_name_needs_context_and_deny_beats_bare(roster):
+    store = HeatStore(roster)
+    store.save_alias("char", 14, "初雪", match_mode="bare_ok")
+    store.save_alias("char", 14, "初 雪", verdict="deny")
+    store.upsert_videos([_video("plain", "小雪"), _video("blocked", "星之旅 初雪"),
+                         _video("ok", "小雪", ("星之旅",))], SEASON)
+    _, females = CharacterHeatEngine(roster).score_season(SEASON, eval_ts=NOW)
+    assert [v.bvid for e in females for v in e.top_videos] == ["ok"]

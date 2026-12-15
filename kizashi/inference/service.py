@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """serve.py 用的续作曲线服务：后台算、磁盘缓存、接口数据。
 
-- 番剧表直接读库 model_train（kizashi.inference.build）。
+- 番剧表按库版本读取（kizashi.inference.build）。
 - 启动后后台线程先找缓存（训练表进模型的列、今日、模型、算法版本都一样才算命中），没有就算一遍。
 - 计算放在子进程里跑（python -m kizashi.inference.build），不占服务进程的线程，也不在多线程进程里 fork。
 - 之后每分钟看一次：库文件或模型文件变了就算指纹，指纹变了或北京时间跨天了就重算。
@@ -73,7 +73,7 @@ def _detail_days(item: dict, n: int) -> list:
 
 _ANIME_DB = ANIME_DB
 _BY_BGM: dict | None = None
-_BY_BGM_MTIME = 0.0  # 库文件换了（重建是原子替换）就重读
+_BY_BGM_MTIME = None
 _EXTRA_EMPTY = {
     "bgm_id": None, "name_cn": None, "name_jp": None, "start_date": None, "end_date": None,
     "s2_announce_date": None, "studio": None, "tags": None,
@@ -92,48 +92,63 @@ def _parse_json_list(text):
     return value if isinstance(value, list) and value else None
 
 
+def _db_stamp(path):
+    # V2 使用 WAL，提交时主文件时间可能不变。
+    def stamp(file):
+        try:
+            return os.stat(file).st_mtime_ns
+        except FileNotFoundError:
+            return None
+    return str(path), stamp(path), stamp(f"{path}-wal")
+
+
 def _load_by_bgm() -> dict:
     global _BY_BGM, _BY_BGM_MTIME
-    mtime = os.path.getmtime(_ANIME_DB) if os.path.exists(_ANIME_DB) else 0.0
+    mtime = _db_stamp(_ANIME_DB)
     if _BY_BGM is not None and mtime == _BY_BGM_MTIME:
         return _BY_BGM
-    _BY_BGM_MTIME = mtime
     loaded: dict = {}
     if os.path.exists(_ANIME_DB):
         import sqlite3
         from backend.lib import db as _db
         try:
-            with _db.read_only(_ANIME_DB) as con:
-                q = """select a.bgm_id, a.name_cn, a.name_jp, a.start_date, a.end_date,
-                              a.studio, a.tags,
-                              mt.mal_score, mt.mal_members, a.bgm_score, a.bgm_votes,
-                              mt.s2_announce_date, i.source_type, i.pixiv_illusts, mt.status
-                       from anime a
-                       left join ip i on i.ip_id=a.ip_id
-                       left join model_train mt on mt.bgm_id=a.bgm_id
-                       where mt.bgm_id is not null"""
-                for row in con.execute(q):
-                    loaded[int(row[0])] = {
-                        "bgm_id": int(row[0]),
-                        "name_cn": row[1] or None,
-                        "name_jp": row[2] or None,
-                        "start_date": (row[3] or "")[:10] or None,
-                        "end_date": (row[4] or "")[:10] or None,
-                        "studio": row[5] or None,
-                        "tags": _parse_json_list(row[6]),
-                        "mal_score": row[7],
-                        "mal_members": row[8],
-                        "bgm_score": row[9],
-                        "bgm_votes": row[10],
-                        "s2_announce_date": (row[11] or "")[:10] or None,
-                        "source_type": row[12] or None,
-                        "pixiv_illusts": row[13],
-                        "completed": row[14] == "completed",
-                        "status": row[14],
+            with _db.read_only(_ANIME_DB, rows=True) as con:
+                if _db.is_v2(con):
+                    from backend.db_v2.kizashi_queries import load_kizashi_inference_rows
+                    rows = load_kizashi_inference_rows(con)
+                else:
+                    rows = con.execute("""
+                        SELECT a.bgm_id, a.name_cn, a.name_jp, a.start_date, a.end_date,
+                               a.studio, a.tags, mt.mal_score, mt.mal_members, a.bgm_score,
+                               a.bgm_votes, mt.s2_announce_date, i.source_type, i.pixiv_illusts, mt.status
+                        FROM anime a LEFT JOIN ip i ON i.ip_id=a.ip_id
+                        JOIN model_train mt ON mt.bgm_id=a.bgm_id
+                    """)
+                for row in rows:
+                    if row["bgm_id"] is None:
+                        continue
+                    loaded[int(row["bgm_id"])] = {
+                        "bgm_id": int(row["bgm_id"]),
+                        "name_cn": row["name_cn"] or None,
+                        "name_jp": row["name_jp"] or None,
+                        "start_date": (row["start_date"] or "")[:10] or None,
+                        "end_date": (row["end_date"] or "")[:10] or None,
+                        "studio": row["studio"] or None,
+                        "tags": _parse_json_list(row["tags"]),
+                        "mal_score": row["mal_score"],
+                        "mal_members": row["mal_members"],
+                        "bgm_score": row["bgm_score"],
+                        "bgm_votes": row["bgm_votes"],
+                        "s2_announce_date": (row["s2_announce_date"] or "")[:10] or None,
+                        "source_type": row["source_type"] or None,
+                        "pixiv_illusts": row["pixiv_illusts"],
+                        "completed": row["status"] == "completed",
+                        "status": row["status"],
                     }
         except sqlite3.OperationalError as exc:
             print(f"[续作曲线] 读统一库失败，先只用模型里的名字：{exc}", flush=True)
             loaded = {}
+    _BY_BGM_MTIME = mtime
     _BY_BGM = loaded
     return loaded
 
@@ -169,7 +184,7 @@ def _public_item(it: dict, extra: dict) -> dict:
         "announced": announced,
         "announce_date": announce,
         "completed": bool(extra.get("completed")) and not announced,   # 没宣布但已完结：不给概率
-        "seq_status": extra.get("status"),   # sequel/announced/unannounced/completed/excluded（model_train.status）
+        "seq_status": extra.get("status"),   # sequel/announced/unannounced/completed/excluded
         "studio": extra.get("studio"),
         "tags": extra.get("tags"),
         "mal_score": extra.get("mal_score"),
@@ -220,7 +235,7 @@ class CurveService:
 
     def check(self) -> None:
         today = timeutil.today()
-        db_mtime = os.stat(ANIME_DB).st_mtime_ns if os.path.exists(ANIME_DB) else 0
+        db_mtime = _db_stamp(ANIME_DB)
         # 模型指纹：时间曲线 shape.pkl + 续作模型，换任一个都重算；文件变了才重读
         mstamp = tuple((os.stat(p).st_mtime_ns, os.stat(p).st_size) if os.path.isfile(p) else None
                        for p in (self.model_path, SEQ_PATH))
