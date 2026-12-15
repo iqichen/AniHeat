@@ -58,7 +58,7 @@ def _load() -> dict:
         try:
             con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
             try:
-                for bid, ip, order, title in con.execute("select bgm_id, ip_id, ip_order, name_cn from anime"):
+                for bid, ip, order, title in con.execute("select bgm_id, ip_id, ip_order, name_cn from anime where bgm_id is not null"):
                     data["ip_of"][int(bid)] = ip
                     data["titles"][int(bid)] = str(title or "").strip()
                     if order is None or ip in restricted_ips:   # 受限番剧，见 rank/restricted_anime.py

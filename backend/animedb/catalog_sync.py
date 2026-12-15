@@ -23,12 +23,12 @@ def _row(r) -> dict:
     return {
         "title_cn": r["name_cn"] or r["name_jp"] or "",
         "title_jp": r["name_jp"] or "",
-        "bangumi_id": int(r["bgm_id"]),
+        "bangumi_id": int(r["bgm_id"]) if r["bgm_id"] is not None else None,
         "kind": "movie" if r["type"] in MOVIE_TYPES else "tv",
         "start_date": start or None,
         "bangumi_rating_total": int(r["bgm_votes"] or 0),
         "bangumi_rating": float(r["bgm_score"] or 0),
-        "ban_status": manual_lists.ban_status(r["bgm_id"]),   # none / soft 视频下架 / hard 搜索词屏蔽
+        "ban_status": manual_lists.ban_status(r["bgm_id"]) if r["bgm_id"] is not None else "none",   # none / soft 视频下架 / hard 搜索词屏蔽
     }
 
 

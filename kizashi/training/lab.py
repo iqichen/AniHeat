@@ -1,4 +1,4 @@
-"""Kizashi 2.0 消融实验。默认只写战报，--promote 才导出模型。"""
+"""Kizashi 2.1 消融实验。默认只写战报，--promote 才导出模型。"""
 from __future__ import annotations
 
 import argparse
@@ -26,6 +26,7 @@ from . import cure, legacy_train as legacy
 from .legacy_shape import Q_PRIOR
 
 HERE = Path(__file__).resolve().parent
+DEFAULT_VERSION_PREFIX = "2.1kizashi_"
 REPORT = HERE.parents[1] / "cache" / "reports" / "kizashi_lab_report.json"
 SEQ = legacy.train_seq
 BASE = ("drive", "mal_score", "sm_prime", "sm_cnt",
@@ -144,8 +145,10 @@ def raw_features(df, args, cutoff):
             x["is_weekend_slot"] = df["bgm_id"].map(day_map).fillna("").str.contains("星期六|星期日").astype(float)
         x["episodes_log"] = np.log1p(pd.to_numeric(df.episodes, errors="coerce").clip(lower=0))
         x["is_2cour"] = pd.to_numeric(df.episodes, errors="coerce").ge(20).astype(float)
+        snap_cols = {r[1] for r in con.execute("PRAGMA hist.table_info(anime_metric_snapshot)")}
+        snap_key = "anime_id" if ("anime_id" in df.columns and df["anime_id"].notna().all() and "anime_id" in snap_cols) else "bgm_id"
         for key, table, fields in [
-            ("bgm_id", "anime_metric_snapshot", {"mal_score": "mal_score",
+            (snap_key, "anime_metric_snapshot", {"mal_score": "mal_score",
              "mal_members": "log_mal_members", "anilist_popularity": "log_anilist_pop",
              "anilist_favourites": "_fav"}),
             ("ip_id", "ip_metric_snapshot", {"bili_heat": "bili_yr", "pixiv_illusts": "pixiv_yr"}),
@@ -157,7 +160,7 @@ def raw_features(df, args, cutoff):
                             PARTITION BY {key} ORDER BY captured_at DESC, source
                         ) AS rn FROM hist.{table}
                         WHERE (substr(captured_at,1,10) <= ? OR quality='legacy')
-                          AND {field} IS NOT NULL
+                          AND {field} IS NOT NULL AND {key} IS NOT NULL
                     ) WHERE rn=1
                 """, (str(cutoff.date()),)))
                 x[col] = df[key].map(lookup).astype(float)
@@ -549,7 +552,8 @@ def promote(df, raw, today, args, report):
     m = row["oof_ever"]
     stats = dict(m, auc_all=m["auc"], brier_all=m["brier"], n_train=len(df),
                  pos=int(obs[0].sum()), n_feat=len(cols), n_oof=len(old), n_p2=len(p2))
-    version = f"2.0kizashi_{winner}_f{len(cols)}_{m['auc']*1000:03.0f}_{trained}"
+    prefix = getattr(args, "version_prefix", DEFAULT_VERSION_PREFIX)
+    version = f"{prefix}{winner}_f{len(cols)}_{m['auc']*1000:03.0f}_{trained}"
     pkg = dict(kind="seq", name=version, win=cure.WIN, cut=trained, trained_at=trained,
                p2=p2, src=dict.fromkeys(p2, "oof"), cols=cols, metrics=stats, experiment=winner)
     if kind == "conditional":
@@ -624,8 +628,12 @@ def main(argv=None):
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     parser.add_argument("--promote", action="store_true")
+    parser.add_argument("--version-prefix", default=DEFAULT_VERSION_PREFIX,
+                        help="导出模型版本前缀，默认 %(default)s")
     parser.add_argument("--write-version", action="store_true")
     args = parser.parse_args(argv)
+    if not re.fullmatch(r"\d+\.\d[a-z]+_", args.version_prefix):
+        parser.error("--version-prefix 格式应为版本号、小写模型名和下划线，例如 2.1kizashi_")
     if args.write_version and not args.promote:
         parser.error("--write-version 需要 --promote")
     if not args.jobs:

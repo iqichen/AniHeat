@@ -40,12 +40,18 @@ def _print_errors(df: pd.DataFrame, idx: np.ndarray, probs: list[float], label: 
     print(f"\n--- Top {top_k} False Positives ({label}) ---")
     for _, r in fp.iterrows():
         sd_s = r["sd"].strftime("%Y-%m") if pd.notna(r.get("sd")) else "?"
-        print(f"  p={r['p']:.3f} | {sd_s} | {r.get('source_type') or '?':3s} | eps={str(r.get('episodes') or '?'):>3s} | drv={r.get('anime_drive') or '?':2s} | {r.get('name_cn') or r.get('bgm_id')}")
+        drv = r.get("anime_drive")
+        drv_s = "?" if pd.isna(drv) or not drv else str(drv)
+        src_s = "?" if pd.isna(r.get("source_type")) or not r.get("source_type") else str(r.get("source_type"))
+        print(f"  p={r['p']:.3f} | {sd_s} | {src_s:3s} | eps={str(r.get('episodes') or '?'):>4s} | drv={drv_s:2s} | {r.get('name_cn') or r.get('bgm_id') or r.get('anime_id')}")
     print(f"\n--- Top {top_k} False Negatives ({label}) ---")
     for _, r in fn.iterrows():
         gap = int((r["ad"] - r["ed"]).days) if pd.notna(r["ad"]) and pd.notna(r["ed"]) else -999
         sd_s = r["sd"].strftime("%Y-%m") if pd.notna(r.get("sd")) else "?"
-        print(f"  p={r['p']:.3f} | {sd_s} | {r.get('source_type') or '?':3s} | eps={str(r.get('episodes') or '?'):>3s} | drv={r.get('anime_drive') or '?':2s} | gap={gap:4d}d | {r.get('name_cn') or r.get('bgm_id')}")
+        drv = r.get("anime_drive")
+        drv_s = "?" if pd.isna(drv) or not drv else str(drv)
+        src_s = "?" if pd.isna(r.get("source_type")) or not r.get("source_type") else str(r.get("source_type"))
+        print(f"  p={r['p']:.3f} | {sd_s} | {src_s:3s} | eps={str(r.get('episodes') or '?'):>4s} | drv={drv_s:2s} | gap={gap:4d}d | {r.get('name_cn') or r.get('bgm_id') or r.get('anime_id')}")
 
 
 def _print_importance(df: pd.DataFrame, raw: pd.DataFrame, cols: list[str], cfg: dict, event: np.ndarray, T: np.ndarray):

@@ -51,30 +51,57 @@ INCREASING = {"drive", "mal_score", "log_mal_members", "bili_yr", "pixiv_yr",
 
 def load_data(anime_db, index_db, today):
     with open_compat_ro(anime_db, index_db) as con:
-        df = pd.read_sql_query("""
-            SELECT m.bgm_id, m.mal_id, m.ip_id, m.start_date, m.end_date,
+        anime_cols = {r[1] for r in con.execute("PRAGMA main.table_info(anime)")}
+        if "in_kizashi" in anime_cols and con.execute(
+            "SELECT 1 FROM anime WHERE in_kizashi = 1 LIMIT 1"
+        ).fetchone():
+            # model_train 本身会过滤没有标签或旧训练记录的番剧。
+            label_cols = {r[1] for r in con.execute("PRAGMA main.table_info(sequel_label)")}
+            match = " OR ".join(f"l.{key} = a.{key}" for key in ("anime_id", "bgm_id")
+                                if key in anime_cols and key in label_cols)
+            cohort = f"""
+                SELECT a.*, a.episodes AS anime_episodes, l.s2_announce_date
+                FROM anime_compat a LEFT JOIN sequel_label l ON {match}
+                WHERE a.in_kizashi = 1
+            """
+        else:
+            cohort = """
+                SELECT m.*, a.episodes AS anime_episodes
+                FROM model_train m JOIN anime a USING(bgm_id)
+                WHERE m.status IN ('sequel','announced','unannounced')
+            """
+        has_aid = "anime_id" in anime_cols
+        src_cols = {r[1] for r in con.execute("PRAGMA main.table_info(anime_source)")}
+        prod_cols = {r[1] for r in con.execute("PRAGMA main.table_info(anime_producer)")}
+        aid_sel = "m.anime_id" if has_aid else "NULL AS anime_id"
+        src_join = "s.anime_id=m.anime_id" if (has_aid and "anime_id" in src_cols) else "s.bgm_id=m.bgm_id"
+        df = pd.read_sql_query(f"""
+            WITH cohort AS ({cohort})
+            SELECT {aid_sel}, m.bgm_id, m.mal_id, m.ip_id, m.start_date, m.end_date,
                    m.s2_announce_date, m.anime_drive, m.studio, m.streaming, m.tags,
-                   m.source_type, a.episodes, w.status AS work_status, w.volumes AS work_volumes,
+                   m.source_type, m.anime_episodes AS episodes,
+                   w.status AS work_status, w.volumes AS work_volumes,
                    (SELECT count(*) FROM anime prev WHERE prev.ip_id=m.ip_id
                     AND date(prev.start_date)<date(m.start_date)) AS ip_prev_count
-            FROM model_train m JOIN anime a USING(bgm_id)
-            LEFT JOIN anime_source s ON s.bgm_id=m.bgm_id AND s.is_primary=1
+            FROM cohort m
+            LEFT JOIN anime_source s ON {src_join} AND s.is_primary=1
             LEFT JOIN source_work w ON w.source_id=s.source_id
-            WHERE m.status IN ('sequel','announced','unannounced')
-              AND m.end_date IS NOT NULL AND date(m.start_date)<=?
-            ORDER BY m.bgm_id
+            WHERE m.end_date IS NOT NULL AND date(m.start_date)<=?
+            ORDER BY coalesce(m.anime_id, m.bgm_id)
         """, con, params=(str(today.date()),))
         producers = defaultdict(set)
         prod_cats = defaultdict(list)
-        for bid, name, cat in con.execute("""
-            SELECT ap.bgm_id, p.name, coalesce(p.category, 'other')
+        pkey = "anime_id" if (has_aid and "anime_id" in prod_cols) else "bgm_id"
+        for pid_key, name, cat in con.execute(f"""
+            SELECT ap.{pkey}, p.name, coalesce(p.category, 'other')
             FROM anime_producer ap JOIN producer p USING(producer_id)
+            WHERE ap.{pkey} IS NOT NULL
         """):
             if name and name.strip():
-                producers[bid].add(name.strip())
-                prod_cats[bid].append(cat)
-    df["producers"] = [tuple(sorted(producers[k])) for k in df.bgm_id]
-    df["prod_cats"] = [tuple(prod_cats[k]) for k in df.bgm_id]
+                producers[pid_key].add(name.strip())
+                prod_cats[pid_key].append(cat)
+    df["producers"] = [tuple(sorted(producers[k])) for k in df[pkey]]
+    df["prod_cats"] = [tuple(prod_cats[k]) for k in df[pkey]]
     df["studios"] = [tuple(sorted({s.strip() for s in v.split("、") if s.strip()}))
                      for v in df.studio.fillna("")]
     for src, dest in [("start_date", "sd"), ("end_date", "ed"), ("s2_announce_date", "ad")]:
