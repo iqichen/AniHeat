@@ -1,4 +1,4 @@
-"""Fast single-round Kizashi 2.0 co-evolution runner (~10s/round).
+"""Single-round Kizashi 2.2 co-evolution runner.
 
 Each round:
   1. Trains & evaluates the exact feature list once (oof_ever, time_23, recent_25).
@@ -11,15 +11,19 @@ import argparse
 import json
 import warnings
 from datetime import date
-from pathlib import Path
-
-from backend.lib.db import ANIME_DB
 
 import numpy as np
 import pandas as pd
 from joblib import Parallel, cpu_count, parallel_config
 
 from . import lab
+
+BLENDS = {
+    "hgb_et": {"hgb": 0.5, "et": 0.5},
+    "hgb_et_cat": {"hgb": 0.4, "et": 0.3, "cat": 0.3},
+    "hgb_et_lgb": {"hgb": 0.4, "et": 0.3, "lgb": 0.3},
+    "quad": {"hgb": 0.35, "et": 0.25, "cat": 0.2, "lgb": 0.2},
+}
 
 GOLDEN_R1 = [
     "drive", "mal_score", "sm_cnt", "sm_west", "sm_cn",
@@ -86,16 +90,19 @@ def main(argv=None):
     warnings.filterwarnings("ignore", category=FutureWarning)
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--name", default="R2_round")
-    p.add_argument("--base", default=",".join(GOLDEN_R1))
+    p.add_argument("--base", default=",".join([*GOLDEN_R1, *lab.V2]))
+    p.add_argument("--blend", choices=BLENDS, default="hgb_et")
     p.add_argument("--add", default="")
     p.add_argument("--drop", default="")
     p.add_argument("--as-of", type=date.fromisoformat, default=date(2026, 12, 15))
-    p.add_argument("--anime-db", default=ANIME_DB)
+    lab.cure.add_db_args(p)
     p.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     p.add_argument("--leave-one-out", action="store_true", help="Run 1-pass leave-one-out drop scan to rank weak features")
     p.add_argument("--promote", action="store_true")
     p.add_argument("--write-version", action="store_true")
     args = p.parse_args(argv)
+    if args.write_version and not args.promote:
+        p.error("--write-version 需要 --promote")
 
     cols = [c.strip() for c in args.base.split(",") if c.strip()]
     for c in [x.strip() for x in args.add.split(",") if x.strip()]:
@@ -105,11 +112,11 @@ def main(argv=None):
     cols = [c for c in cols if c not in drops]
 
     today = pd.Timestamp(args.as_of)
-    df = lab.cure.load_data(args.anime_db, today)
+    df = lab.cure.load_data(args.anime_db, today, args.index_db)
     raw = lab.raw_features(df, args, today)
     folds, targets, meta = lab.make_splits(df, raw, today, args)
 
-    cfg = dict(cols=cols, weights={"hgb": 0.5, "et": 0.5}, regularized=False, conditional=lab.has_heat(cols))
+    cfg = dict(cols=cols, weights=BLENDS[args.blend], regularized=False, conditional=lab.has_heat(cols))
     with parallel_config(backend="loky", n_jobs=args.jobs, inner_max_num_threads=1):
         with Parallel() as pool:
             res = lab.evaluate_round(cfg, folds, targets, pool)
@@ -148,7 +155,7 @@ def main(argv=None):
         _print_errors(df, rec_idx, res["predictions"]["recent_25"], "recent_25", event, T, top_k=6)
 
     out_path = lab.REPORT.with_name(f"kizashi_round_{args.name}_{args.as_of}.json")
-    report = dict(as_of=str(args.as_of), winner=args.name, results={args.name: res},
+    report = dict(as_of=str(args.as_of), winner=args.name, blend=args.blend, results={args.name: res},
                   loo=[dict(col=c, delta_score=d, score=s) for c, d, s, *_ in loo_rows])
     if args.promote:
         report["promotion"] = lab.promote(df, raw, today, args, report)

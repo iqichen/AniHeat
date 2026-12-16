@@ -1,4 +1,4 @@
-"""Kizashi 2.1 消融实验。默认只写战报，--promote 才导出模型。"""
+"""Kizashi 2.2 消融实验。默认只写战报，--promote 才导出模型。"""
 from __future__ import annotations
 
 import argparse
@@ -9,8 +9,6 @@ import warnings
 from collections import Counter
 from datetime import date
 from pathlib import Path
-
-from backend.lib.db import ANIME_DB
 
 import numpy as np
 import pandas as pd
@@ -24,12 +22,11 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 from threadpoolctl import threadpool_limits
 
-from backend.db_v2.v2_schema import open_v2
 from . import cure, legacy_train as legacy
 from .legacy_shape import Q_PRIOR
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_VERSION_PREFIX = "2.1kizashi_"
+DEFAULT_VERSION_PREFIX = "2.2kizashi_"
 REPORT = HERE.parents[1] / "cache" / "reports" / "kizashi_lab_report.json"
 SEQ = legacy.train_seq
 BASE = ("drive", "mal_score", "sm_prime", "sm_cnt",
@@ -43,7 +40,10 @@ COMMITTEE = ("studio_te", "studio_n_log", "producer_count", "producer_te_mean",
 SOURCE = ("is_original", "is_original_2cour", "is_original_closed", "is_original_open",
           "is_manga", "source_releasing", "source_finished", "log_source_volumes", "source_vol_per_ep")
 PLATFORM = ("sm_netflix", "sm_crunchyroll", "sm_west_ratio", "is_spring_fall", "is_split_cour")
-ALL = BASE + CROSS + COMMITTEE + SOURCE + PLATFORM
+V2 = ("v2_season_pct", "v2_heat_score_yr", "v2_up_count_yr", "v2_video_count_yr",
+      "log_v2_up_count", "v2_global_heat_mean", "adapted_complete", "story_closed",
+      "is_isekai", "novel_x_west")
+ALL = BASE + CROSS + COMMITTEE + SOURCE + PLATFORM + V2
 # 预先固定，避免在外折上反复选列。
 CORE_FEATS = ("drive", "mal_score", "bili_yr", "pixiv_yr", "sm_cnt", "tg_cnt",
               "log_mal_members", "mal_members_yr", "mal_score_yr", "log_anilist_pop",
@@ -51,17 +51,56 @@ CORE_FEATS = ("drive", "mal_score", "bili_yr", "pixiv_yr", "sm_cnt", "tg_cnt",
               "global_heat_spread", "studio_te", "studio_n_log", "producer_count",
               "producer_te_mean", "producer_te_max", "has_investor", "has_publisher",
               "is_original", "is_original_2cour", "is_manga", "source_releasing",
-              "source_finished", "log_source_volumes", "source_vol_per_ep", "sm_west_ratio")
+              "source_finished", "log_source_volumes", "source_vol_per_ep", "sm_west_ratio") + V2
 RANKS = {"bili_yr": "bili_yr", "pixiv_yr": "pixiv_yr",
          "mal_members_yr": "log_mal_members", "mal_score_yr": "mal_score",
-         "anilist_pop_yr": "log_anilist_pop"}
+         "anilist_pop_yr": "log_anilist_pop", "v2_heat_score_yr": "v2_heat_score",
+         "v2_up_count_yr": "v2_up_count", "v2_video_count_yr": "v2_video_count"}
 SPLITS = {"oof_ever": .2, "time_23": .4, "recent_25": .4}
 FIELDS = ("auc", "brier", "logloss", "ece10")
 
 
+def add_heat(x, df, con, cutoff):
+    day = str(pd.Timestamp(cutoff).date())
+    fields = ["v2_season_pct", "v2_heat_score", "v2_up_count", "v2_video_count",
+              "char_heat_max", "char_rank_count"]
+    x[fields] = 0.0
+    schema = cure.table_schema(con, "ranking_entry", "ranking_run")
+    if schema:
+        heat = pd.read_sql_query(f"""
+            SELECT e.anime_id,
+                   MAX(e.season_pct) FILTER (WHERE e.entity_type='anime') AS v2_season_pct,
+                   MAX(e.score) FILTER (WHERE e.entity_type='anime') AS v2_heat_score,
+                   MAX(e.up_count) FILTER (WHERE e.entity_type='anime') AS v2_up_count,
+                   MAX(e.video_count) FILTER (WHERE e.entity_type='anime') AS v2_video_count,
+                   MAX(e.season_pct) FILTER (WHERE e.entity_type<>'anime') AS char_heat_max,
+                   COUNT(DISTINCT e.entity_id) FILTER (WHERE e.entity_type<>'anime') AS char_rank_count
+            FROM {schema}.ranking_entry e JOIN {schema}.ranking_run r ON r.run_id=e.run_id
+            WHERE r.period_type='seasonal' AND r.is_current=1 AND r.status<>'draft'
+              AND r.season<=substr(?,1,7) AND e.anime_id IS NOT NULL
+            GROUP BY e.anime_id
+        """, con, params=(day,), index_col="anime_id")
+        for field in fields:
+            x[field] = df.anime_id.map(heat[field]).fillna(0.0)
+    else:
+        schema = cure.table_schema(con, "current_anime_rank")
+        if schema:
+            columns = {row[1] for row in con.execute(f"PRAGMA {schema}.table_info(current_anime_rank)")}
+            key = next((k for k in ("anime_id", "bgm_id") if k in columns), None)
+            pct = next((k for k in ("season_pct", "season_heat_pct") if k in columns), None)
+            if key and pct:
+                where = "WHERE season<=substr(?,1,7)" if "season" in columns else ""
+                rows = con.execute(f"SELECT {key}, MAX({pct}) FROM {schema}.current_anime_rank "
+                                   f"{where} GROUP BY {key}", (day,) if where else ())
+                x["v2_season_pct"] = df[key].map(dict(rows)).fillna(0.0)
+    x["season_heat_pct"] = x["v2_season_pct"]
+    x["log_v2_up_count"] = np.log1p(x["v2_up_count"].clip(lower=0))
+
+
 def raw_features(df, args, cutoff):
     """快照按字段取最后一个非空值。监督名单留在 df，raw 只返回浮点列。"""
-    snapshots = cure.snapshots_at(df, args.anime_db, cutoff)
+    index_db = getattr(args, "index_db", None)
+    snapshots = cure.snapshots_at(df, args.anime_db, cutoff, index_db)
     sm, tg = df.streaming.map(SEQ._lst), df.tags.map(SEQ._lst)
     x = pd.DataFrame({
         "drive": df.anime_drive.map({**SEQ.DRIVE, "SS": 4}).fillna(0),
@@ -80,6 +119,7 @@ def raw_features(df, args, cutoff):
     x["is_original_2cour"] = x.is_original & df.episodes.ge(20)
     x["is_manga"] = src.str.contains("漫画|Manga", case=False)
     x["is_novel"] = src.str.contains("小说|Novel", case=False)
+    x["is_isekai"] = df.tags.fillna("").astype(str).str.contains("异世界|转生|穿越|魔王|勇者|冒险者")
     x["is_game"] = src.str.contains("游戏|Game", case=False)
     x["source_releasing"] = snapshots.work_status.eq("RELEASING")
     x["source_finished"] = snapshots.work_status.eq("FINISHED")
@@ -93,22 +133,14 @@ def raw_features(df, args, cutoff):
                           for row in sm]
     df["directors"] = [tuple(sorted({s.strip() for s in re.split(r"[/、,]", value) if s.strip()}))
                        for value in df.director.fillna("")]
-    with open_v2(args.anime_db, readonly=True) as con:
-        heat = pd.read_sql_query("""
-            SELECT e.anime_id,
-                   max(CASE WHEN e.entity_type='anime' THEN e.season_pct END) AS season_heat_pct,
-                   max(CASE WHEN e.entity_type<>'anime' THEN e.season_pct END) AS char_heat_max,
-                   count(DISTINCT CASE WHEN e.entity_type<>'anime' THEN e.entity_id END) AS char_rank_count
-            FROM ranking_entry e JOIN ranking_run r USING(run_id)
-            WHERE r.is_current=1 AND r.period_type='seasonal' AND r.status<>'draft'
-              AND substr(r.as_of,1,10)<=? AND e.anime_id IS NOT NULL
-            GROUP BY e.anime_id
-        """, con, params=(str(cutoff.date()),), index_col="anime_id")
-    for field in heat:
-        x[field] = df.anime_id.map(heat[field]).fillna(0.0)
+    with cure.open_compat_ro(args.anime_db, index_db) as con:
+        add_heat(x, df, con, cutoff)
     x["is_split_cour"] = df.is_split_cour.astype(float)
     x["is_original_closed"] = x["is_original"] & df.story_open.eq(0)
     x["is_original_open"] = x["is_original"] & df.story_open.eq(1)
+    complete = df.get("adapted_complete", pd.Series(0, index=df.index))
+    x["adapted_complete"] = pd.to_numeric(complete, errors="coerce").eq(1).fillna(False).astype(float)
+    x["story_closed"] = np.maximum(x["is_original_closed"], x["adapted_complete"])
     x["tv_station_count"] = df.tv_station_count.astype(float)
     x["is_nhk"] = df.broadcast_slot.fillna("").str.contains("NHK", case=False)
     x["is_weekend_slot"] = df.broadcast_day.fillna("").str.contains("星期六|星期日")
@@ -144,6 +176,8 @@ def design(df, raw, tr, te, event):
             ranks[mask] = (a + b + (b > a)) / (2 * len(ref))
         x[col] = ranks
     x["west_pop_yr"] = (x.mal_members_yr + x.anilist_pop_yr) / 2.0
+    x["novel_x_west"] = x.is_novel * x.west_pop_yr
+    x["v2_global_heat_mean"] = x[["v2_up_count_yr", "pixiv_yr", "west_pop_yr"]].mean(axis=1)
     heat = x[["bili_yr", "pixiv_yr", "mal_members_yr"]]
     x["global_heat_mean"] = heat.mean(axis=1)
     x["global_heat_min"] = heat.min(axis=1)
@@ -177,7 +211,7 @@ def initial_rounds():
     cols = ()
     for name, group in [("R0_base", BASE), ("R1_cross_market", CROSS),
                         ("R2_committee", COMMITTEE), ("R3_source", SOURCE),
-                        ("R4_platform", PLATFORM), ("R5_pruned", CORE_FEATS)]:
+                        ("R4_platform", PLATFORM + V2), ("R5_pruned", CORE_FEATS)]:
         cols = tuple(dict.fromkeys(cols + group)) if name != "R5_pruned" else group
         configs[name] = dict(cols=cols, weights={"hgb": .5, "et": .5})
     for name, weights in [
@@ -241,13 +275,13 @@ def predict(cfg, models, x):
 
 
 def has_heat(cols):
-    return "west_pop_yr" in cols or "global_heat_mean" in cols
+    return any(c in cols for c in ("west_pop_yr", "global_heat_mean", "v2_global_heat_mean"))
 
 
 def modifiers(x):
     """仅使用当前配置保留的列，缺失热度取中性值。"""
     heat = np.full(len(x), 0.5)
-    for col in ("global_heat_mean", "west_pop_yr"):
+    for col in ("global_heat_mean", "west_pop_yr", "v2_global_heat_mean"):
         if col in x:
             values = x[col].to_numpy(float, na_value=np.nan)
             heat = np.where(np.isfinite(values), values, heat)
@@ -497,8 +531,8 @@ def promote(df, raw, today, args, report):
         x = x[cols]
         models, theta, u, history = fit_em(cfg, x, *obs)
     trained = str(today.date())
-    kind = "conditional" if cfg.get("conditional") else "fixed"
-    shape = dict(kind=kind, theta=theta.tolist(), u0=float(np.median(u)),
+    theta = cure.export_theta(theta)
+    shape = dict(kind="conditional", theta=theta.tolist(), u0=float(np.median(u)),
                  trained_at=trained, n=len(df), loglik=history[-1]["loglik"])
     m = row["oof_ever"]
     stats = dict(m, auc_all=m["auc"], brier_all=m["brier"], n_train=len(df),
@@ -507,9 +541,8 @@ def promote(df, raw, today, args, report):
     version = f"{prefix}{winner}_f{len(cols)}_{m['auc']*1000:03.0f}_{trained}"
     pkg = dict(kind="seq", name=version, win=cure.WIN, cut=trained, trained_at=trained,
                p2=p2, src=dict.fromkeys(p2, "oof"), cols=cols, metrics=stats, experiment=winner)
-    if kind == "conditional":
-        z = modifiers(x)
-        pkg["modifiers"] = {mal: z[i].tolist() for mal, i in indices.items()}
+    z = modifiers(x)
+    pkg["modifiers"] = {mal: z[i].tolist() for mal, i in indices.items()}
     bundle = dict(models=models, avg="weighted", weights=list(cfg["weights"].values()),
                   cols=cols, cut=trained, preprocessing=state, experiment=winner, config=cfg,
                   shape=shape, em_theta=theta.tolist())
@@ -534,7 +567,7 @@ def promote(df, raw, today, args, report):
 def markdown(report):
     results = report["results"]
     winner = report["winner"]
-    lines = [f"# Kizashi 2.0 实验战报 · {report['as_of']}", "",
+    lines = [f"# Kizashi 2.2 实验战报 · {report['as_of']}", "",
              f"**胜出模型** `{winner}`，综合分 {results[winner]['score']:.6f}。", "",
              PROTOCOL, "", RULE, ""]
     for message in report["checks"]:
@@ -574,7 +607,7 @@ def save(report):
 def main(argv=None):
     warnings.filterwarnings("ignore", category=FutureWarning)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--anime-db", default=ANIME_DB)
+    cure.add_db_args(parser)
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     parser.add_argument("--promote", action="store_true")
@@ -583,13 +616,13 @@ def main(argv=None):
     parser.add_argument("--write-version", action="store_true")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"\d+\.\d[a-z]+_", args.version_prefix):
-        parser.error("--version-prefix 格式应为版本号、小写模型名和下划线，例如 2.1kizashi_")
+        parser.error("--version-prefix 格式应为版本号、小写模型名和下划线，例如 2.2kizashi_")
     if args.write_version and not args.promote:
         parser.error("--write-version 需要 --promote")
     if not args.jobs:
         parser.error("--jobs 不能为 0")
     today = pd.Timestamp(args.as_of)
-    df = cure.load_data(args.anime_db, today)
+    df = cure.load_data(args.anime_db, today, args.index_db)
     raw = raw_features(df, args, today)
     report = evaluate(df, raw, today, args)
     save(report)

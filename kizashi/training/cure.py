@@ -1,4 +1,4 @@
-"""Kizashi 2.0 混合治愈模型。开播满 730 天是二分类的入组条件及预测期限。
+"""Kizashi 2.2 混合治愈模型。开播满 730 天是二分类的入组条件及预测期限。
 
 时间验证冻结训练标签和市场快照，测试使用截至 as_of 的观测特征。
 原作快照按截止日读取，本体与制作关系来自当前主库。
@@ -9,10 +9,9 @@ import argparse
 import json
 import pickle
 import re
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-
-from backend.lib.db import ANIME_DB
 
 import numpy as np
 import pandas as pd
@@ -26,7 +25,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
-from . import training_frame
+from backend.db_v2.kizashi_queries import load_kizashi_training_rows, training_columns
 from backend.db_v2.v2_schema import open_v2
 from ..inference import build
 from . import legacy_train as legacy
@@ -34,6 +33,7 @@ from ..inference.shape import shape_cdf
 from .legacy_shape import Q_PRIOR
 
 HERE = Path(__file__).resolve().parent
+ANIME_DB = "data/anime.db"
 WIN = build.SEQ_WIN
 WINDOW = pd.Timedelta(days=WIN)
 THETA0 = np.array([Q_PRIOR[0], 30., np.log(30.), np.log(400.), 0.])
@@ -51,28 +51,58 @@ INCREASING = {"drive", "mal_score", "log_mal_members", "bili_yr", "pixiv_yr",
               "has_investor", "has_publisher", "has_pub_and_inv"}
 
 
-def cohort_rows(anime_db, cutoff):
+def add_db_args(parser):
+    parser.add_argument("--anime-db", default=ANIME_DB)
+    parser.add_argument("--index-db", default=None, help="默认同 --anime-db (data/anime.db)")
+
+
+def table_schema(con, *tables):
+    """指定独立索引库时优先使用它，同一组表必须来自同一个库。"""
+    schemas = {row[1] for row in con.execute("PRAGMA database_list")}
+    for schema in ("idx", "main"):
+        if schema in schemas and all(con.execute(
+                f"SELECT 1 FROM {schema}.sqlite_master WHERE type IN ('table','view') AND name=?",
+                (table,)).fetchone() for table in tables):
+            return schema
+    return None
+
+
+@contextmanager
+def open_compat_ro(anime_db, index_db=None):
     with open_v2(anime_db, readonly=True) as con:
-        df = training_frame(con, cutoff, cohort=True)
+        if index_db is not None and Path(index_db).resolve() != Path(anime_db).resolve():
+            con.execute("ATTACH DATABASE ? AS idx", (Path(index_db).resolve().as_uri() + "?mode=ro",))
+            # 原生 V2 查询用未限定的快照表名。临时视图仅在本连接内覆盖同名主库表。
+            for table in ("anime_metric_snapshot", "ip_metric_snapshot", "source_snapshot"):
+                if table_schema(con, table) == "idx":
+                    con.execute(f"CREATE TEMP VIEW {table} AS SELECT * FROM idx.{table}")
+        yield con
+
+
+def cohort_rows(anime_db, cutoff, index_db=None):
+    with open_compat_ro(anime_db, index_db) as con:
+        rows = load_kizashi_training_rows(con, as_of=str(pd.Timestamp(cutoff).date()), cohort=True)
+        df = pd.DataFrame(rows) if rows else pd.DataFrame(columns=training_columns(con))
     return df.sort_values("anime_id").reset_index(drop=True)
 
 
-def load_data(anime_db, today):
-    df = cohort_rows(anime_db, today)
+def load_data(anime_db, today, index_db=None):
+    df = cohort_rows(anime_db, today, index_db)
     df["studios"] = [tuple(sorted({s.strip() for s in v.split("、") if s.strip()}))
                      for v in df.studio.fillna("")]
     for src, dest in [("start_date", "sd"), ("end_date", "ed"), ("s2_announce_date", "ad")]:
         df[dest] = pd.to_datetime(df[src].astype("string").str[:10], errors="coerce")
     df = df.loc[df.ed.notna() & (df.sd <= today)].reset_index(drop=True)
     df.attrs["as_of"] = today
+    df.attrs["index_db"] = Path(index_db or anime_db).resolve()
     df["L"] = (df.ed - df.sd).dt.days.clip(lower=0)
     return df
 
 
-def snapshots_at(df, anime_db, cutoff):
-    if df.attrs.get("as_of") == cutoff:
+def snapshots_at(df, anime_db, cutoff, index_db=None):
+    if df.attrs.get("as_of") == cutoff and df.attrs.get("index_db") == Path(index_db or anime_db).resolve():
         return df
-    rows = cohort_rows(anime_db, cutoff).set_index("anime_id")
+    rows = cohort_rows(anime_db, cutoff, index_db).set_index("anime_id")
     return rows.reindex(df.anime_id).set_axis(df.index)
 
 
@@ -83,9 +113,9 @@ def add_metrics(x, snapshots):
         x[column] = snapshots[field].astype(float)
 
 
-def raw_features(df, anime_db, cutoff):
+def raw_features(df, anime_db, cutoff, index_db=None):
     # 纯番剧本体 + 制作委员会结构 + 原作基本面 + 跨市场基本面（零 Bangumi 特定特征）
-    snapshots = snapshots_at(df, anime_db, cutoff)
+    snapshots = snapshots_at(df, anime_db, cutoff, index_db)
     seq = legacy.train_seq
     sm, tg = df.streaming.map(seq._lst), df.tags.map(seq._lst)
     src_text = df.source_type.fillna("").astype(str)
@@ -336,7 +366,7 @@ def evaluate(df, raw, today, args):
         limit = min(cutoff - WINDOW, cutoff - pd.DateOffset(years=2))
         old = (df.sd <= limit).to_numpy()
         tr, extra = np.flatnonzero(old), np.flatnonzero(~test & ~old)
-        historical = raw_features(df, args.anime_db, cutoff)
+        historical = raw_features(df, args.anime_db, cutoff, getattr(args, "index_db", None))
         historical.iloc[te] = raw.iloc[te]
         horizon = WIN if key == "time" else (today - df.sd.iloc[te]).dt.days.to_numpy(float)
         target = y[te] if key == "time" else event[te].astype(int)
@@ -368,6 +398,15 @@ def evaluate(df, raw, today, args):
     return report, latent
 
 
+def export_theta(theta):
+    """固定曲线等价于两个条件系数均为零的七参数曲线。"""
+    if len(theta) == 5:
+        return np.r_[theta, 0., 0.]
+    if len(theta) != 7:
+        raise ValueError("时间曲线参数数量异常")
+    return theta
+
+
 def promote(df, raw, today, args, report, latent):
     name = report["winner"] if args.promote == "auto" else args.promote
     mature = (df.sd <= today - WINDOW).to_numpy()
@@ -395,14 +434,15 @@ def promote(df, raw, today, args, report, latent):
     if not p2:
         raise ValueError("没有可写入概率表的 MAL ID")
     trained = str(today.date())
-    shape = dict(kind="fixed", theta=theta.tolist(), u0=float(np.median(u)), trained_at=trained,
+    shape = dict(kind="conditional", theta=export_theta(theta).tolist(), u0=float(np.median(u)), trained_at=trained,
                  n=len(df), loglik=history[-1]["loglik"])
     stats = dict(report["oof"]["results"][name])
     stats.update(n_train=len(df), pos=int(event.sum()), n_feat=len(x.columns),
                  brier_all=stats["brier"], n_oof=len(old), n_p2=len(p2))
-    version = f"2.0kizashi_{name}_f{len(x.columns)}_{stats['auc_all']*1000:03.0f}_{trained}"
+    version = f"2.2kizashi_{name}_f{len(x.columns)}_{stats['auc_all']*1000:03.0f}_{trained}"
     cols = list(x)
     pkg = dict(kind="seq", name=version, win=WIN, cut=trained, trained_at=trained,
+               modifiers={mal: [0., 0.] for mal in p2},
                p2=p2, src=dict.fromkeys(p2, "oof"), cols=cols, metrics=stats, experiment=name)
     bundle = dict(models=models, avg="weighted", weights=list(WEIGHTS[name]), cols=cols,
                   cut=trained, preprocessing=state, experiment=name, shape=shape)
@@ -426,7 +466,7 @@ def promote(df, raw, today, args, report, latent):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--anime-db", default=ANIME_DB)
+    add_db_args(parser)
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--jobs", type=int, default=min(cpu_count(), 6))
     parser.add_argument("--promote", nargs="?", const="auto", choices=("auto", *CURES))
@@ -437,8 +477,8 @@ def main(argv=None):
     if not args.jobs:
         parser.error("--jobs 不能为 0")
     today = pd.Timestamp(args.as_of)
-    df = load_data(args.anime_db, today)
-    raw = raw_features(df, args.anime_db, today)
+    df = load_data(args.anime_db, today, args.index_db)
+    raw = raw_features(df, args.anime_db, today, args.index_db)
     report, latent = evaluate(df, raw, today, args)
     path = HERE.parents[1] / "cache" / "reports" / f"kizashi_cure_{args.as_of}.json"
 

@@ -5,7 +5,7 @@
 """
 import re
 
-MODEL_NAME = "2.1kizashi_v21_R2_f15_870_2026-12-15"
+MODEL_NAME = "2.2kizashi_v22_R4_cat_f20_889_2026-12-15"
 
 
 def model_info(name: str = MODEL_NAME) -> dict:
