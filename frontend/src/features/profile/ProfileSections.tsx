@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
+import { MeterFill } from "../../ui/MeterFill"
 import { Cover } from "../../ui/Cover"
 import type { Detail, RecordRow } from "../../api/types"
 import { formatHeat, formatHeatScore, formatNumber, formatSeason, formatTitle } from "../../lib/format"
@@ -18,7 +19,7 @@ export function Characters({ rows }: { rows: RecordRow[] }) {
         onClick={() => openCharacter(row, row.bestSeason ?? row.season ?? undefined)}>
         <Cover url={row.coverUrl} />
         <strong>{formatTitle(row)}</strong>
-        <small>{row.gender === "F" ? "女榜" : "男榜"} #{row.bestRank ?? row.rank}</small>
+        <small>{row.gender === "F" ? "女榜" : row.gender === "M" ? "男榜" : "角色榜"} #{row.bestRank ?? row.rank}</small>
         <b>{formatHeatScore(row.score ?? row.bestScore)}</b>
       </button>)}
     </div>
@@ -47,7 +48,7 @@ export function Peers({ data }: { data: Detail }) {
           <div className="peer-title"><strong>{formatTitle(row)}</strong>{active && <small>当前</small>}</div>
           <b className="peer-score">{formatHeatScore(row.score)}</b>
           {row.score != null && max > 0 && <div className="peer-track" aria-hidden="true">
-            <i style={{ width: Math.max(0, row.score / max * 100) + "%" }} />
+            <MeterFill value={row.score} max={max} />
           </div>}
         </div>
       </a>
@@ -65,9 +66,9 @@ function Fold({ title, summary, children }: { title: string; summary: string; ch
 export function Platforms({ data }: { data: Detail }) {
   const a = data.anime
   const parts = [
-    ["想看", a.bgmWish, "#b9a5ff"], ["在看", a.bgmDoing, "#81b6e9"],
-    ["看过", a.bgmCollect, "#79e8d1"], ["搁置", a.bgmOnHold, "#edc891"],
-    ["抛弃", a.bgmDropped, "#fb8799"]
+    ["想看", a.bgmWish, "var(--color-aura)"], ["在看", a.bgmDoing, "#81b6e9"],
+    ["看过", a.bgmCollect, "var(--color-kizashi)"], ["搁置", a.bgmOnHold, "var(--color-gold)"],
+    ["抛弃", a.bgmDropped, "var(--color-fall)"]
   ] as const
   const total = parts.reduce((sum, [, n]) => sum + (n ?? 0), 0)
   const counts = [

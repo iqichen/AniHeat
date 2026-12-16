@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { useEntryState } from "../lib/router"
 import { ChevronRight } from "lucide-react"
 import type { Kind, Period } from "../api/types"
 import type { useStage } from "../api/stage"
@@ -8,7 +9,7 @@ import { useAura } from "../features/stage/AuraBackdrop"
 import { PodiumStage, type StageRow } from "../features/stage/PodiumStage"
 import { FocusCarousel } from "../features/ranking/FocusCarousel"
 
-type Props = { stage: ReturnType<typeof useStage>; kind: Kind; select: (kind: Kind) => void }
+type Props = { stage: ReturnType<typeof useStage> }
 
 type BoardSectionProps = {
   title: string
@@ -54,6 +55,7 @@ function BoardSection({
     <PodiumStage
       rows={top3}
       season={season}
+      period={period}
       label={`${title}前三`}
       priority={primary}
       activeRank={activeRow?.rank ?? null}
@@ -66,6 +68,7 @@ function BoardSection({
     <FocusCarousel
       rows={rows}
       season={season}
+      period={period}
       topScore={rows[0]?.score ?? 0}
       label={`${title}前 ${rows.length} 名`}
       active={safeIdx}
@@ -76,22 +79,19 @@ function BoardSection({
 
 export default function StagePage({ stage }: Props) {
   const data = stage.data
-  const animeRows = (data?.top15.anime ?? []).slice(0, 10)
-  const femaleRows = (data?.top15.female ?? []).slice(0, 10)
-  const maleRows = (data?.top15.male ?? []).slice(0, 10)
-
-  const [animeIdx, setAnimeIdx] = useState(0)
-  const [femaleIdx, setFemaleIdx] = useState(0)
-  const [maleIdx, setMaleIdx] = useState(0)
+  const { animeRows, femaleRows, maleRows } = useMemo(() => {
+    const top = data?.top15
+    return {
+      animeRows: Array.isArray(top?.anime) ? top.anime.slice(0, 10) : [],
+      femaleRows: Array.isArray(top?.female) ? top.female.slice(0, 10) : [],
+      maleRows: Array.isArray(top?.male) ? top.male.slice(0, 10) : []
+    }
+  }, [data?.top15])
+  const [animeIdx, setAnimeIdx] = useEntryState("animeIdx:" + data?.boardId, 0)
+  const [femaleIdx, setFemaleIdx] = useEntryState("femaleIdx:" + data?.boardId, 0)
+  const [maleIdx, setMaleIdx] = useEntryState("maleIdx:" + data?.boardId, 0)
   const [focusedKind, setFocusedKind] = useState<Kind>("anime")
   const sectionRefs = useRef<Record<Kind, HTMLElement | null>>({ anime: null, female: null, male: null })
-
-  useEffect(() => {
-    setAnimeIdx(0)
-    setFemaleIdx(0)
-    setMaleIdx(0)
-    setFocusedKind("anime")
-  }, [data?.boardId])
 
   useEffect(() => {
     let raf = 0
@@ -136,8 +136,8 @@ export default function StagePage({ stage }: Props) {
   const hasAny = animeRows.length > 0 || femaleRows.length > 0 || maleRows.length > 0
 
   return <>
-    {!data ? stage.error ? <LoadError error={stage.error} retry={stage.refetch} /> : <Skeleton stage /> :
-      !hasAny ? <p className="empty">本季暂无热度榜数据</p> :
+    {!data ? stage.error ? <LoadError error={stage.error} retry={stage.refetch} /> : <Skeleton variant="stage" /> :
+      !hasAny ? <p className="empty">{data.period === "weekly" ? "近 7 天暂无热榜数据" : "本季暂无热榜数据"}</p> :
       <div key={data.boardId} className="stage-stack">
         <BoardSection
           title="番剧热度榜"

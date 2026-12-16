@@ -23,7 +23,7 @@ function Trend({ rows }: { rows: Point[] }) {
     y: max === min ? 45 : 15 + 60 * (ranking ? value - min : max - value) / (max - min)
   }))
   const line = points.map(p => p.x + "," + p.y).join(" ")
-  const color = ranking ? "var(--color-aura)" : "var(--color-kizashi)"
+  const color = ranking ? "var(--color-gold)" : "var(--color-aura)"
   return <div className="character-chart">
     <div className="character-tabs">
       <strong>历季趋势</strong>
@@ -45,15 +45,21 @@ function Trend({ rows }: { rows: Point[] }) {
 }
 
 export default function CharacterSheet({ target, close }: { target: Target; close: () => void }) {
-  const { charId, entry, season } = target
-  const trend = useTrend({ charId })
-  const rows = (trend.data?.rows ?? []).filter((r): r is Point =>
-    !!r.season && r.rank != null && r.score != null)
+  const { charId, entry, season, period } = target
+  const trend = useTrend({ charId, period: "seasonal" })
+  const rows = (Array.isArray(trend.data?.rows) ? trend.data.rows : []).filter((r): r is Point =>
+    typeof r?.season === "string" && /^\d{4}-(01|04|07|10)$/.test(r.season) &&
+    r.rank != null && Number.isSafeInteger(r.rank) && r.rank > 0 &&
+    r.score != null && Number.isFinite(r.score) && r.score >= 0)
   const current = season ? rows.find(r => r.season === season) : rows.at(-1)
-  const work = current ?? trend.data?.work ?? entry
+  const work = period === "weekly" ? entry : current ?? trend.data?.work ?? entry
   const gender = work.gender ?? entry.gender
-  const title = work.animeRaw || (work !== entry ? work.nameCn || work.nameJp : null) || entry.animeRaw
-  const videos = entry.topVideos ?? current?.topVideos
+  const title = [work.animeRaw, work !== entry && work.nameCn, work !== entry && work.nameJp, entry.animeRaw]
+    .find(value => typeof value === "string" && value.trim())
+  // Trends always describe seasonal boards. Never substitute their videos for weekly evidence.
+  const weekly = period === "weekly"
+  const videos = Array.isArray(entry.topVideos) && entry.topVideos.length ? entry.topVideos
+    : weekly ? undefined : current?.topVideos
   const bgmId = work.bgmId ?? entry.bgmId
   return <BottomSheet title={formatTitle(entry)} onClose={close} className="character-sheet">
     <div className="character-intro">
@@ -65,22 +71,25 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
           上榜 <b>{new Set(rows.map(r => r.season)).size} 季</b></div>}
       </div>
     </div>
-    {trend.isPending ? <p className="empty" role="status">正在读取角色趋势…</p> :
-      trend.error ? <button className="action-quiet" onClick={() => trend.refetch()}>趋势加载失败，点击重试</button> :
-      !rows.length ? <p className="empty">尚无季度上榜记录</p> :
-      rows.length > 1 ? <Trend rows={rows} /> : <small>目前仅有一季记录</small>}
-    {!!videos?.length && <div className="character-videos">
-      <small>{formatSeason(season ?? current?.season ?? "")} · B 站投稿</small>
+    {trend.isPending ? <p className="empty" role="status">正在加载…</p> :
+      trend.error ? <p role="alert">加载失败 <button className="action-quiet" onClick={() => trend.refetch()}>重试</button></p> :
+      !rows.length ? <p className="empty">暂无季度上榜记录</p> :
+      rows.length > 1 ? <Trend rows={rows} /> : <small>仅上榜 1 季，暂无趋势</small>}
+    {Array.isArray(videos) && !!videos.length && <div className="character-videos">
+      <small>{weekly ? "近 7 天 · B 站投稿" : formatSeason(season ?? current?.season ?? "") + " · B 站热度明细"}</small>
       <VideoEvidence videos={videos} />
     </div>}
     {!!rows.length && <h3>历季上榜记录</h3>}
-    {rows.slice().reverse().map(r => <a className="character-season" key={r.season} onClick={close}
-      href={query("#/board", { season: r.season, type: r.gender === "M" ? "male" : "female" })}>
-      <b>#{r.rank}</b><span>{formatSeason(r.season)}<small>{r.animeRaw}</small></span>
-      {formatHeatScore(r.score)}<ChevronRight size={15} />
-    </a>)}
-    {bgmId && <a className="character-profile" onClick={close} href={animeLink(bgmId)}>
-      查看所属番剧档案 <ArrowRight size={16} />
+    {rows.slice().reverse().map(r => {
+      const type = r.gender === "M" ? "male" : r.gender === "F" ? "female" : null
+      const content = <><b>#{r.rank}</b><span>{formatSeason(r.season)}<small>{typeof r.animeRaw === "string" && r.animeRaw}</small></span>
+        {formatHeatScore(r.score)}</>
+      return type ? <a className="character-season" key={r.season} onClick={close}
+        href={query("#/board", { season: r.season, type })}>{content}<ChevronRight size={15} /></a>
+        : <div key={r.season} className="character-season">{content}</div>
+    })}
+    {bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0 && <a className="sheet-link" onClick={close} href={animeLink(bgmId)}>
+      查看番剧详情 <ArrowRight size={16} />
     </a>}
   </BottomSheet>
 }

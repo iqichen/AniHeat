@@ -5,9 +5,10 @@
   --color-velvet: #101118;
   --color-surface: #191a23;
   --color-ink: #f6f5fa;
-  --color-muted: #a2a3b2;
+  --color-muted: #bcbccc;
   --color-aura: #b9a5ff;
   --color-kizashi: #79e8d1;
+  --color-gold: #f0cd92;
   --color-rise: #6ee7b7;
   --color-fall: #fb8799;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -15,6 +16,27 @@
 }
 :root {
   --gutter: 20px;
+  --space-section: 28px;
+  --space-stage: 36px;
+  --space-group: 20px;
+  --space-content: 12px;
+  --size-title: 22px;
+  --size-heading: 18px;
+  --size-label: 16px;
+  --size-body: 14px;
+  --size-note: 13px;
+  --size-meta: 12px;
+  --size-micro: 11px;
+  --radius-thumb: 8px;
+  --radius-cover: 12px;
+  --radius-control: 14px;
+  --radius-art: 16px;
+  --radius-panel: 20px;
+  --radius-sheet: 28px;
+  --radius-pill: 999px;
+  --aura-tint: rgb(185 165 255 / .11);
+  --kizashi-tint: rgb(121 232 209 / .1);
+  --gold-tint: rgb(240 205 146 / .12);
   --soft: rgb(255 255 255 / .065);
   --rim: rgb(255 255 255 / .10);
   --glass: rgb(18 19 30 / .62);
@@ -22,5 +44,15 @@
   --glass-filter: blur(16px) saturate(1.15);
   --safe: env(safe-area-inset-bottom, 0px);
   --head: env(safe-area-inset-top, 0px);
-  --paper: min(58vw, 266.8px, 29svh);
+  --sheet-glass: rgb(16 17 27 / .91);
+}
+
+@media (max-width: 360px) {
+  :root {
+    --gutter: 14px;
+    --size-title: 20px;
+    --size-heading: 17px;
+    --space-section: 24px;
+    --space-stage: 32px;
+  }
 }

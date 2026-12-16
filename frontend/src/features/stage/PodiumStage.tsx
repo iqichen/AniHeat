@@ -1,4 +1,4 @@
-import type { StageAnime, StageCharacter } from "../../api/types"
+import type { Period, StageAnime, StageCharacter } from "../../api/types"
 import { formatTitle } from "../../lib/format"
 import { animeLink } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
@@ -12,6 +12,7 @@ export function stageRowKey(row: StageRow) {
 
 type Props = {
   rows: StageRow[]
+  period: Period
   season: string
   label?: string
   priority?: boolean
@@ -19,7 +20,7 @@ type Props = {
   onSelectRank?: (rank: number) => void
 }
 
-export function PodiumStage({ rows, season, label = "热度前三", priority = false, activeRank = null, onSelectRank }: Props) {
+export function PodiumStage({ rows, season, period, label = "热度前三", priority = false, activeRank = null, onSelectRank }: Props) {
   const openCharacter = useCharacter()
   const first = rows[0]
   if (!first) return null
@@ -36,11 +37,11 @@ export function PodiumStage({ rows, season, label = "热度前三", priority = f
         const title = formatTitle(row)
         const isChar = "charRaw" in row && Boolean(row.charId)
         const href = !isChar && row.bgmId ? animeLink(row.bgmId) : undefined
-        return <a key={stageRowKey(row)} href={href}
+        const Target = isChar || (!href && !isActive) ? "button" : href ? "a" : "div"
+        return <Target key={stageRowKey(row)} href={href}
           className={`podium-col rank-${row.rank}`}
           data-active={isActive || undefined}
-          role={isChar ? "button" : undefined}
-          tabIndex={isChar ? 0 : undefined}
+          aria-haspopup={isChar && isActive ? "dialog" : undefined}
           aria-label={`第 ${row.rank} 名 ${title}`}
           onClick={e => {
             if (onSelectRank && !isActive) {
@@ -50,7 +51,7 @@ export function PodiumStage({ rows, season, label = "热度前三", priority = f
             }
             if (isChar) {
               e.preventDefault()
-              openCharacter(row, season)
+              openCharacter(row, season, period)
             }
           }}>
           <div className="podium-art-wrap">
@@ -59,7 +60,7 @@ export function PodiumStage({ rows, season, label = "热度前三", priority = f
               <Cover url={row.coverUrl} priority={priority && isFirst} />
             </div>
           </div>
-        </a>
+        </Target>
       })}
     </div>
   </section>

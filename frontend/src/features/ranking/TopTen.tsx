@@ -1,13 +1,13 @@
 import { useId, useState } from "react"
 import { ChevronDown } from "lucide-react"
-import type { StageAnime, StageCharacter, BoardRow, CharRow } from "../../api/types"
+import type { Period, BoardRow, CharRow } from "../../api/types"
 import { formatHeatScore, formatNumber, formatTitle } from "../../lib/format"
-import { animeLink } from "../../lib/router"
+import { animeLink, useEntryState } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
 import { Cover } from "../../ui/Cover"
 import { VideoEvidence } from "./VideoEvidence"
 
-type Row = StageAnime | StageCharacter | BoardRow | CharRow
+type Row = BoardRow | CharRow
 
 export function Delta({ value, isNew = false }: { value: number | null; isNew?: boolean }) {
   if (value != null && Number.isFinite(value) && value !== 0) {
@@ -15,13 +15,14 @@ export function Delta({ value, isNew = false }: { value: number | null; isNew?: 
       {(value > 0 ? "↑ " : "↓ ") + Math.abs(value)}
     </small>
   }
-  if (isNew) return <small className="delta new">NEW</small>
+  if (isNew) return <small className="delta new">新上榜</small>
   return null
 }
 
-function RankRow({ row, season }: { row: Row; season: string }) {
+function RankRow({ row, season, period }: { row: Row; season: string; period: Period }) {
   const openCharacter = useCharacter()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useEntryState("rank:" + row.rank + ":" + ("charId" in row ? row.charId : row.animeId), false)
+  const [mounted, setMounted] = useState(open)
   const id = useId()
   const title = formatTitle(row)
   const character = "charRaw" in row
@@ -32,34 +33,26 @@ function RankRow({ row, season }: { row: Row; season: string }) {
       <strong>{title}</strong>
       <small>{character ? row.animeRaw : formatNumber(row.videoCount) + " 条投稿"}</small>
     </div>
-    <div className="rank-score"><strong>{formatHeatScore(row.score)}</strong><Delta value={row.rankDelta} isNew={"flags" in row && row.flags.includes("NEW")} /></div>
+    <div className="rank-score"><strong>{formatHeatScore(row.score)}</strong><Delta value={row.rankDelta} isNew={Array.isArray(row.flags) && row.flags.includes("NEW")} /></div>
   </>
-  return <li>
+  return <li data-rank={row.rank}>
     <div className="rank-line">
       {character && row.charId ?
-        <button className="rank-target" aria-haspopup="dialog" onClick={() => openCharacter(row, season)}>{content}</button> :
+        <button className="rank-target" aria-haspopup="dialog" onClick={() => openCharacter(row, season, period)}>{content}</button> :
         <a className="rank-target" href={row.bgmId ? animeLink(row.bgmId) : undefined}>{content}</a>}
       <button className="icon" aria-expanded={open} aria-controls={id}
-        aria-label={(open ? "收起" : "展开") + title + "的热度详情"} onClick={() => setOpen(!open)}>
+        aria-label={(open ? "收起" : "展开") + title + "的 B 站热度明细"} onClick={() => { setMounted(true); setOpen(!open) }}>
         <ChevronDown size={17} />
       </button>
     </div>
     <div className="fold" id={id} inert={!open} data-open={open}>
-      <div><VideoEvidence videos={row.topVideos} metrics={row} /></div>
+      <div>{(mounted || open) && <VideoEvidence videos={row.topVideos} metrics={row} />}</div>
     </div>
   </li>
 }
 
-export function RankingList({ rows, season }: { rows: Row[]; season: string }) {
+export function RankingList({ rows, season, period }: { rows: Row[]; season: string; period: Period }) {
   return <ol className="ranking">
-    {rows.map(row => <RankRow season={season} row={row} key={row.rank + ":" + ("charId" in row ? row.charId : row.animeId)} />)}
+    {rows.map(row => <RankRow period={period} season={season} row={row} key={row.rank + ":" + ("charId" in row ? row.charId : row.animeId)} />)}
   </ol>
-}
-
-export function TopTen({ rows, source, capturedAt, season }: { rows: Row[]; season: string; source: string; capturedAt: string }) {
-  return <section className="top-ten">
-    <h2>季度热度 <em>TOP {rows.length}</em></h2>
-    <p className="source">{source}<time dateTime={capturedAt}>{capturedAt.slice(0, 10)}</time></p>
-    <RankingList season={season} rows={rows} />
-  </section>
 }

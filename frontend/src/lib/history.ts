@@ -70,8 +70,10 @@ function collection(key: string, limit?: number) {
     add,
     remove: (id: number) => update(list => list.filter(a => a.bgmId !== id)),
     clear: () => update(() => []),
-    restore: (removed: LibraryItem[]) => update(list => [...list, ...removed.filter(
-      a => !list.some(b => b.bgmId === a.bgmId))])
+    restore: (removed: LibraryItem[], index: number) => update(list => {
+      const missing = removed.filter(a => !list.some(b => b.bgmId === a.bgmId))
+      return [...list.slice(0, index), ...missing, ...list.slice(index)]
+    })
   }
 }
 

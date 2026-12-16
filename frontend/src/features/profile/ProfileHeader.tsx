@@ -34,7 +34,7 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
         <Heart size={17} fill={saved ? "currentColor" : "none"} />{saved ? "已收藏" : "收藏"}
       </button>}
     </div>
-    {failed && <p role="alert">无法写入本地收藏，请检查浏览器存储权限。</p>}
+    {failed && <p role="alert">收藏更新失败，请检查浏览器存储权限。</p>}
     <div className="profile-hero">
       <Cover large priority url={anime.coverUrl} />
       <div className="profile-hero-info">

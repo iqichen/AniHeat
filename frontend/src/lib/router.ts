@@ -1,11 +1,149 @@
-import {useSyncExternalStore} from "react"
-function subscribe(fn:()=>void) {
-  window.addEventListener("hashchange",fn)
-  return ()=>window.removeEventListener("hashchange",fn)
+import { useCallback, useLayoutEffect, useState, useSyncExternalStore, type SetStateAction } from "react"
+
+type Entry = { id: string; from?: string }
+type View = { y: number; values: Map<string, unknown> }
+const views = new Map<string, View>()
+const newId = () => Math.random().toString(36).slice(2)
+const hash = () => location.hash || "#/"
+
+function readEntry(): Entry {
+  const entry = history.state?.aniheat
+  if (typeof entry?.id === "string") return entry
+  // Direct links and unmanaged hash changes have no trusted predecessor.
+  const fresh = { id: newId() }
+  history.replaceState({ ...history.state, aniheat: fresh }, "")
+  return fresh
 }
+
+function viewFor(id: string) {
+  let view = views.get(id)
+  if (!view) {
+    view = { y: 0, values: new Map() }
+    views.set(id, view)
+    if (views.size > 100) views.delete(views.keys().next().value!)
+  }
+  return view
+}
+
+let snapshot = { entry: readEntry(), hash: hash(), restored: false }
+let restoring = false
+let goingBack = false
+function remember() {
+  if (!restoring) viewFor(snapshot.entry.id).y = window.scrollY
+}
+
+function sync() {
+  const entry = readEntry()
+  if (entry.id === snapshot.entry.id && hash() === snapshot.hash) return
+  if (entry.id !== snapshot.entry.id) {
+    goingBack = false
+    remember()
+  }
+  const restored = entry.id === snapshot.entry.id ? snapshot.restored : views.has(entry.id)
+  snapshot = { entry, hash: hash(), restored }
+  window.dispatchEvent(new Event("aniheat:route"))
+}
+
+export function navigate(to: string, replace = false) {
+  if (to === hash()) return
+  if (replace) history.replaceState(history.state, "", to)
+  else history.pushState({ aniheat: { id: newId(), from: hash() } }, "", to)
+  sync()
+  window.dispatchEvent(new Event("hashchange"))
+}
+
+export function back(fallback = "#/", source?: string) {
+  if (goingBack) return
+  const entry = history.state?.aniheat
+  const from = entry?.id === snapshot.entry.id ? entry.from : undefined
+  if (typeof from === "string" && from.startsWith("#/") && (!source || from.split("?")[0] === source)) {
+    goingBack = true
+    history.back()
+  } else {
+    history.replaceState({ aniheat: { id: newId() } }, "", fallback)
+    sync()
+    window.dispatchEvent(new Event("hashchange"))
+  }
+}
+
+function follow(e: MouseEvent) {
+  if (e.defaultPrevented || e.button || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return
+  const link = e.composedPath().find((node): node is HTMLAnchorElement =>
+    node instanceof HTMLAnchorElement && !!node.getAttribute("href")?.startsWith("#/"))
+  if (!link || link.target || link.hasAttribute("download")) return
+  e.preventDefault()
+  navigate(link.hash)
+}
+
+function subscribe(fn: () => void) {
+  const previous = history.scrollRestoration
+  history.scrollRestoration = "manual"
+  window.addEventListener("aniheat:route", fn)
+  window.addEventListener("popstate", sync)
+  window.addEventListener("hashchange", sync)
+  document.addEventListener("click", follow)
+  return () => {
+    history.scrollRestoration = previous
+    window.removeEventListener("aniheat:route", fn)
+    window.removeEventListener("popstate", sync)
+    window.removeEventListener("hashchange", sync)
+    document.removeEventListener("click", follow)
+  }
+}
+
+export function useShelfPosition(key: string) {
+  const values = viewFor(snapshot.entry.id).values
+  return useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    el.scrollLeft = Number(values.get(key) ?? 0)
+    return () => { values.set(key, el.scrollLeft) }
+  }, [values, key])
+}
+
+// Keep UI state local to this history entry, including when a page is remounted.
+export function useEntryState<T>(key: string, initial: T) {
+  const values = viewFor(snapshot.entry.id).values
+  const [, redraw] = useState(0)
+  const read = () => values.has(key) ? values.get(key) as T : initial
+  function set(value: SetStateAction<T>) {
+    const next = typeof value === "function" ? (value as (prev: T) => T)(read()) : value
+    if (Object.is(read(), next)) return
+    values.set(key, next)
+    redraw(n => n + 1)
+  }
+  return [read(), set] as const
+}
+
 export function useRoute() {
-  const hash=useSyncExternalStore(subscribe,()=>location.hash || "#/")
-  const [path,params]=hash.slice(1).split("?")
-  return {path:path||"/",params:new URLSearchParams(params)}
+  const route = useSyncExternalStore(subscribe, () => snapshot)
+  const [path, query] = route.hash.slice(1).split("?")
+  useLayoutEffect(() => {
+    const goal = viewFor(route.entry.id).y
+    const root = document.getElementById("root")!
+    restoring = true
+    const stop = () => {
+      restoring = false
+      observer?.disconnect()
+      clearTimeout(timer)
+      window.removeEventListener("touchstart", stop)
+      window.removeEventListener("wheel", stop)
+      window.removeEventListener("keydown", stop)
+    }
+    const restore = () => {
+      window.scrollTo(0, goal)
+      if (!goal || (Math.abs(window.scrollY - goal) < 1 && !root.querySelector(".skeleton"))) stop()
+    }
+    // Lazy chunks, cached lists and asynchronous sections settle at different times.
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(restore) : null
+    const timer = window.setTimeout(stop, 5000)
+    observer?.observe(root)
+    window.addEventListener("touchstart", stop, { passive: true })
+    window.addEventListener("wheel", stop, { passive: true })
+    window.addEventListener("keydown", stop)
+    restore()
+    return stop
+  }, [route.entry.id])
+  return { path: path || "/", params: new URLSearchParams(query), restored: route.restored }
 }
-export const animeLink=(id:number)=>"#/anime/"+id
+
+export const animeLink = (id: number) => "#/anime/" + id

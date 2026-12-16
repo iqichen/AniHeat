@@ -30,8 +30,13 @@ export default function SeasonMenu({
     if (!expanded || !dialog || !anchor) return
     const position = () => {
       const rect = anchor.getBoundingClientRect()
-      dialog.style.setProperty("--menu-top", rect.bottom + 6 + "px")
-      dialog.style.setProperty("--menu-edge", rect[align] + "px")
+      const menu = dialog.querySelector<HTMLElement>(".season-dropdown")!
+      const edge = align === "right" ? rect.right - menu.offsetWidth : rect.left
+      const below = rect.bottom + 6
+      const top = below + menu.offsetHeight <= dialog.clientHeight - 8
+        ? below : rect.top - menu.offsetHeight - 6
+      dialog.style.setProperty("--menu-top", Math.max(8, top) + "px")
+      dialog.style.setProperty("--menu-edge", Math.max(8, Math.min(edge, dialog.clientWidth - menu.offsetWidth - 8)) + "px")
     }
     dialog.showModal()
     position()
@@ -55,7 +60,7 @@ export default function SeasonMenu({
     {expanded && <dialog ref={dropdown} id={id} className="season-backdrop"
       aria-label={action} onCancel={close}
       onClick={e => { if (e.target === e.currentTarget) close() }}>
-      <div className="season-dropdown" data-align={align}>
+      <div className="season-dropdown">
         {onWeekly && <button type="button" className="season-weekly" aria-pressed={weekly}
           disabled={hasWeekly === false} onClick={() => { close(); onWeekly() }}>
           {hasWeekly === false ? "近 7 天 · 暂未生成" : "近 7 天"}

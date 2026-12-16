@@ -5,11 +5,11 @@ import type { Detail, Search } from "./types"
 export function useAnimeDetail(bgmId: number | null, series = true) {
   return useQuery({
     queryKey: ["anime", "profile", bgmId, series],
-    enabled: bgmId != null && bgmId > 0,
+    enabled: bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0,
     queryFn: ({ signal }) => request<Detail>(
       query("/anime/" + bgmId, { include: series ? "series" : undefined }), { signal }),
     refetchInterval: q => q.state.data?.forecastState === "computing" ? 10_000 : false,
-    staleTime: data => series && !data.state.data?.series ? 0 : 300_000
+    staleTime: q => q.state.data?.forecastState === "computing" ? 10_000 : 300_000
   })
 }
 

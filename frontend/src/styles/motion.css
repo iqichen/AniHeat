@@ -1,24 +1,82 @@
-@keyframes shimmer { 0%,100% { opacity: .48 } 50% { opacity: .95 } }
-@keyframes rise-sheet { from { transform: translateY(100%) } to { transform: none } }
-@keyframes shade { from { opacity: 0 } to { opacity: 1 } }
-@keyframes season-drop { from { opacity: 0; transform: translateY(-6px) } }
-
-.season-pill svg { transition: transform .2s var(--ease-aura) }
-.season-wheel { scroll-behavior: smooth }
-.season-dropdown, .search-dropdown { animation: season-drop .18s var(--ease-aura) }
-.season-backdrop::backdrop, .search-backdrop::backdrop { animation: shade .18s }
-
-.aura > div { transition: opacity .55s ease-in-out }
-.art { transition: transform .4s var(--ease-aura), opacity .35s }
-.segments i { transition: transform .38s var(--ease-aura) }
-.dots i { transition: width .3s var(--ease-aura), background-color .3s }
-.topbar, .dock a, .segments button { transition: color .22s, background-color .22s }
-.fold { transition: grid-template-rows .35s var(--ease-aura), opacity .25s }
-.rank-line button svg { transition: transform .3s var(--ease-aura) }
 .icon:active, .action-quiet:active, .rank-line a:active { background: var(--soft) }
-.sheet[open] { animation: rise-sheet .32s var(--ease-aura) }
-.sheet[open]::backdrop { animation: shade .24s }
-.skeleton { animation: shimmer 1.6s ease-in-out infinite }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes enter-section {
+    from { opacity: 0; transform: translateY(6px) }
+    to { opacity: 1; transform: translateY(0) }
+  }
+  @keyframes grow-meter { from { transform: scaleX(0) } }
+  @keyframes sweep {
+    0% { opacity: 0; transform: translateX(-110%) }
+    20%, 65% { opacity: 1 }
+    100% { opacity: 0; transform: translateX(250%) }
+  }
+  @keyframes dock-lift {
+    0%, 100% { transform: translateY(0) scale(1) }
+    45% { transform: translateY(-2px) scale(1.06) }
+  }
+  @keyframes rise-sheet { from { transform: translateY(100%) } }
+  @keyframes shade { from { opacity: 0 } }
+  @keyframes season-drop { from { opacity: 0; transform: translateY(-6px) } }
+  @keyframes weekly-breathe { from { opacity: .62 } to { opacity: 1 } }
+  @keyframes spin-loader { to { transform: rotate(1turn) } }
+
+  /* Animate bounded groups only. A history traversal should land on settled content. */
+  :where(main:not([data-restored])) :where(
+    .stage-board, .board-title, .board-page > .segments, .board-page > .searchbox,
+    .observatory > section, .explorer-top, .explorer-bar, .discover > section,
+    .profile-hero, .profile-metrics, .profile > section, .admin > .admin-box
+  ) {
+    animation: enter-section 220ms var(--ease-aura) backwards;
+  }
+  :is(.stage-stack, .observatory, .discover, .profile, .admin) > section:nth-of-type(2),
+  .board-page > .segments, .profile-metrics, .explorer-bar {
+    animation-delay: 35ms;
+  }
+  :is(.stage-stack, .observatory, .discover, .profile, .admin) > section:nth-of-type(n+3),
+  .board-page > .searchbox { animation-delay: 70ms }
+
+  .meter-fill { transition: transform 420ms var(--ease-aura) }
+  main:not([data-restored]) :is(.forecast-track, .peer-track, .hall-track, .focus-slide[data-active=true] .heat-track) .meter-fill {
+    animation: grow-meter 420ms var(--ease-aura) 80ms backwards;
+  }
+  main:not([data-restored]) .rank-1[data-active=true] .podium-art::after {
+    content: ""; pointer-events: none; position: absolute; inset: 0 auto 0 0; width: 50%; opacity: 0;
+    background: linear-gradient(108deg, transparent 22%, rgb(255 236 195 / .2) 50%, transparent 78%);
+    animation: sweep 650ms ease-out 180ms;
+  }
+  .skeleton::after { animation: sweep 1.8s ease-in-out infinite }
+  .loading-icon { animation: spin-loader .95s linear infinite }
+  .weekly-dot { animation: weekly-breathe 3s ease-in-out infinite alternate }
+
+  /* Scale the cover itself so absolute links and carousel positioning stay intact. */
+  :where(.podium-col, .focus-cover, .probability, .season-pill, button.explorer-pill,
+      .forecast-chips button, .dock a, .sheet-link, .admin-submit, .portrait-strip button, a[href] .cover, .rank-target .cover) {
+    transition: scale 200ms var(--ease-aura);
+  }
+  :is(button:enabled, a[href]):is(.podium-col, .focus-cover, .probability, .season-pill, .explorer-pill,
+      .forecast-chips button, .dock a, .sheet-link, .admin-submit, .portrait-strip button):active,
+  :is(a[href]:not(.podium-col, .focus-cover), button.rank-target):active .cover {
+    scale: .97; transition-duration: 85ms;
+  }
+  .dock a::before { transition: opacity 180ms ease-out }
+  .dock a[aria-current] svg { animation: dock-lift 230ms ease-out }
+
+  .season-pill svg, .profile-more summary svg, .archive-more svg,
+  .focus-evidence-btn svg, .rank-line button svg { transition: transform .2s var(--ease-aura) }
+  .season-wheel { scroll-behavior: smooth }
+  .season-dropdown, .search-dropdown { animation: season-drop .18s var(--ease-aura) }
+  .season-backdrop::backdrop, .search-backdrop::backdrop { animation: shade .18s }
+  .aura > div { transition: opacity .55s ease-in-out }
+  .segments i { transition: transform .38s var(--ease-aura) }
+  .focus-track { transition: transform .26s cubic-bezier(.22, .85, .28, 1) }
+  .focus-slide { transition: opacity .24s ease, transform .26s cubic-bezier(.22, .85, .28, 1) }
+  .focus-stage.dragging :is(.focus-track, .focus-slide) { transition: none }
+  .focus-dots i { transition: transform .22s var(--ease-aura) }
+  .fold { transition: grid-template-rows .3s var(--ease-aura), opacity .22s }
+  .sheet[open] { animation: rise-sheet .32s var(--ease-aura) }
+  .sheet[open]::backdrop { animation: shade .24s }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, *::backdrop { animation: none !important; transition: none !important; scroll-behavior: auto !important }

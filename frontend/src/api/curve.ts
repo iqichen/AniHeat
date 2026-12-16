@@ -17,14 +17,6 @@ export function useCurveList(filters: CurveFilters = {}) {
   })
 }
 
-export function useCurveWindows(limit = 30) {
-  return useQuery({
-    queryKey: ["curve", "windows", limit],
-    queryFn: ({ signal }) => request<Predictions>(query("/curve/windows", { limit }), { signal }),
-    staleTime: 300_000
-  })
-}
-
 export function useCurveDetail(bgmId: number | null, generationId?: string | null) {
   return useQuery({
     queryKey: ["curve", "detail", bgmId, generationId],

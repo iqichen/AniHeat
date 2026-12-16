@@ -31,12 +31,16 @@ export function useSeasons(enabled = true) {
 export function useBoard(season: string, type: Kind, period: Period = "seasonal") {
   return useQuery({
     queryKey: ["heat", "board", season, type, period],
-    queryFn: ({ signal }) => request<Board>(query("/heat/board", { season, type, period }), { signal }),
+    queryFn: async ({ signal }) => {
+      const board = await request<Board>(query("/heat/board", { season, type, period }), { signal })
+      if (!Array.isArray(board.rows) || typeof board.capturedAt !== "string") throw new Error("榜单数据格式异常")
+      return board
+    },
     enabled: !!season
   })
 }
 
-export type TrendTarget = { charId: number } | { ipId: string }
+export type TrendTarget = { charId: number; period?: Period } | { ipId: string }
 
 export function useTrend(target: TrendTarget) {
   return useQuery({

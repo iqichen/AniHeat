@@ -42,7 +42,11 @@ function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps
     const next = Math.max(0, Math.min(items.length - 1, Math.round(el.scrollTop / height)))
     timer.current = undefined
     onMoving(false)
-    onChange(next)
+    if (disabled?.(next)) {
+      const valid = items.map((_, i) => i).filter(i => !disabled(i))
+      const nearest = valid.reduce((best, i) => Math.abs(i - next) < Math.abs(best - next) ? i : best, index)
+      move(nearest)
+    } else onChange(next)
   }
 
   function scrolling() {
@@ -69,11 +73,14 @@ function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps
       }
       if (!(e.key in targets)) return
       e.preventDefault()
-      move(Math.max(0, Math.min(items.length - 1, targets[e.key])))
+      const step = e.key === "ArrowDown" || e.key === "Home" ? 1 : -1
+      let next = targets[e.key]
+      while (next >= 0 && next < items.length && disabled?.(next)) next += step
+      if (next >= 0 && next < items.length) move(next)
     }}>
     {items.map((item, i) => <div key={item} role="option" id={id + "-" + i}
       aria-selected={i === index} aria-disabled={disabled?.(i)}
-      onClick={() => move(i)}>{item}</div>)}
+      onClick={() => { if (!disabled?.(i)) move(i) }}>{item}</div>)}
   </div>
 }
 

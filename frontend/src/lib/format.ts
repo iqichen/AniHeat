@@ -9,9 +9,6 @@ export const formatNumber = (n: Value) => valid(n) ? decimal.format(n) : "—"
 export const formatHeat = (n: Value) => valid(n) ? compact.format(n) : "—"
 export const formatHeatScore = (n: Value) => valid(n) ? integer.format(Math.round(n * 1000)) : "—"
 export const formatPercent = (n: Value) => valid(n) ? (100 * n).toFixed(1) + "%" : "—"
-export const formatRankDelta = (n: Value) => !valid(n) ? "—" : n === 0 ? "持平" :
-  (n > 0 ? "↑ " : "↓ ") + Math.abs(n)
-
 const seasons: Record<string, string> = { "01": "1月", "04": "4月", "07": "7月", "10": "10月" }
 export function formatSeason(key: string) {
   const [year, month] = key.split("-")
@@ -21,5 +18,5 @@ export function formatSeason(key: string) {
 type Title = Partial<Record<"nameCn" | "nameJp" | "titleRaw" | "charRaw" | "title" | "name", string | null>>
 export function formatTitle(row: Title) {
   return [row.charRaw, row.nameCn, row.titleRaw, row.title, row.name, row.nameJp]
-    .find(value => value?.trim())?.trim() || "未命名"
+    .find(value => typeof value === "string" && value.trim())?.trim() || "未命名"
 }

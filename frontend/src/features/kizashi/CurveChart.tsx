@@ -15,20 +15,21 @@ export function CurveChart({ series, children }: { series: Series; children?: Re
   const x = useMemo(() => (day: number) => left + (day - first) / span * (right - left), [first, span])
   const line = useMemo(() => points.map(({ d, p }) =>
     x(d).toFixed(2) + "," + y(p).toFixed(2)).join(" "), [points, x])
-  if (!points.length) return <p className="curve-message">暂无可绘制的历史曲线</p>
+  if (!points.length) return <p className="curve-message">暂无历史预测曲线</p>
   const current = Math.min(index ?? points.length - 1, points.length - 1)
   const { d, p } = points[current]
   const date = dateAt(series.startDate, d)
   const readout = (date ? date + " · " : "") + "第 " + d + " 天"
   const value = (p * 100).toFixed(2) + "%"
   const anchors = [
-    { day: 0, label: "开播", color: "#b9a5ff" },
-    { day: series.endDay, label: "完结", color: "#f0cd92" },
-    { day: series.todayDay, label: "今日", color: "#79e8d1" },
-    { day: series.announceDay, label: "官宣", color: "#fb8799" }
+    { day: 0, label: "开播", color: "var(--color-aura)" },
+    { day: series.endDay, label: "完结", color: "var(--color-gold)" },
+    { day: series.todayDay, label: "今日", color: "var(--color-kizashi)" },
+    { day: series.announceDay, label: "官宣", color: "var(--color-fall)" }
   ]
   function pick(e: PointerEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect()
+    if (!rect.width) return
     const px = (e.clientX - rect.left) * width / rect.width
     setIndex(nearest(points, first + (px - left) / (right - left) * span))
   }
@@ -46,25 +47,25 @@ export function CurveChart({ series, children }: { series: Series; children?: Re
       onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); pick(e) }}
       onPointerMove={pick} onPointerLeave={e => { if (e.pointerType === "mouse") setIndex(null) }}>
       <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-        <stop stopColor="#79e8d1" stopOpacity=".28" />
-        <stop offset="1" stopColor="#79e8d1" stopOpacity=".01" />
+        <stop stopColor="var(--color-kizashi)" stopOpacity=".28" />
+        <stop offset="1" stopColor="var(--color-kizashi)" stopOpacity=".01" />
       </linearGradient></defs>
       {[0, .25, .5, .75, 1].map(t => <g key={t}>
-        <text x={0} y={y(t) + 3} fontSize={9} fill="#a2a3b2">{100*t}%</text>
+        <text x={0} y={y(t) + 3} fontSize={9} fill="var(--color-muted)">{100*t}%</text>
         <path d={"M32 " + y(t) + "H306"} stroke="#ffffff19" />
       </g>)}
       <polygon points={x(first) + ",132 " + line + " " + x(last) + ",132"} fill={"url(#" + id + ")"} />
-      {anchors.map(({ day, label, color }) => day != null && day >= first && day <= last &&
+      {anchors.map(({ day, label, color }) => day != null && Number.isSafeInteger(day) && day >= first && day <= last &&
         <g key={label}>
           <line x1={x(day)} x2={x(day)} y1={top} y2={bottom} stroke={color} strokeDasharray="2 4" opacity=".62" />
           <circle cx={x(day)} cy={bottom + 5} r={2.5} fill={color} />
         </g>)}
-      <polyline fill="none" points={line} stroke="#79e8d1" strokeWidth={2.3} strokeLinejoin="round" />
+      <polyline fill="none" points={line} stroke="var(--color-kizashi)" strokeWidth={2.3} strokeLinejoin="round" />
       <path d={"M" + x(d) + " 12V132 M32 " + y(p) + "H306"} stroke="#f6f5fa" opacity=".6" strokeDasharray="3 3" />
       <circle cx={x(d)} cy={y(p)} r={7} fill="#79e8d143" />
-      <circle cx={x(d)} cy={y(p)} r={3.6} fill="#79e8d1" stroke="#101118" />
+      <circle cx={x(d)} cy={y(p)} r={3.6} fill="var(--color-kizashi)" stroke="#101118" />
     </svg>
-    <div className="curve-anchors">{anchors.map(({ day, label, color }) => day != null &&
+    <div className="curve-anchors">{anchors.map(({ day, label, color }) => day != null && Number.isSafeInteger(day) &&
       <div key={label}><span style={{ color }}>{label}</span>
         <small>{dateAt(series.startDate, day) || "D" + day}</small></div>)}</div>
   </div>{children}</>

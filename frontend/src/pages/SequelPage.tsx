@@ -4,8 +4,9 @@ import { useCurveList, type CurveFilters } from "../api/curve"
 import { useSeasons } from "../api/heat"
 import type { CurveRow, Predictions } from "../api/types"
 import { formatPercent, formatSeason, formatTitle } from "../lib/format"
-import { animeLink } from "../lib/router"
+import { animeLink, back, navigate, useEntryState } from "../lib/router"
 import BottomSheet from "../ui/BottomSheet"
+import { MeterFill } from "../ui/MeterFill"
 import { Cover } from "../ui/Cover"
 import SeasonMenu from "../ui/SeasonMenu"
 import { useAura } from "../features/stage/AuraBackdrop"
@@ -20,7 +21,7 @@ const statuses = { pending: "待官宣", announced: "已官宣", completed: "已
 type Status = keyof typeof statuses
 type Sort = NonNullable<CurveFilters["sort"]>
 const sorts: Record<Sort, string> = {
-  pRemain: "剩余概率", pTotal: "总概率", pNext30: "近30天", pNext90: "近90天",
+  pRemain: "剩余概率", pTotal: "总概率", pNext30: "未来 30 天", pNext90: "未来 90 天",
   announceDate: "官宣日期", startDate: "开播日期"
 }
 // 每组首项为该状态的默认排序。
@@ -46,13 +47,11 @@ function seasonLabel(row: CurveRow, fallback = "") {
 
 function openExplorer(filters?: { quarter?: string; status: Status; sort: Sort }) {
   const params = new URLSearchParams({ explore: "1", ...filters })
-  history.pushState({ sequelExplorer: true }, "", "#/sequel?" + params)
-  window.dispatchEvent(new Event("hashchange"))
+  navigate("#/sequel?" + params)
 }
 
 function closeExplorer() {
-  if (history.state?.sequelExplorer) history.back()
-  else location.replace("#/sequel")
+  back("#/sequel", "#/sequel")
 }
 
 function ModelInfo({ data, close }: { data?: Predictions; close: () => void }) {
@@ -65,8 +64,8 @@ function ModelInfo({ data, close }: { data?: Predictions; close: () => void }) {
       <div><dt>特征数</dt><dd>{model?.features ?? "—"}</dd></div>
     </dl>
     <p><b>剩余概率</b> 截至预测日仍未官宣的作品，今后获得续作的可能性。</p>
-    <p><b>总概率</b> 作品整体获得续作的可能性，本季榜按此排序。</p>
-    <p><b>近30天 / 近90天</b> 从预测日算起，未来 30 天或 90 天内官宣的概率。</p>
+    <p><b>总概率</b> 作品获得续作的整体可能性。季度榜按此排序。</p>
+    <p><b>未来 30 天 / 未来 90 天</b> 从预测日算起，在相应时间内官宣续作的概率。</p>
     <small>预测仅供参考，实际消息以官方发布为准。</small>
   </BottomSheet>
 }
@@ -75,24 +74,24 @@ type ListResult = ReturnType<typeof useCurveList>
 
 function Results({ result, children }: { result: ListResult; children: (items: CurveRow[]) => ReactNode }) {
   if (result.data?.items.length) return children(result.data.items)
-  return <p className="forecast-note" role="status">{result.error
-    ? <>{result.error.message} <button onClick={() => result.refetch()}>重试</button></>
-    : result.isPending ? "正在读取预测…" : "暂无匹配的预测"}</p>
+  return <p className="forecast-note" role={result.error ? "alert" : "status"}>{result.error
+    ? <>加载失败 <button onClick={() => result.refetch()}>重试</button></>
+    : result.isPending ? "正在加载…" : "暂无符合条件的预测"}</p>
 }
 
 function Progress({ value }: { value: number | null }) {
   return <span className="forecast-track" aria-hidden="true">
-    <i style={{ width: formatPercent(value ?? 0) }} />
+    <MeterFill value={value} />
   </span>
 }
 
 function Lead({ row }: { row: CurveRow }) {
   const season = seasonLabel(row)
-  return <article className="forecast-lead forecast-glass">
+  return <article className="forecast-lead">
     <a href={href(row)}>
       <Cover url={row.coverUrl} priority />
       <div>
-        <div className="lead-title-row"><b>NO.1</b><strong>{formatTitle(row)}</strong></div>
+        <div className="lead-title-row"><b>NO. 1</b><strong>{formatTitle(row)}</strong></div>
         {season && <small className="forecast-sub">{season}</small>}
       </div>
     </a>
@@ -124,31 +123,28 @@ function Entry({ row, rank, sort }: { row: CurveRow; rank?: number; sort: Sort }
 
 function Ticket({ row }: { row: CurveRow }) {
   const season = seasonLabel(row)
-  return <article className="forecast-ticket forecast-glass">
+  return <article className="forecast-ticket">
     <a href={href(row)}>
       <Cover url={row.coverUrl} />
       <strong>{formatTitle(row)}</strong>
       {season && <small className="forecast-sub">{season}</small>}
     </a>
-    <div>近30天 <ProbabilityPill entry={row} metric="pNext30" /></div>
+    <div>未来 30 天 <ProbabilityPill entry={row} metric="pNext30" /></div>
     <footer>{row.pNext90 != null
       ? <>未来 90 天 <b>{formatPercent(row.pNext90)}</b></>
       : <>总概率 <b>{formatPercent(row.pTotal)}</b></>}</footer>
   </article>
 }
 
-function SeasonCards({ season, onEmpty }: { season: string; onEmpty?: () => void }) {
+function SeasonCards({ season }: { season: string }) {
   const result = useCurveList({ status: "all", season, sort: "pTotal", limit: 12 })
   const total = result.data?.total ?? 0
-  useEffect(() => {
-    if (onEmpty && result.data && result.data.total === 0) onEmpty()
-  }, [onEmpty, result.data])
   if (result.data && !result.data.items.length) {
-    return <p className="forecast-note">该季新番仍在播映或尚无续作预测快照</p>
+    return <p className="forecast-note">该季度暂无续作预测</p>
   }
   return <Results result={result}>{items => <>
     <div className="forecast-grid">{items.map(row =>
-      <article key={row.animeId} className="forecast-mini forecast-glass" data-outcome={outcome(row)}>
+      <article key={row.animeId} className="forecast-mini" data-outcome={outcome(row)}>
         <a href={href(row)}>
           <Cover url={row.coverUrl} />
           <strong>{formatTitle(row)}</strong>
@@ -167,7 +163,7 @@ function Announcements() {
   const result = useCurveList({ status: "announced", sort: "announceDate", limit: 6 })
   return <section>
     <div className="forecast-heading">
-      <h2>近期官宣 · 命中回顾</h2>
+      <h2>近期官宣 · 预测回顾</h2>
       <button className="forecast-all" onClick={() => openExplorer({ status: "announced", sort: "announceDate" })}>
         全部已官宣 <ChevronRight size={15} />
       </button>
@@ -196,18 +192,34 @@ function Explorer({ params, seasons }: { params: URLSearchParams; seasons: strin
   const options = sortsByStatus[status]
   const sort = options.find(key => key === rawSort) ?? options[0]
   const canSort = options.length > 1
-  const season = params.get("quarter") || ""
-  const year = params.get("year") || ""
-  const page = Math.max(1, Math.min(100000000, Math.floor(Number(params.get("page"))) || 1))
+  const rawQuarter = params.get("quarter") ?? ""
+  const season = /^\d{4}-(01|04|07|10)$/.test(rawQuarter) ? rawQuarter : ""
+  const year = !season && /^\d{4}$/.test(params.get("year") ?? "") ? params.get("year")! : ""
+  const rawPage = params.get("page") ?? ""
+  const page = /^\d+$/.test(rawPage) ? Math.max(1, Math.min(100000000, Number(rawPage))) : 1
   const listTop = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(term), 250)
     return () => window.clearTimeout(timer)
   }, [term])
-  const result = useCurveList({ status, sort, season, year: /^\d{4}$/.test(year) ? year : "",
+  const result = useCurveList({ status, sort, season, year,
     q: search.trim(), limit: size, offset: (page - 1) * size })
   const total = result.data?.total
-  const pages = Math.max(1, Math.ceil((total ?? 0) / size))
+  const pages = total == null ? undefined : Math.max(1, Math.ceil(total / size))
+  useAura(result.data?.items.find(row => row.coverUrl)?.coverUrl ?? null)
+  useEffect(() => {
+    const next = new URLSearchParams(params)
+    if (!season) next.delete("quarter")
+    if (!year) next.delete("year")
+    const validPage = Math.min(page, pages ?? page)
+    if (validPage === 1) next.delete("page")
+    else next.set("page", String(validPage))
+    if (next.toString() !== params.toString() && location.hash.startsWith("#/sequel?") &&
+      new URLSearchParams(location.hash.split("?")[1]).toString() === params.toString()) {
+      next.set("explore", "1")
+      navigate("#/sequel?" + next, true)
+    }
+  }, [page, pages, params, season, year])
 
   function change(key: string, value: string) {
     const next = new URLSearchParams(params)
@@ -218,8 +230,7 @@ function Explorer({ params, seasons }: { params: URLSearchParams; seasons: strin
     if (key === "status") next.set("sort", sortsByStatus[value as Status][0])
     if (key === "quarter") next.delete("year")
     if (key === "year") next.delete("quarter")
-    history.replaceState(history.state, "", "#/sequel?" + next)
-    window.dispatchEvent(new Event("hashchange"))
+    navigate("#/sequel?" + next, true)
     if (key === "page") listTop.current?.scrollIntoView({ block: "start" })
   }
 
@@ -255,10 +266,10 @@ function Explorer({ params, seasons }: { params: URLSearchParams; seasons: strin
       {options.map(key =>
         <button key={key} aria-pressed={sort === key} onClick={() => { change("sort", key); setOpenFilter(null) }}>{sorts[key]}</button>)}
     </div>}
-    {term !== search ? <p className="forecast-note">正在筛选…</p> :
+    {term !== search ? <p className="forecast-note" role="status">正在搜索…</p> :
       <Results result={result}>{items => items.map(row =>
         <Entry key={row.animeId} row={row} sort={sort} />)}</Results>}
-    {(pages > 1 || page > 1) && <div className="forecast-pager">
+    {term === search && pages != null && page <= pages && pages > 1 && <div className="forecast-pager">
       <button className="action-quiet" disabled={page <= 1} onClick={() => change("page", String(page - 1))}>
         <ChevronLeft size={15} />上一页</button>
       <small>{page} / {pages}</small>
@@ -269,6 +280,13 @@ function Explorer({ params, seasons }: { params: URLSearchParams; seasons: strin
 }
 
 export default function SequelPage({ params }: { params: URLSearchParams }) {
+  const catalog = useSeasons()
+  const seasons = catalog.data?.seasons.map(s => s.season) ?? []
+  const explore = ["explore", "q", "year", "quarter", "status", "sort", "page"].some(key => params.has(key))
+  return explore ? <Explorer params={params} seasons={seasons} /> : <Overview catalog={catalog} seasons={seasons} />
+}
+
+function Overview({ catalog, seasons }: { catalog: ReturnType<typeof useSeasons>; seasons: string[] }) {
   const [searchOpen, setSearchOpen] = useState(false)
   useEffect(() => {
     const close = () => setSearchOpen(false)
@@ -276,17 +294,13 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
     return () => window.removeEventListener("hashchange", close)
   }, [])
   const [info, setInfo] = useState(false)
-  const [picked, setPicked] = useState("")
-  const catalog = useSeasons()
-  const seasons = catalog.data?.seasons.map(s => s.season) ?? []
-  const selectedSeason = picked || seasons[0]
+  const [picked, setPicked] = useEntryState("picked", "")
+  const selectedSeason = seasons.includes(picked) ? picked : seasons[0]
   const best = useCurveList({ status: "pending", sort: "pRemain", limit: 5 })
   const recent = useCurveList({ status: "pending", sort: "pNext30", limit: 10 })
   const topCover = best.data?.items.find(row => row.coverUrl)?.coverUrl ??
     recent.data?.items.find(row => row.coverUrl)?.coverUrl ?? null
   useAura(topCover)
-  const explore = ["explore", "q", "year", "quarter", "status", "sort", "page"].some(key => params.has(key))
-  if (explore) return <Explorer params={params} seasons={seasons} />
   const meta = best.data ?? recent.data
   const model = meta?.model
   return <div className="observatory">
@@ -306,17 +320,17 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
       </button>
       <button className="icon" aria-label="全局搜索" onClick={() => setSearchOpen(true)}><Search /></button>
     </header>
-    {searchOpen && <Suspense fallback={<span className="audio-note" role="status">加载搜索…</span>}>
+    {searchOpen && <Suspense fallback={<span className="audio-note" role="status">正在加载…</span>}>
       <SearchModal close={() => setSearchOpen(false)} />
     </Suspense>}
     <section>
       <div className="forecast-heading">
-        <h2>最可能出续作</h2><small>待官宣</small>
+        <h2>最有望推出续作</h2><small>待官宣</small>
         <button className="forecast-all" onClick={() => openExplorer()}>全部 <ChevronRight size={15} /></button>
       </div>
       <Results result={best}>{items => <>
         <Lead row={items[0]} />
-        {items.length > 1 && <div className="forecast-ranks forecast-glass">
+        {items.length > 1 && <div className="forecast-ranks">
           {items.slice(1).map((row, i) => <Entry key={row.animeId} row={row} rank={i + 2} sort="pRemain" />)}
         </div>}
       </>}</Results>
@@ -329,13 +343,12 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
     </section>
     <section className="forecast-season">
       <div className="forecast-heading">
-        <h2>本季新番续作概率</h2>
+        <h2>季度新番续作概率</h2>
         <SeasonMenu season={selectedSeason || ""} seasons={seasons} onSeason={setPicked} />
       </div>
-      {selectedSeason ? <SeasonCards season={selectedSeason}
-        onEmpty={!picked && seasons.length > 1 ? () => setPicked(seasons[1]) : undefined} /> :
-        <p className="forecast-note">{catalog.error ? <button onClick={() => catalog.refetch()}>季度加载失败，重试</button>
-          : catalog.isPending ? "正在读取季度…" : "暂无季度"}</p>}
+      {selectedSeason ? <SeasonCards season={selectedSeason} /> :
+        <p className="forecast-note" role={catalog.error ? "alert" : "status"}>{catalog.error ? <>加载失败 <button onClick={() => catalog.refetch()}>重试</button></>
+          : catalog.isPending ? "正在加载…" : "暂无可选季度"}</p>}
     </section>
     <Announcements />
     {info && <ModelInfo data={best.data ?? recent.data} close={() => setInfo(false)} />}

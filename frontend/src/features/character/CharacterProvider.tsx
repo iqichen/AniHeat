@@ -1,11 +1,11 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useState, type ReactNode } from "react"
-import type { RecordRow } from "../../api/types"
+import { createContext, useCallback, lazy, Suspense, useContext, useEffect, useState, type ReactNode } from "react"
+import type { Period, RecordRow } from "../../api/types"
 
 type Character = Pick<RecordRow, "charId" | "charRaw" | "nameCn" | "nameJp" | "animeRaw" |
   "gender" | "topVideos" | "coverUrl" | "bgmId">
-export type Target = { charId: number; entry: Character; season?: string }
+export type Target = { charId: number; entry: Character; season?: string; period: Period }
 const CharacterSheet = lazy(() => import("./CharacterSheet"))
-const Open = createContext<(entry: Character, season?: string) => void>(() => {})
+const Open = createContext<(entry: Character, season?: string, period?: Period) => void>(() => {})
 export const useCharacter = () => useContext(Open)
 
 export function CharacterProvider({ children }: { children: ReactNode }) {
@@ -15,11 +15,13 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     window.addEventListener("hashchange", close)
     return () => window.removeEventListener("hashchange", close)
   }, [])
-  return <Open.Provider value={(entry, season) => {
-    if (entry.charId) setTarget({ charId: entry.charId, entry, season })
-  }}>
+  const open = useCallback((entry: Character, season?: string, period: Period = "seasonal") => {
+    if (entry.charId && Number.isSafeInteger(entry.charId) && entry.charId > 0)
+      setTarget({ charId: entry.charId, entry, season, period })
+  }, [])
+  return <Open.Provider value={open}>
     {children}
-    {target && <Suspense fallback={null}>
+    {target && <Suspense fallback={<span className="audio-note" role="status">正在加载…</span>}>
       <CharacterSheet target={target} close={() => setTarget(null)} />
     </Suspense>}
   </Open.Provider>

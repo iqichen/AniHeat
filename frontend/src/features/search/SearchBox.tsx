@@ -4,7 +4,7 @@ import { useSearch } from "../../api/anime"
 import { useTrend, type TrendTarget } from "../../api/heat"
 import type { Search as SearchData } from "../../api/types"
 import { formatSeason, formatTitle } from "../../lib/format"
-import { animeLink } from "../../lib/router"
+import { animeLink, useEntryState } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
 import { Cover } from "../../ui/Cover"
 import "./search.css"
@@ -24,9 +24,9 @@ function Related({ choice, back, close }: { choice: Choice; back: () => void; cl
   })
   return <>
     <button className="search-return" onClick={back}><ArrowLeft size={16} />{choice.name} · 关联作品</button>
-    {trend.isPending ? <p role="status">正在读取关联作品…</p> :
-      trend.error ? <button onClick={() => trend.refetch()}>读取失败，点击重试</button> :
-      !works.length ? <p>暂未找到关联的上榜作品</p> :
+    {trend.isPending ? <p role="status">正在加载…</p> :
+      trend.error ? <p role="alert">加载失败 <button className="link" onClick={() => trend.refetch()}>重试</button></p> :
+      !works.length ? <p>暂无关联的上榜作品</p> :
       works.map(row => <a key={row.bgmId} className="search-hit" href={animeLink(row.bgmId!)} onClick={close}>
         <Cover url={row.coverUrl} />
         <div><strong>{row.animeRaw || row.titleRaw || row.nameCn || "未命名"}</strong>
@@ -38,11 +38,11 @@ function Related({ choice, back, close }: { choice: Choice; back: () => void; cl
 
 function Matches({ data, close }: { data: SearchData; close?: () => void }) {
   const openCharacter = useCharacter()
-  const [choice, setChoice] = useState<Choice | null>(null)
-  const [tab, setTab] = useState<Group | null>(null)
+  const [choice, setChoice] = useEntryState<Choice | null>("ipChoice", null)
+  const [tab, setTab] = useEntryState<Group | null>("searchTab", null)
   const keys = Object.keys(groups) as Group[]
   const active = tab && data[tab].length ? tab : keys.find(k => data[k].length)
-  if (!active) return <p role="status">没有匹配结果，试试其他名称或 ID。</p>
+  if (!active) return <p role="status">未找到匹配结果，试试其他名称或 ID。</p>
   if (choice) return <Related choice={choice} back={() => setChoice(null)} close={close} />
   return <>
     <div className="search-groups" role="group" aria-label="搜索结果类型">
@@ -54,7 +54,7 @@ function Matches({ data, close }: { data: SearchData; close?: () => void }) {
         onClick={a.bgmId ? close : undefined}>
         <Cover url={a.coverUrl} />
         <div><strong>{formatTitle(a)}</strong>
-          <small>{[a.season && formatSeason(a.season), a.bgmId ? "#" + a.bgmId : "暂无档案"].filter(Boolean).join(" · ")}</small>
+          <small>{[a.season && formatSeason(a.season), a.bgmId ? "#" + a.bgmId : "暂无详情"].filter(Boolean).join(" · ")}</small>
         </div>
         {a.bgmId && <ChevronRight size={16} />}
       </a>)}
@@ -74,8 +74,16 @@ function Matches({ data, close }: { data: SearchData; close?: () => void }) {
 }
 
 export default function SearchBox({ close }: { close?: () => void }) {
-  const [text, setText] = useState("")
-  const [term, setTerm] = useState("")
+  const [local, setLocal] = useState("")
+  const [saved, setSaved] = useEntryState("search", "")
+  const [, setChoice] = useEntryState<Choice | null>("ipChoice", null)
+  const text = close ? local : saved
+  function setText(value: string) {
+    setChoice(null)
+    if (close) setLocal(value)
+    else setSaved(value)
+  }
+  const [term, setTerm] = useState(text.trim())
   const input = useRef<HTMLInputElement>(null)
   const container = useRef<HTMLDivElement>(null)
   const q = text.trim()
@@ -101,8 +109,8 @@ export default function SearchBox({ close }: { close?: () => void }) {
       }}><X /></button>}
     </div>
     {!q ? null :
-      term !== q || result.isPending ? <p role="status">搜索中…</p> :
-      result.error ? <button onClick={() => result.refetch()}>搜索失败，点击重试</button> :
+      term !== q || result.isPending ? <p role="status">正在搜索…</p> :
+      result.error ? <p role="alert">加载失败 <button className="link" onClick={() => result.refetch()}>重试</button></p> :
       <Matches key={term} data={result.data} close={close} />}
   </div>
 }
