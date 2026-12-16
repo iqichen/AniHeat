@@ -16,7 +16,7 @@ type Forecast = {
   announced: boolean; status: CurveStatus | null
 }
 export type ForecastSummary = Forecast & {
-  windowStart: string | null; windowEnd: string | null; windowProb: Num; announceDate: string | null
+  announceDate: string | null
 }
 export type Snapshot = ForecastSummary & {
   animeId: number; bgmId: Num; ipId: string | null; asOf: string; modelVersion: string
@@ -40,6 +40,7 @@ export type StageAnime = Ranked & ForecastContext & {
 }
 export type StageCharacter = Ranked & { charId: Num; charRaw: string; animeRaw: string; gender: string }
 export type Stage = {
+  period: Period; hasWeekly: boolean
   season: string; seasons: string[]; boardId: number; capturedAt: string
   asOf: string | null; modelVersion: string | null; sourceNote: string
   counts: Record<Kind, number>

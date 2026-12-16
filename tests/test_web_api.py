@@ -124,6 +124,43 @@ def test_stage_bounded_query(client, monkeypatch):
     assert get(client, "/api/aura/stage?season=2026-10")["counts"] == stage["counts"]
 
 
+def test_weekly_stage_and_boards(client, tmp_path, monkeypatch):
+    from backend.db_v2.v2_schema import init_v2_db, open_v2
+
+    path = tmp_path / "weekly.db"
+    init_v2_db(path)
+    monkeypatch.setattr(repo, "db_path", path)
+
+    def publish(rid, season, period, day):
+        with open_v2(path) as con:
+            con.execute("""
+                INSERT INTO ranking_run(run_id,season,period_type,period_key,as_of,half_days,algorithm_version,created_at)
+                VALUES (?,?,?,?,?,7,'test',?)
+            """, (rid, season, period, day, day, day))
+            con.executemany("""
+                INSERT INTO ranking_entry(run_id,entity_type,entity_id,title,rank,score,season_pct)
+                VALUES (?,?,'1',?,1,?,1)
+            """, [(rid, kind, kind, rid) for kind in ("anime", "char_m", "char_f")])
+
+    publish(1, "2026-10", "seasonal", "2026-12-01")
+    fallback = get(client, "/api/aura/stage?period=weekly")
+    assert fallback == get(client, "/api/aura/stage")
+    assert fallback["period"] == "seasonal" and fallback["hasWeekly"] is False
+
+    publish(2, "2026-07", "weekly", "2026-12-02")
+    publish(3, "2026-10", "weekly", "2026-12-03")
+    stage = get(client, "/api/aura/stage?period=weekly")
+    assert stage["period"] == "weekly" and stage["hasWeekly"] is True
+    assert stage["boardId"] == 3 and stage["seasons"] == ["2026-10"]
+    assert stage["sourceNote"] == "基于近 7 天 B 站投稿视频热度统计"
+    assert get(client, "/api/aura/stage")["hasWeekly"] is True
+    for kind in ("anime", "male", "female"):
+        board = get(client, "/api/heat/board", params=dict(season=stage["season"], type=kind, period="weekly"))
+        assert board["boardId"] == stage["boardId"] and board["boardType"] == kind
+        assert board["rows"][0]["score"] == stage["top15"][kind][0]["score"] == 3
+        assert board["rows"][0]["historyPct"] == stage["top15"][kind][0]["historyPct"]
+
+
 def test_stage_percentile_cache(tmp_path):
     from backend.db_v2.v2_schema import init_v2_db, open_v2
     from backend.heat_index.repository import HeatIndexRepository

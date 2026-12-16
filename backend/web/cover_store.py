@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 import requests
 from PIL import Image
 
+from backend.animedb.bgm_common import API, UA
+
 from .shared import database, repo, season_key
 
 _HOSTS = {"s4.anilist.co", "s3.anilist.co", "lain.bgm.tv", "cdn.myanimelist.net", "api.bgm.tv"}
@@ -47,8 +49,15 @@ def _cover_url(value):
     return "" if "no_icon_subject.png" in url.lower() else url
 
 
-def localize(rows):
+def localize(rows, *, character=False):
     """Resolve a whole API page, including stored covers whose original URL was removed."""
+    if character:
+        for row in rows:
+            cid = row.get("char_id")
+            bgm = row.pop("bgm_char_id", None)
+            row["cover_url"] = f"/api/cover/character/{cid}" if cid and (
+                _cover_url(row.get("cover_url")) or bgm) else None
+        return rows
     ids = list({r["anime_id"] for r in rows if r.get("anime_id") and not _cover_url(r.get("cover_url"))})
     stored = set()
     if ids and store_path().exists():
@@ -88,26 +97,37 @@ def _download(url):
         return Image.MIME[img.format], bytes(data), img.width, img.height
 
 
-def get_asset(aid):
+def get_asset(aid, *, character=False):
     with database(repo.db_path) as con:
-        row = con.execute("SELECT cover_url FROM anime WHERE anime_id=?", (aid,)).fetchone()
+        sql = "SELECT * FROM character WHERE char_id=?" if character else "SELECT cover_url FROM anime WHERE anime_id=?"
+        row = con.execute(sql, (aid,)).fetchone()
     if not row:
         return None
-    url = _cover_url(row[0])
+    url = _cover_url(dict(row).get("cover_url"))
+    bgm = row["bgm_char_id"] if character else None
+    if character:
+        aid = -aid  # Negative cache keys keep portraits separate from anime with the same ID.
     if not store_path().exists():
         initialize()
     with _LOCKS[aid % len(_LOCKS)], closing(sqlite3.connect(store_path())) as con:
         hit = con.execute("SELECT content_type,data,sha256 FROM cover_asset WHERE anime_id=?", (aid,)).fetchone()
-        if hit or not url or con.execute(
+        if hit or not (url or bgm) or con.execute(
             "SELECT 1 FROM cover_miss WHERE anime_id=? AND failed_at>?", (aid, int(time.time()) - 600)
         ).fetchone():
             return hit
-        return _store(con, aid, url)
+        return _store(con, aid, url, bgm)
 
 
-def _store(con, aid, url):
+def _store(con, aid, url, bgm=None):
     try:
         with _SLOTS:
+            if not url and bgm:
+                # Older databases only have the Bangumi character ID.
+                with requests.get(f"{API}/characters/{int(bgm)}", headers={"User-Agent": UA},
+                                  timeout=(3, 3), allow_redirects=False) as response:
+                    response.raise_for_status()
+                    images = response.json().get("images") or {}
+                    url = images.get("large") or images.get("medium") or ""
             mime, data, width, height = _download(url)
     except (OSError, ValueError, Image.DecompressionBombError, SyntaxError) as exc:
         with con:

@@ -18,12 +18,8 @@ export function outcome(c?: ForecastSummary | null) {
   return ""
 }
 
-export function prediction(c: ForecastSummary | null, key: Metric | "windowProb" = "pRemain") {
+export function prediction(c: ForecastSummary | null, key: Metric = "pRemain") {
   return outcome(c) || (c?.predictionSource === "prior_only" ? "公共先验" : "") || (c?.[key] == null ? "暂无预测" : formatPercent(c[key]))
-}
-
-export function hasWindow(c: ForecastSummary | null) {
-  return !!(c && !outcome(c) && c.windowStart && c.windowEnd && c.windowProb != null)
 }
 
 export function dateAt(start: string | null, day: number) {

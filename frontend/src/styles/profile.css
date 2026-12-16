@@ -1,26 +1,112 @@
 .profile { padding: 8px var(--gutter) 0; overflow-wrap: anywhere }
-.profile-actions, .profile-actions button, .profile-hero, .profile-stats, .export-button,
+.profile-actions, .profile-actions button, .profile-hero, .profile .model-label,
 .collection-title, .distribution-key, .platform, .history-row { display: flex; align-items: center }
-.profile-actions, .profile-stats, .collection-title, .distribution-key, .platform { justify-content: space-between }
+.profile-actions, .collection-title, .distribution-key, .platform { justify-content: space-between }
 .profile-actions button { gap: 6px; font-size: 13px }
 .profile-actions [aria-pressed=true] { color: var(--color-aura) }
-.profile-hero { gap: 18px; margin: 16px 0 26px }
-.profile-hero .cover { width: 36%; border-radius: 17px; box-shadow: 0 12px 24px #0005 }
-.profile-hero h1 { font-size: clamp(21px, 6vw, 27px); letter-spacing: -.03em; line-height: 1.25; text-wrap: balance }
-.profile-hero small { display: block; margin: 5px 0; color: #d5d2df }
-.profile-hero p, .profile section > p { font-size: 13px; color: #d7d6e1; margin-top: 8px }
-.profile-stats { gap: 8px; align-items: start; padding: 0 1px }
-.profile-stats dt { font-size: 12px; color: #c8c7d1 }
-.profile-stats dd { font: 650 clamp(15px, 4.6vw, 21px)/1.6 var(--font-mono); letter-spacing: -.06em; white-space: nowrap }
-.profile-stats small { color: var(--color-aura); font-weight: 700 }
+.profile-hero { gap: 16px; margin: 14px 0 22px; align-items: flex-start }
+.profile-hero .cover { width: min(36%, 152px); border-radius: 17px; box-shadow: 0 14px 32px #0006 }
+.profile-hero-info { min-width: 0; flex: 1 }
+.profile-hero h1 { font-size: clamp(20px, 5.8vw, 25px); letter-spacing: -.03em; line-height: 1.24; text-wrap: balance }
+.profile-hero small { display: block; margin: 4px 0 0; color: #d5d2df; font-size: 12px }
+.profile-hero p { font-size: 12.5px; color: #d7d6e1; margin-top: 6px }
+.profile .profile-tags { gap: 5px; margin-top: 9px }
+.profile .profile-tags span { font-size: 11px; border-radius: 99px; color: #dedcea; background: #ffffff0f; padding: 2.5px 8px }
+.profile-metrics { margin-top: 22px }
+.profile-kpi { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px }
+.kpi-item { min-width: 0 }
+.kpi-end { text-align: right; flex: none }
+.kpi-label {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--color-muted);
+}
+.kpi-rank {
+  font: 700 11px/1 var(--font-mono); color: var(--color-aura);
+  background: rgb(185 165 255 / .14); box-shadow: inset 0 0 0 1px rgb(185 165 255 / .32);
+  padding: 2px 6px; border-radius: 5px;
+}
+.kpi-val {
+  display: block; margin-top: 4px;
+  font: 700 clamp(21px, 6.2vw, 27px)/1.15 var(--font-mono); letter-spacing: -.04em; white-space: nowrap;
+}
+.kpi-mint { color: var(--color-kizashi) }
+.profile-ratings {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .08);
+  font-size: 12.5px; color: var(--color-muted);
+}
+.profile-ratings span { display: inline-flex; align-items: center; gap: 5px }
+.profile-ratings em { font-style: normal; opacity: .35; margin-right: 5px }
+.profile-ratings b { font: 650 13px/1 var(--font-mono); color: var(--color-ink) }
+.profile-ratings i { font-style: normal; color: #f0cd92 }
 .profile > section { margin-top: 30px }
 .profile h2 { margin: 5px 0 12px; letter-spacing: -.025em; font-size: 19px }
 .profile h3 { font-size: 13px; color: var(--color-muted); margin-top: 16px }
-.profile .forecast-block { padding: 16px 14px 2px; border-radius: 20px; background-image: radial-gradient(ellipse at top right,#79e8d10d,transparent 60%) }
-.forecast-block > .model-label { display: flex; align-items: center; justify-content: space-between }
-.export-button { width: 100%; color: var(--color-kizashi); background: #79e8d110; border-radius: 13px; gap: 8px; justify-content: center; font-weight: 600 }
-.profile .evidence { margin: 12px 0 0 }
-.profile .evidence h3 { display: none }
+.profile .model-label { gap: 7px }
+.profile .model-label span { margin-left: auto }
+.profile .evidence { margin: 0; padding: 0 }
+.profile .evidence h3 { margin-top: 0 }
+.profile h2 small { margin-left: 6px; font-weight: 400; letter-spacing: normal }
+
+.portrait-strip {
+  display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x proximity;
+  margin-inline: calc(-1 * var(--gutter)); padding: 4px var(--gutter) 8px;
+  scroll-padding-inline: var(--gutter); scrollbar-width: thin;
+}
+.portrait-strip button {
+  display: grid; flex: 0 0 clamp(86px, 23vw, 110px); grid-template-columns: minmax(0, 1fr);
+  scroll-snap-align: start; text-align: left; gap: 2px;
+}
+.portrait-strip .cover {
+  width: 100%; aspect-ratio: 4 / 5; border-radius: 14px;
+  margin-bottom: 6px; box-shadow: 0 6px 14px #0003;
+}
+.portrait-strip .cover img { object-position: center 25% }
+.portrait-strip strong, .peer-row strong, .profile-more summary small {
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.portrait-strip b, .peer-row b, .peer-row > span:first-child { font: 600 13px var(--font-mono) }
+.portrait-strip b { color: var(--color-aura); margin-top: 2px }
+
+.peer-list { display: grid; gap: 4px }
+.peer-row {
+  display: grid; align-items: center; grid-template-columns: 3.5ch 34px minmax(0, 1fr);
+  gap: 10px; padding: 7px 0; font-size: 13px;
+}
+.peer-row .cover { width: 34px }
+.peer-row > span:first-child { color: var(--color-muted) }
+.peer-title { display: flex; gap: 6px; align-items: center }
+.peer-score { display: block; margin-top: 2px; font-size: 12.5px; color: #d7d6e4 }
+.peer-row[aria-current] {
+  background: linear-gradient(90deg, #b9a5ff1c, #b9a5ff06);
+  padding-inline: 9px; margin-inline: -9px; border-radius: 12px;
+}
+.peer-row[aria-current] :is(b, small, span:first-child) { color: var(--color-aura); white-space: nowrap }
+.peer-track { width: 100%; height: 3.5px; margin-top: 5px; border-radius: 6px; background: var(--soft) }
+.peer-track i { display: block; height: 100%; border-radius: inherit; background: #b9a5ffa8; box-shadow: 0 0 7px #b9a5ff55 }
+.peer-row[aria-current] i { background: var(--color-aura); box-shadow: 0 0 10px #b9a5ffaa }
+
+.profile-more { margin-top: 26px }
+.profile-more summary {
+  display: flex; align-items: center; gap: 9px; min-height: 56px; cursor: pointer; list-style: none;
+}
+.profile-more summary::-webkit-details-marker { display: none }
+.profile-more summary strong { flex: none; font-size: 16px }
+.profile-more summary small { margin-left: auto }
+.profile-more summary svg { color: var(--color-muted); transition: transform .2s }
+.profile-more details[open] summary svg { transform: rotate(180deg) }
+.fold-content { padding: 4px 0 18px }
+@media (prefers-reduced-motion: no-preference) {
+  .profile-more details { interpolate-size: allow-keywords }
+  .profile-more details::details-content {
+    block-size: 0; overflow: clip; transition: block-size .24s ease, content-visibility .24s allow-discrete;
+  }
+  .profile-more details[open]::details-content { block-size: auto }
+}
+@media (max-width: 359px) {
+  .profile-stats { grid-auto-flow: row; grid-template-columns: repeat(2, 1fr); gap: 12px }
+  .peer-row { gap: 6px }
+}
 .distribution { display: flex; height: 8px; border-radius: 10px; overflow: hidden; margin: 10px 0 }
 .distribution-key { font-size: 12px; margin-bottom: 16px; flex-wrap: wrap; gap: 5px }
 .distribution-key dd { font-weight: 600; margin-top: 3px }
@@ -34,16 +120,3 @@
 .history-row small { display: block; margin-top: 3px }
 .history-row span { font: 600 14px var(--font-mono) }
 .history-row:active { background: var(--soft) }
-
-.export-container { position: fixed; left: -10000px; top: 0; pointer-events: none }
-.export-card {
-  width: 360px; padding: 22px; color: #f6f5fa; font: 14px/1.5 var(--font-sans);
-  background: radial-gradient(ellipse at top left, #3b3255, transparent 55%), linear-gradient(150deg,#191a23,#101118 58%,#123032);
-}
-.export-art { float: right; width: 68px; height: 102px; margin-left: 12px; border-radius: 11px; background-size: cover; background-position: center }
-.export-card h2 { font-size: 21px; margin: 12px 0 6px }
-.export-card .forecast-metrics, .export-card > p { clear: both; padding-top: 22px }
-.export-card .forecast-metrics dd { font-size: 16px }
-.export-card .curve-chart, .export-card .window-band, .export-card > small:last-child { display: block; margin-top: 18px }
-.export-card .window-band { display: flex }
-.export-card > small:last-child { clear: both; font-size: 11px }

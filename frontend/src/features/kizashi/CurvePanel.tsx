@@ -1,10 +1,9 @@
-import type { ReactNode } from "react"
 import { LoaderCircle } from "lucide-react"
 import { useCurveDetail } from "../../api/curve"
 import { ApiError } from "../../api/http"
 import type { ForecastSummary, Series } from "../../api/types"
 import { formatPercent } from "../../lib/format"
-import { CurveChart, WindowBand } from "./CurveChart"
+import { CurveChart } from "./CurveChart"
 import { metrics, outcome, type Metric } from "./forecast"
 import "./kizashi.css"
 
@@ -16,8 +15,8 @@ export function ForecastMetrics({ curve }: { curve: ForecastSummary | null }) {
   </dl>
 }
 
-export function CurvePanel({ bgmId, curve, series, footer }: {
-  bgmId: number | null; curve: ForecastSummary | null; series?: Series | null; footer?: (s: Series | null) => ReactNode
+export function CurvePanel({ bgmId, curve, series }: {
+  bgmId: number | null; curve: ForecastSummary | null; series?: Series | null
 }) {
   const finished = curve?.status === "completed"
   const priorOnly = curve?.predictionSource === "prior_only" && !outcome(curve)
@@ -36,7 +35,7 @@ export function CurvePanel({ bgmId, curve, series, footer }: {
   const state = outcome(curve) || (data?.completed ? "已完结" : data?.announced ? "已官宣" : "")
   const summary = curve ?? (data ? {
     status: null, announced: data.announced, pRemain: data.pRemain, pTotal: data.pTotal,
-    pNext30: null, pNext90: null, windowProb: null, windowStart: null, windowEnd: null, announceDate: null
+    pNext30: null, pNext90: null, announceDate: null
   } : null)
   return <div className="curve-panel">
     {state && <p className="outcome">{state}{curve?.announceDate && " · " + curve.announceDate}
@@ -50,7 +49,5 @@ export function CurvePanel({ bgmId, curve, series, footer }: {
         {status === 503 ? "预测服务暂不可用" : status === 202 ? "曲线仍在计算中" : "曲线加载失败"}
         <button className="action-quiet" onClick={() => detail.refetch()}>重试</button>
       </div>)}
-    {!state && <WindowBand curve={curve} />}
-    {footer?.(history)}
   </div>
 }

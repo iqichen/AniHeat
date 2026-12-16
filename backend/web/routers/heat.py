@@ -60,13 +60,15 @@ def weekly_runs(season: str = "", limit: int = Query(20, ge=1, le=100)):
 def board(season: str, type: Literal["anime", "male", "female"] = "anime",
           period: Literal["seasonal", "weekly"] = "seasonal"):
     key = season_key(season)
-    if type == "anime" and period == "weekly":
-        return weekly_board(key)
     data = repo.get_board(key, type, period=period)
     if not data:
+        if period == "weekly":
+            fail(404, "weekly_board_not_found", "该季度暂无周榜")
         fail(404, "board_not_found", "该季度暂无榜单")
     data["rows"] = [decorate(r) for r in data["rows"]]
     add_covers(data["rows"])
+    if period == "weekly" and type == "anime":
+        data["entries"] = data["rows"]
     return data
 
 

@@ -254,6 +254,7 @@ class CharacterScreener:
         with read_write(self.store.db_path) as con:
             con.execute("BEGIN IMMEDIATE")
             con.execute("DELETE FROM char_screen WHERE season=? AND decision<>'manual'", (season,))
+            has_cover = any(r[1] == "cover_url" for r in con.execute("PRAGMA table_info(character)"))
             for c in kept_rows:
                 key = con.execute("""
                     INSERT INTO character(ip_id,bgm_char_id,name_cn,name_jp,gender,updated_at)
@@ -264,6 +265,11 @@ class CharacterScreener:
                       gender=CASE WHEN character.gender='U' THEN excluded.gender ELSE character.gender END,
                       updated_at=excluded.updated_at RETURNING char_id
                 """, (c.ip_id, c.bgm_char_id, c.name_cn, c.name_jp, c.gender, now)).fetchone()[0]
+                if has_cover:
+                    images = self._get("characters", c.bgm_char_id).get("images") or {}
+                    cover = images.get("large") or images.get("medium")
+                    if cover:
+                        con.execute("UPDATE character SET cover_url=? WHERE char_id=?", (cover, key))
                 con.execute("""
                     INSERT INTO appearance(anime_id,char_id,has_cv,bgm_relation) VALUES(?,?,1,?)
                     ON CONFLICT(anime_id,char_id) DO UPDATE SET has_cv=1,bgm_relation=excluded.bgm_relation

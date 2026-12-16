@@ -1,20 +1,11 @@
 import { useId, useMemo, useState, type PointerEvent } from "react"
-import type { ForecastSummary, Series } from "../../api/types"
-import { formatPercent } from "../../lib/format"
-import { dateAt, hasWindow, nearest, samples } from "./forecast"
+import type { Series } from "../../api/types"
+import { dateAt, nearest, samples } from "./forecast"
 
 const left = 32, right = 306, top = 12, bottom = 132, width = 316
 const y = (p: number) => bottom - p * (bottom - top)
 
-export function WindowBand({ curve }: { curve: ForecastSummary | null }) {
-  if (!curve || !hasWindow(curve)) return null
-  return <div className="window-band">
-    <div><small>黄金官宣窗口 · 最可能官宣的 30 天</small><div>{curve.windowStart} → {curve.windowEnd}</div></div>
-    <b>{formatPercent(curve.windowProb)}</b>
-  </div>
-}
-
-export function CurveChart({ series, fixed = false }: { series: Series; fixed?: boolean }) {
+export function CurveChart({ series }: { series: Series }) {
   const id = "fill" + useId().replace(/[^a-z0-9]/gi, "")
   const points = useMemo(() => samples(series), [series])
   const [index, setIndex] = useState<number | null>(null)
@@ -43,8 +34,8 @@ export function CurveChart({ series, fixed = false }: { series: Series; fixed?: 
   }
   return <div className="curve-chart">
     <div className="curve-read"><span>{readout}</span><strong><small>剩余</small> {value}</strong></div>
-    <svg viewBox="0 0 316 146" role={fixed ? "img" : "slider"} aria-label="剩余续作概率历史"
-      tabIndex={fixed ? undefined : 0} aria-valuemin={0} aria-valuemax={points.length - 1}
+    <svg viewBox="0 0 316 146" role="slider" aria-label="剩余续作概率历史"
+      tabIndex={0} aria-valuemin={0} aria-valuemax={points.length - 1}
       aria-valuenow={current} aria-valuetext={readout + " " + value}
       onKeyDown={e => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {

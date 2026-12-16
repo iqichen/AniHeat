@@ -1,24 +1,28 @@
 import { useState } from "react"
 import { ArrowLeft, Heart } from "lucide-react"
 import type { Detail } from "../../api/types"
-import { formatHeatScore, formatNumber, formatTitle } from "../../lib/format"
+import { formatHeatScore, formatNumber, formatSeason, formatTitle } from "../../lib/format"
 import { favorites } from "../../lib/history"
 import { Cover } from "../../ui/Cover"
 import { prediction } from "../kizashi/forecast"
 
 export function ProfileHeader({ data, back }: { data: Detail; back: () => void }) {
-  const { anime, curve, sourceWork, heatHistory } = data
+  const { anime, curve, heatHistory } = data
   const saved = favorites.useItems().some(f => f.bgmId === anime.bgmId)
   const [failed, setFailed] = useState(false)
   const title = formatTitle(anime)
+  const tags = [...new Set((anime.tags ?? []).map(t => t.trim()).filter(Boolean))].slice(0, 8)
+  const primary = [
+    anime.season ? formatSeason(anime.season) : anime.startDate,
+    anime.episodes != null && anime.episodes > 0 && `全 ${anime.episodes} 话`
+  ].filter(Boolean).join(" · ")
   const ranked = heatHistory.filter(r => r.score != null)
   const best = ranked.filter(r => r.season === anime.season).sort((a, b) => b.score! - a.score!)[0] ?? ranked.at(-1)
-  const stats = [
-    best && [best.season === anime.season ? "季度热度" : "最近热度", formatHeatScore(best.score), best.rank ? "#" + best.rank : ""],
+  const hasProb = curve?.pRemain != null && data.forecastState === "ready"
+  const ratings = [
     anime.bgmScore != null && ["Bangumi", formatNumber(anime.bgmScore)],
-    anime.malScore != null && ["MAL", formatNumber(anime.malScore)],
-    curve && data.forecastState === "ready" && ["剩余概率", prediction(curve, "pRemain")]
-  ].filter((s): s is string[] => !!s)
+    anime.malScore != null && ["MAL", formatNumber(anime.malScore)]
+  ].filter((r): r is [string, string] => !!r)
   function toggle() {
     const ok = saved && anime.bgmId ? favorites.remove(anime.bgmId) : favorites.add(anime)
     setFailed(!ok)
@@ -33,17 +37,35 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
     {failed && <p role="alert">无法写入本地收藏，请检查浏览器存储权限。</p>}
     <div className="profile-hero">
       <Cover large priority url={anime.coverUrl} />
-      <div>
+      <div className="profile-hero-info">
         <h1>{title}</h1>
         {anime.nameJp && anime.nameJp !== title && <small>{anime.nameJp}</small>}
-        <p>{[anime.studio, anime.startDate && anime.startDate + " 首播"].filter(Boolean).join(" · ")}</p>
-        <div className="credit-tags">
-          {[sourceWork?.sourceType || anime.sourceType, sourceWork?.status].map((v, i) =>
-            v && <span key={i}>{v}</span>)}
-        </div>
+        {primary && <p>{primary}</p>}
+        {!!tags.length && <div className="credit-tags profile-tags">
+          {tags.map(tag => <span key={tag}>{tag}</span>)}
+        </div>}
       </div>
     </div>
-    {!!stats.length && <dl className="profile-stats">{stats.map(([label, value, rank]) =>
-      <div key={label}><dt>{label}</dt><dd>{value}</dd>{rank && <small>{rank}</small>}</div>)}</dl>}
+    {(best || hasProb || !!ratings.length) && <div className="profile-metrics">
+      {(best || hasProb) && <div className="profile-kpi">
+        {best && <div className="kpi-item">
+          <div className="kpi-label">
+            <span>{best.season === anime.season ? "季度热度" : "最近热度"}</span>
+            {best.rank != null && <b className="kpi-rank">#{best.rank}</b>}
+          </div>
+          <strong className="kpi-val">{formatHeatScore(best.score)}</strong>
+        </div>}
+        {hasProb && <div className="kpi-item kpi-end">
+          <div className="kpi-label"><span>剩余概率</span></div>
+          <strong className="kpi-val kpi-mint">{prediction(curve, "pRemain")}</strong>
+        </div>}
+      </div>}
+      {!!ratings.length && <div className="profile-ratings">
+        {ratings.map(([label, score], i) => <span key={label}>
+          {i > 0 && <em aria-hidden="true">·</em>}
+          {label} <b><i>★</i> {score}</b>
+        </span>)}
+      </div>}
+    </div>}
   </>
 }

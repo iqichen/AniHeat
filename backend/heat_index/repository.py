@@ -134,39 +134,47 @@ class HeatIndexRepository:
         self.db_path = Path(db_path or db.ANIME_DB)
         self._score_cache = (None, None)
 
-    def _stage_scores(self, con, runs):
+    def _stage_scores(self, con, runs, period):
         # Published runs are immutable. Replacing any season invalidates all three distributions.
-        key = (self.db_path, tuple(r["run_id"] for r in runs))
+        key = (self.db_path, period, tuple(r["run_id"] for r in runs))
         previous, scores = self._score_cache
         if previous != key:
             scores = {kind: [] for kind in _STAGE_KINDS}
             for kind, value in con.execute("""
                 SELECT e.entity_type, e.score FROM ranking_run b JOIN ranking_entry e USING(run_id)
-                WHERE b.period_type='seasonal' AND b.is_current=1 AND b.status<>'draft'
-            """):
+                WHERE b.period_type=? AND b.is_current=1 AND b.status<>'draft'
+            """, (period,)):
                 scores[kind].append(value)
             for values in scores.values():
                 values.sort()
             self._score_cache = (key, scores)
         return scores
 
-    def get_stage(self, season: str | None = None, limit: int = 15) -> dict | None:
+    def get_stage(self, season: str | None = None, period: str = "seasonal", *, limit: int = 15) -> dict | None:
         """One read transaction for the active quarters, bounded rows, forecasts and evidence."""
+        if period not in ("seasonal", "weekly"):
+            raise ValueError(period)
         if not 1 <= limit <= 15:
             raise ValueError("舞台每榜仅支持 1 至 15 条")
         with read_only(self.db_path) as con:
             runs = con.execute("""
-                SELECT b.run_id, b.season, b.as_of FROM ranking_run b
-                WHERE b.period_type='seasonal' AND b.is_current=1 AND b.status<>'draft'
+                SELECT b.run_id, b.season, b.as_of, b.period_type FROM ranking_run b
+                WHERE b.is_current=1 AND b.status<>'draft'
                   AND EXISTS (SELECT 1 FROM ranking_entry e WHERE e.run_id=b.run_id)
                 ORDER BY b.season DESC
             """).fetchall()
-            if not runs:
-                return None
-            key = season_key(season) if season else runs[0]["season"]
-            run = next((r for r in runs if r["season"] == key), None)
-            if run is None:
-                return None
+            seasonal = [r for r in runs if r["period_type"] == "seasonal"]
+            weekly = [r for r in runs if r["period_type"] == "weekly"]
+            if period == "weekly" and weekly:
+                run = max(weekly, key=lambda r: (r["as_of"], r["run_id"]))
+            else:
+                if not seasonal:
+                    return None
+                key = season_key(season) if season and period == "seasonal" else seasonal[0]["season"]
+                run = next((r for r in seasonal if r["season"] == key), None)
+                if run is None:
+                    return None
+            period = run["period_type"]
             rid = run["run_id"]
             counts = dict.fromkeys(_STAGE_KINDS.values(), 0)
             for entity, size in con.execute("""
@@ -176,7 +184,7 @@ class HeatIndexRepository:
 
             batch = con.execute(_LATEST).fetchone()
             day, version = batch or (None, None)
-            scores = self._stage_scores(con, runs)
+            scores = self._stage_scores(con, weekly if period == "weekly" else seasonal, period)
             groups = {name: [] for name in counts}
             selected = {}
             rows = con.execute(f"""
@@ -217,7 +225,8 @@ class HeatIndexRepository:
                 evidence = selected[video["entity_type"], str(video["entity_id"])]["top_videos"]
                 if len(evidence) < 3:
                     evidence.append(dict(video))
-            return dict(season=key, seasons=[r["season"] for r in runs], board_id=rid,
+            return dict(season=run["season"], seasons=[r["season"] for r in seasonal], board_id=rid,
+                        period=period, has_weekly=bool(weekly),
                         captured_at=run["as_of"], curve_as_of=day, curve_model_version=version,
                         counts=counts, **groups)
 
@@ -308,6 +317,8 @@ class HeatIndexRepository:
     def get_anime_characters_in_boards(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
         """最好名次对应的整行及历史最高分。未识别的行各自保留。"""
         with read_only(self.db_path) as con:
+            cover = "c.cover_url" if any(r[1] == "cover_url" for r in con.execute(
+                "PRAGMA table_info(character)")) else "NULL"
             return _rows(con, f"""
                 WITH records AS (
                     SELECT r.*, max(score) OVER entity AS best_score,
@@ -323,10 +334,12 @@ class HeatIndexRepository:
                           CASE WHEN char_id IS NULL THEN rank END
                     )
                 )
-                SELECT char_id, bgm_id, ip_id, char_raw, anime_raw, gender, match_status,
+                SELECT r.char_id, r.bgm_id, r.ip_id, char_raw, anime_raw, r.gender, match_status,
+                       c.bgm_char_id, {cover} AS cover_url,
                        rank AS best_rank, season AS best_season, score, season_pct,
                        best_score, appearances
-                FROM records WHERE position=1 ORDER BY best_rank, best_score DESC, char_raw
+                FROM records r LEFT JOIN character c USING(char_id)
+                WHERE position=1 ORDER BY best_rank, best_score DESC, char_raw
             """, (period, bgm_id))
 
     def get_anime_detail(self, bgm_id: int) -> dict | None:

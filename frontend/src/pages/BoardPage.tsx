@@ -3,7 +3,7 @@ import { ArrowLeft, Search } from "lucide-react"
 import { useBoard } from "../api/heat"
 import type { Kind } from "../api/types"
 import { query } from "../api/http"
-import SeasonMenu from "../ui/SeasonMenu"
+import SeasonMenu, { type SeasonMenuProps } from "../ui/SeasonMenu"
 import { useAura } from "../features/stage/AuraBackdrop"
 import { Segmented } from "../ui/Segmented"
 import { Skeleton, LoadError } from "../ui/Skeleton"
@@ -11,15 +11,14 @@ import { RankingList } from "../features/ranking/TopTen"
 
 type Props = {
   initialQuery?: string
-  season: string
-  seasons: string[]
-  onSeason: (season: string) => void
+  menu: SeasonMenuProps
   kind: Kind
   select: (value: Kind) => void
 }
 
-export default function BoardPage({ season, seasons, onSeason, kind, select, initialQuery = "" }: Props) {
-  const board = useBoard(season, kind)
+export default function BoardPage({ menu, kind, select, initialQuery = "" }: Props) {
+  const { season, weekly } = menu
+  const board = useBoard(season, kind, weekly ? "weekly" : "seasonal")
   useAura(board.data?.rows[0]?.coverUrl ?? null)
   const [term, setTerm] = useState(initialQuery)
   const keyword = term.trim().toLowerCase()
@@ -28,8 +27,8 @@ export default function BoardPage({ season, seasons, onSeason, kind, select, ini
       .join(" ").toLowerCase().includes(keyword)) ?? []
   return <section className="board-page">
     <header className="board-title">
-      <a className="icon" href={query("#/", { season, type: kind })} aria-label="返回热榜"><ArrowLeft /></a>
-      <SeasonMenu season={season} seasons={seasons} onSeason={onSeason} align="left" />
+      <a className="icon" href={weekly ? "#/" : query("#/", { season, type: kind })} aria-label="返回热榜"><ArrowLeft /></a>
+      <SeasonMenu {...menu} align="left" />
       <h1>完整榜单</h1>
     </header>
     <Segmented value={kind} onChange={select} />

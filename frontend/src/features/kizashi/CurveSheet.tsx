@@ -16,7 +16,7 @@ export default function CurveSheet({ entry, onClose }: { entry: StageAnime | Cur
     {fallback && "curve" in entry ? <>
       <p className="outcome">{forecastLabels[state]}</p>
       {!!entry.topVideos.length && <VideoEvidence videos={entry.topVideos} />}
-      <a className="profile-link" href="#/sequel" onClick={onClose}>查看近期黄金官宣窗口 <ArrowRight size={16} /></a>
+      <a className="profile-link" href="#/sequel" onClick={onClose}>查看续作观测 <ArrowRight size={16} /></a>
     </> : <CurvePanel bgmId={entry.bgmId} curve={curve} />}
     {entry.bgmId && <a className="profile-link" href={animeLink(entry.bgmId)} onClick={onClose}>
       查看完整档案 <ArrowRight size={16} />

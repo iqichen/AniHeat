@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { ChevronRight } from "lucide-react"
-import type { Kind } from "../api/types"
+import type { Kind, Period } from "../api/types"
 import type { useStage } from "../api/stage"
 import { query } from "../api/http"
 import { Skeleton, LoadError } from "../ui/Skeleton"
@@ -15,6 +15,7 @@ type BoardSectionProps = {
   unit: string
   kind: Kind
   season: string
+  period: Period
   rows: StageRow[]
   totalCount: number
   sourceNote?: string
@@ -26,13 +27,13 @@ type BoardSectionProps = {
 }
 
 function BoardSection({
-  title, unit, kind, season, rows, totalCount, sourceNote, capturedAt, primary = false, activeIdx, onActiveChange, sectionRef
+  title, unit, kind, season, period, rows, totalCount, sourceNote, capturedAt, primary = false, activeIdx, onActiveChange, sectionRef
 }: BoardSectionProps) {
   if (!rows.length) return null
   const top3 = rows.slice(0, 3)
   const safeIdx = Math.min(activeIdx, rows.length - 1)
   const activeRow = rows[safeIdx]
-  const fullBoardHref = query("#/board", { season, type: kind })
+  const fullBoardHref = query("#/board", period === "weekly" ? { period, type: kind } : { season, type: kind })
   const Heading = primary ? "h1" : "h2"
 
   return <section ref={sectionRef} className={"stage-board" + (primary ? " stage-board-primary" : "")}>
@@ -143,6 +144,7 @@ export default function StagePage({ stage }: Props) {
           unit="部"
           kind="anime"
           season={data.season}
+          period={data.period}
           rows={animeRows}
           totalCount={data.counts.anime}
           sourceNote={data.sourceNote}
@@ -157,6 +159,7 @@ export default function StagePage({ stage }: Props) {
           unit="位"
           kind="female"
           season={data.season}
+          period={data.period}
           rows={femaleRows}
           totalCount={data.counts.female}
           activeIdx={femaleIdx}
@@ -168,6 +171,7 @@ export default function StagePage({ stage }: Props) {
           unit="位"
           kind="male"
           season={data.season}
+          period={data.period}
           rows={maleRows}
           totalCount={data.counts.male}
           activeIdx={maleIdx}

@@ -140,10 +140,6 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
         anime["source_type"] = (anime["source_type_override"] or (ip or {}).get("source_type")
                                 or related.get("sourceWork", {}).get("sourceType"))
         people = cast(con, aid)
-        peers = [record(r) for r in con.execute("""
-            SELECT anime_id, bgm_id, name_cn, name_jp, studio FROM anime
-            WHERE season=? AND anime_id<>? ORDER BY bgm_id, anime_id LIMIT 10
-        """, (anime["season"], aid))]
         label = con.execute("SELECT status AS seq_status,s2_announce_date FROM sequel_label WHERE anime_id=?",
                             (aid,)).fetchone()
         snapshot = con.execute("""
@@ -154,11 +150,17 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
     ip_history = repo.get_ip_history(ip_id) if ip_id else []
     history = repo.get_anime_history(bid) if bid else [r for r in ip_history if r["anime_id"] == aid]
     videos = []
-    if history:
-        board = repo.get_board(history[-1]["season"])
-        if board:
-            videos = next((r["top_videos"] for r in board["rows"] if r["anime_id"] == aid), [])
-            peers = [record(r) for r in board["rows"] if r["anime_id"] != aid][:10]
+    board = repo.get_board(history[-1]["season"]) if history else None
+    if board:
+        videos = next((r["top_videos"] for r in board["rows"] if r["anime_id"] == aid), [])
+        peers = [record(r) for r in board["rows"] if r["anime_id"] != aid][:10]
+        add_covers(peers)
+    else:
+        with database(repo.db_path) as con:
+            peers = localize([record(r) for r in con.execute("""
+                SELECT anime_id, bgm_id, name_cn, name_jp, studio, cover_url FROM anime
+                WHERE season=? AND anime_id<>? ORDER BY bgm_id, anime_id LIMIT 10
+            """, (anime["season"], aid))])
     detail = service.detail_payload(bid) if (bid and "series" in include.split(",")) else None
     series = None
     context = forecast_context({**anime, **dict(label or {})}, curve)
@@ -171,7 +173,7 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
     return dict(**context, anime=anime, ip=ip, characters=people, **related,
                 heatHistory=[record(r) for r in history],
                 ipHistory=[record(r) for r in ip_history],
-                characterRanks=repo.get_anime_characters_in_boards(bid) if bid else [],
+                characterRanks=localize(repo.get_anime_characters_in_boards(bid), character=True) if bid else [],
                 curve=curve, series=series, topVideos=videos, peers=peers)
 
 

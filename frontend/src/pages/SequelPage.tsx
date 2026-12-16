@@ -10,7 +10,7 @@ import { Cover } from "../ui/Cover"
 import SeasonMenu from "../ui/SeasonMenu"
 import { useAura } from "../features/stage/AuraBackdrop"
 import { ProbabilityPill } from "../features/kizashi/ProbabilityPill"
-import { hasWindow, outcome } from "../features/kizashi/forecast"
+import { outcome } from "../features/kizashi/forecast"
 import "../features/kizashi/kizashi.css"
 import "../styles/sequel.css"
 
@@ -72,7 +72,6 @@ function ModelInfo({ data, close }: { data?: Predictions; close: () => void }) {
     <p><b>剩余概率</b> 截至预测日仍未官宣的作品，今后获得续作的可能性。</p>
     <p><b>总概率</b> 作品整体获得续作的可能性，本季榜按此排序。</p>
     <p><b>近30天 / 近90天</b> 从预测日算起，未来 30 天或 90 天内官宣的概率。</p>
-    <p><b>黄金窗口</b> 未来一年内最可能官宣的连续 30 天，可能晚于近期关注时段。</p>
     <small>预测仅供参考，实际消息以官方发布为准。</small>
   </BottomSheet>
 }
@@ -137,9 +136,9 @@ function Ticket({ row }: { row: CurveRow }) {
       {season && <small className="forecast-sub">{season}</small>}
     </a>
     <div>近30天 <ProbabilityPill entry={row} metric="pNext30" /></div>
-    <footer>{hasWindow(row) && row.windowStart && row.windowEnd
-      ? <>黄金窗口 <b>{monthDay(row.windowStart)}–{monthDay(row.windowEnd)}</b></>
-      : <>未来 90 天 <b>{formatPercent(row.pNext90)}</b></>}</footer>
+    <footer>{row.pNext90 != null
+      ? <>未来 90 天 <b>{formatPercent(row.pNext90)}</b></>
+      : <>总概率 <b>{formatPercent(row.pTotal)}</b></>}</footer>
   </article>
 }
 

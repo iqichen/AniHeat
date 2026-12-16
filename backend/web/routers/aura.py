@@ -1,4 +1,6 @@
 """首屏只读榜单与最新预测快照，不触发推理。"""
+from typing import Literal
+
 from fastapi import APIRouter
 
 from ..cover_store import localize
@@ -28,8 +30,8 @@ def _summary(row, kind):
 
 
 @router.get("/stage")
-def stage(season: str = ""):
-    board = repo.get_stage(season_key(season) if season else None)
+def stage(season: str = "", period: Literal["seasonal", "weekly"] = "seasonal"):
+    board = repo.get_stage(season_key(season) if season else None, period=period)
     if not board:
         fail(404, "board_not_found", "该季度暂无榜单")
 
@@ -39,5 +41,7 @@ def stage(season: str = ""):
     return dict(season=key, seasons=board["seasons"], boardId=board["board_id"],
                 capturedAt=board["captured_at"], asOf=board["curve_as_of"],
                 modelVersion=board["curve_model_version"],
-                sourceNote="基于 B 站投稿视频热度统计",
+                period=board["period"], hasWeekly=board["has_weekly"],
+                sourceNote=("基于近 7 天 B 站投稿视频热度统计" if board["period"] == "weekly"
+                            else "基于 B 站投稿视频热度统计"),
                 counts=board["counts"], top15=top)

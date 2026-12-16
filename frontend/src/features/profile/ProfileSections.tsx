@@ -1,8 +1,66 @@
+import type { ReactNode } from "react"
+import { ChevronDown } from "lucide-react"
+import { Cover } from "../../ui/Cover"
 import type { Detail, RecordRow } from "../../api/types"
 import { formatHeat, formatHeatScore, formatNumber, formatSeason, formatTitle } from "../../lib/format"
 import { animeLink } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
 import { query } from "../../api/http"
+
+export function Characters({ rows }: { rows: RecordRow[] }) {
+  const openCharacter = useCharacter()
+  if (!rows.length) return null
+  return <section>
+    <h2>上榜角色</h2>
+    <div className="portrait-strip">
+      {rows.map((row, i) => <button key={row.charId ?? "unknown-" + i}
+        disabled={!row.charId} aria-haspopup={row.charId ? "dialog" : undefined}
+        onClick={() => openCharacter(row, row.bestSeason ?? row.season ?? undefined)}>
+        <Cover url={row.coverUrl} />
+        <strong>{formatTitle(row)}</strong>
+        <small>{row.gender === "F" ? "女榜" : "男榜"} #{row.bestRank ?? row.rank}</small>
+        <b>{formatHeatScore(row.score ?? row.bestScore)}</b>
+      </button>)}
+    </div>
+  </section>
+}
+
+export function Peers({ data }: { data: Detail }) {
+  const { anime, peers, heatHistory } = data
+  if (!peers.length) return null
+  // The API takes peers from the most recent board, even for multi-season titles.
+  const latest = heatHistory.at(-1)
+  const current = { ...latest, ...anime }
+  const rows = [...peers.filter(r => r.animeId !== anime.animeId).slice(0, 9), current]
+    .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
+  const max = Math.max(0, ...rows.map(r => r.score ?? 0))
+  return <section>
+    <h2>同季对比 {latest?.season && <small>{formatSeason(latest.season)}</small>}</h2>
+    <div className="peer-list">{rows.map((row, i) => {
+      const active = row === current
+      return <a key={row.animeId ?? "unknown-" + i} className="peer-row"
+        href={!active && row.bgmId ? animeLink(row.bgmId) : undefined}
+        aria-current={active ? "page" : undefined}>
+        <span>{row.rank != null ? "#" + row.rank : "—"}</span>
+        <Cover url={row.coverUrl} />
+        <div>
+          <div className="peer-title"><strong>{formatTitle(row)}</strong>{active && <small>当前</small>}</div>
+          <b className="peer-score">{formatHeatScore(row.score)}</b>
+          {row.score != null && max > 0 && <div className="peer-track" aria-hidden="true">
+            <i style={{ width: Math.max(0, row.score / max * 100) + "%" }} />
+          </div>}
+        </div>
+      </a>
+    })}</div>
+  </section>
+}
+
+function Fold({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
+  return <details>
+    <summary><strong>{title}</strong><small>{summary}</small><ChevronDown size={16} /></summary>
+    <div className="fold-content">{children}</div>
+  </details>
+}
 
 export function Platforms({ data }: { data: Detail }) {
   const a = data.anime
@@ -17,9 +75,10 @@ export function Platforms({ data }: { data: Detail }) {
     ["MAL 成员", a.malMembers], ["Pixiv 插画", data.ip?.pixivIllusts ?? a.pixivIllusts],
     ["B 站热度", data.ip?.biliHeat ?? a.biliHeat]
   ] as const
-  if (!total && !counts.some(([, n]) => n != null)) return null
-  return <section>
-    <h2>跨平台表现</h2>
+  const count = counts.filter(([, n]) => n != null).length
+  if (!total && !count) return null
+  const summary = [total && `Bangumi ${formatNumber(total)} 人`, count && `${count} 项指标`].filter(Boolean).join(" · ")
+  return <Fold title="跨平台表现" summary={summary}>
     {total > 0 && <>
       <p className="collection-title">Bangumi 收藏分布 <small>{formatNumber(total)} 人</small></p>
       <div className="distribution" aria-hidden="true">{parts.map(([label, n, color]) =>
@@ -29,7 +88,7 @@ export function Platforms({ data }: { data: Detail }) {
     </>}
     {counts.map(([label, n]) => n != null &&
       <div className="platform" key={label}><span>{label}</span><b>{formatNumber(n)}</b></div>)}
-  </section>
+  </Fold>
 }
 
 export function Credits({ data }: { data: Detail }) {
@@ -42,8 +101,9 @@ export function Credits({ data }: { data: Detail }) {
   const director = data.anime.director?.trim()
   const slot = data.anime.broadcastSlot?.trim()
   if (!director && !slot && !work?.title && !progress && !producers?.length) return null
-  return <section>
-    <h2>制作与播出</h2>
+  const summary = producers?.length ? `制作委员会 ${producers.length} 家` :
+    progress ? "原作 " + progress : director ? "监督 " + director : slot || work?.title || ""
+  return <Fold title="制作与播出" summary={summary}>
     {director && <div className="platform"><span>监督</span><b>{director}</b></div>}
     {slot && <div className="platform"><span>播出时段</span><b>{slot}</b></div>}
     {(work?.title || progress) && <h3>原作进度</h3>}
@@ -54,37 +114,29 @@ export function Credits({ data }: { data: Detail }) {
       <div className="credit-tags">{producers.map(({ name, role }, i) =>
         <span key={i}>{name}{role && role !== "producer" && " · " + role}</span>)}</div>
     </>}
-  </section>
+  </Fold>
 }
 
 function History({ label, rows, board }: { label: string; rows: RecordRow[]; board?: boolean }) {
-  const openCharacter = useCharacter()
   if (!rows.length) return null
-  return <section><h2>{label}</h2>
+  const count = new Set(rows.map(row => board ? row.season : row.animeId ?? row.titleRaw)).size
+  return <Fold title={label} summary={`共 ${count} ${board ? "季" : "部"}`}>
     {rows.map((row, i) => {
-      const season = row.bestSeason || row.season
-      const rank = row.bestRank ?? row.rank
-      const type = row.gender === "M" ? "male" : row.gender === "F" ? "female" : "anime"
-      const href = board && season ? query("#/board", { season, type, q: row.charRaw || row.titleRaw }) :
+      const href = board && row.season ? query("#/board", { season: row.season, type: "anime", q: row.titleRaw }) :
         row.bgmId ? animeLink(row.bgmId) : undefined
-      const content = <>
-        {rank != null && <b>#{rank}</b>}
+      return <a className="history-row" key={i} href={href}>
+        {row.rank != null && <b>#{row.rank}</b>}
         <div><strong>{formatTitle(row)}</strong>
-          {season && <small>{formatSeason(season)}{row.bestSeason && " · 最佳排名"}</small>}</div>
+          {row.season && <small>{formatSeason(row.season)}</small>}</div>
         {row.score != null && <span>{formatHeatScore(row.score)}</span>}
-      </>
-      return row.charId ? <button className="history-row" key={i} aria-haspopup="dialog"
-        onClick={() => openCharacter(row, season ?? undefined)}>{content}</button> :
-        <a className="history-row" key={i} href={href}>{content}</a>
+      </a>
     })}
-  </section>
+  </Fold>
 }
 
 export function Histories({ data }: { data: Detail }) {
   return <>
     <History label="历季热度" rows={[...data.heatHistory].reverse()} board />
-    <History label="上榜角色" rows={data.characterRanks} board />
     <History label="同 IP 战绩" rows={data.ipHistory.filter(r => r.animeId !== data.anime.animeId).reverse()} />
-    <History label="同季对手" rows={data.peers} />
   </>
 }

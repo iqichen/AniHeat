@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { query, request } from "./http"
-import type { Board, Kind, RecordRow, Seasons } from "./types"
+import type { Board, Kind, Period, RecordRow, Seasons } from "./types"
 
 export function useSeasons(enabled = true) {
   return useQuery({
@@ -11,10 +11,10 @@ export function useSeasons(enabled = true) {
   })
 }
 
-export function useBoard(season: string, type: Kind) {
+export function useBoard(season: string, type: Kind, period: Period = "seasonal") {
   return useQuery({
-    queryKey: ["heat", "board", season, type],
-    queryFn: ({ signal }) => request<Board>(query("/heat/board", { season, type }), { signal }),
+    queryKey: ["heat", "board", season, type, period],
+    queryFn: ({ signal }) => request<Board>(query("/heat/board", { season, type, period }), { signal }),
     enabled: !!season
   })
 }

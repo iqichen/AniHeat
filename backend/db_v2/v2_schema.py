@@ -47,7 +47,7 @@ CREATE INDEX IF NOT EXISTS ix_anime_anilist ON anime(anilist_id);
 CREATE TABLE IF NOT EXISTS character (
     char_id INTEGER PRIMARY KEY AUTOINCREMENT, ip_id TEXT REFERENCES ip(ip_id),
     bgm_char_id INTEGER UNIQUE, anilist_char_id INTEGER UNIQUE,
-    name_cn TEXT NOT NULL, name_jp TEXT,
+    name_cn TEXT NOT NULL, name_jp TEXT, cover_url TEXT,
     gender TEXT NOT NULL DEFAULT 'U' CHECK(gender IN ('M','F','X','U')),
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','hidden')),
     updated_at TEXT
@@ -197,6 +197,8 @@ def init_v2_db(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open_v2(path) as db:
         db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+        if "cover_url" not in {r[1] for r in db.execute("PRAGMA table_info(character)")}:
+            db.execute("ALTER TABLE character ADD COLUMN cover_url TEXT")
         existing = {r[1] for r in db.execute("PRAGMA table_info(curve_snapshot)")}
         for name in ("prediction_source", "generation_id"):
             if name not in existing:

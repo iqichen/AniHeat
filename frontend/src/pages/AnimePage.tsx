@@ -1,13 +1,13 @@
 import { useEffect } from "react"
+import { Activity } from "lucide-react"
 import { recent } from "../lib/history"
 import { useAnimeDetail } from "../api/anime"
 import { LoadError, Skeleton } from "../ui/Skeleton"
 import { forecastLabels } from "../features/kizashi/forecast"
 import { CurvePanel } from "../features/kizashi/CurvePanel"
-import { ExportCard } from "../features/kizashi/ExportCard"
 import { ProfileHeader } from "../features/profile/ProfileHeader"
 import { useAura } from "../features/stage/AuraBackdrop"
-import { Credits, Histories, Platforms } from "../features/profile/ProfileSections"
+import { Characters, Credits, Histories, Peers, Platforms } from "../features/profile/ProfileSections"
 import { VideoEvidence } from "../features/ranking/VideoEvidence"
 import "../styles/profile.css"
 
@@ -26,19 +26,23 @@ export default function AnimePage({ id, back }: { id: string; back: () => void }
     <ProfileHeader data={data} back={back} />
     {forecast !== "ready" && (!curve || (forecast !== "announced" && forecast !== "completed")) ?
       <a className="stage-observe" href="#/sequel">{forecastLabels[forecast]} · 续作观测 →</a> :
-      (curve || series?.day.length) ? <section className="forecast-block">
-      <div className="model-label">KIZASHI <span>{curve?.asOf}</span></div>
+      (curve || series?.day.length) ? <section>
+      <div className="model-label"><Activity size={17} strokeWidth={2.4} /> KIZASHI 2.1
+        {curve?.asOf && <span>{curve.asOf} 更新</span>}
+      </div>
       <h2>续作预测</h2>
-      <CurvePanel bgmId={anime.bgmId} curve={curve} series={series}
-        footer={resolved => <ExportCard data={data} series={resolved} />} />
+      <CurvePanel bgmId={anime.bgmId} curve={curve} series={series} />
     </section> : null}
     {!!topVideos.length && <section>
-      <h2>热度来源</h2>
-      <small>基于 B 站投稿视频热度统计{data.heatHistory.at(-1)?.season && " · " + data.heatHistory.at(-1)?.season}</small>
+      <h2>B站热度明细</h2>
       <VideoEvidence videos={topVideos} />
     </section>}
-    <Platforms data={data} />
-    <Credits data={data} />
-    <Histories data={data} />
+    <Characters rows={data.characterRanks} />
+    <Peers data={data} />
+    <div className="profile-more">
+      <Platforms data={data} />
+      <Credits data={data} />
+      <Histories data={data} />
+    </div>
   </article>
 }

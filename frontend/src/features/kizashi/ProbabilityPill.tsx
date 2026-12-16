@@ -7,7 +7,7 @@ import { forecastLabels, prediction, type Metric } from "./forecast"
 const CurveSheet = lazy(() => import("./CurveSheet"))
 
 export function ProbabilityPill({ entry, stage, metric = "pRemain" }: {
-  entry: CurveRow | StageAnime; stage?: boolean; metric?: Metric | "windowProb"
+  entry: CurveRow | StageAnime; stage?: boolean; metric?: Metric
 }) {
   const [open, setOpen] = useState(false)
   const curve = "curve" in entry ? entry.curve : entry
