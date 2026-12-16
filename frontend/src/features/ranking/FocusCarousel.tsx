@@ -203,7 +203,7 @@ export function FocusCarousel({ rows, season, period, topScore, label, active, o
               </div>
               <div className="focus-score-row">
                 <strong>{formatHeatScore(row.score)}</strong>
-                <Delta value={row.rankDelta} isNew={"flags" in row && Array.isArray(row.flags) && row.flags.includes("NEW")} />
+                {period === "weekly" && <Delta value={row.rankDelta} isNew={"flags" in row && Array.isArray(row.flags) && row.flags.includes("NEW")} />}
               </div>
               {topScore > 0 && <span className="heat-track focus-heat" aria-hidden="true">
                 <MeterFill value={row.score} max={topScore} />
@@ -237,7 +237,7 @@ export function FocusCarousel({ rows, season, period, topScore, label, active, o
 
     <div className="focus-evidence-wrap">
       <div className="fold" inert={!evidenceOpen} data-open={evidenceOpen}>
-        <div>{(mounted || evidenceOpen) && <VideoEvidence videos={current.topVideos} metrics={current} />}</div>
+        <div>{(mounted || evidenceOpen) && <VideoEvidence videos={current.topVideos} metrics={current} period={period} />}</div>
       </div>
     </div>
   </section>

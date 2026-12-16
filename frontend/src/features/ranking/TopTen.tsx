@@ -33,7 +33,7 @@ function RankRow({ row, season, period }: { row: Row; season: string; period: Pe
       <strong>{title}</strong>
       <small>{character ? row.animeRaw : formatNumber(row.videoCount) + " 条投稿"}</small>
     </div>
-    <div className="rank-score"><strong>{formatHeatScore(row.score)}</strong><Delta value={row.rankDelta} isNew={Array.isArray(row.flags) && row.flags.includes("NEW")} /></div>
+    <div className="rank-score"><strong>{formatHeatScore(row.score)}</strong>{period === "weekly" && <Delta value={row.rankDelta} isNew={Array.isArray(row.flags) && row.flags.includes("NEW")} />}</div>
   </>
   return <li data-rank={row.rank}>
     <div className="rank-line">
@@ -46,7 +46,7 @@ function RankRow({ row, season, period }: { row: Row; season: string; period: Pe
       </button>
     </div>
     <div className="fold" id={id} inert={!open} data-open={open}>
-      <div>{(mounted || open) && <VideoEvidence videos={row.topVideos} metrics={row} />}</div>
+      <div>{(mounted || open) && <VideoEvidence videos={row.topVideos} metrics={row} period={period} />}</div>
     </div>
   </li>
 }

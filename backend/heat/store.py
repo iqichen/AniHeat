@@ -153,11 +153,27 @@ class HeatStore:
         now = timeutil.iso()
         with read_write(self.db_path) as con:
             con.execute("BEGIN IMMEDIATE")
-            previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
-                SELECT entity_type,entity_id,rank,score FROM ranking_entry JOIN ranking_run USING(run_id)
-                WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft'
-                  AND entity_type IN ('anime','char_m','char_f')
-            """, (season, period))}
+            base_run = None
+            if period == "weekly":
+                row = con.execute("""
+                    SELECT run_id FROM ranking_run
+                    WHERE season=? AND period_type='weekly' AND status<>'draft'
+                      AND julianday(as_of) <= julianday(?) - 0.5
+                    ORDER BY julianday(as_of) DESC, run_id DESC LIMIT 1
+                """, (season, result.as_of)).fetchone()
+                if row:
+                    base_run = row["run_id"]
+            if base_run is not None:
+                previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
+                    SELECT entity_type,entity_id,rank,score FROM ranking_entry
+                    WHERE run_id=? AND entity_type IN ('anime','char_m','char_f')
+                """, (base_run,))}
+            else:
+                previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
+                    SELECT entity_type,entity_id,rank,score FROM ranking_entry JOIN ranking_run USING(run_id)
+                    WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft'
+                      AND entity_type IN ('anime','char_m','char_f')
+                """, (season, period))}
             con.execute("""
                 UPDATE ranking_run SET is_current=0 WHERE season=? AND period_type=? AND is_current=1
             """, (season, period))

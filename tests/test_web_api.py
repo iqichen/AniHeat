@@ -97,7 +97,7 @@ def test_stage(client):
     assert default["season"] == default["seasons"][0]
     assert get(client, "/api/aura/stage?season=2016-01")["season"] == "2016-01"
     assert default["seasons"] == sorted(default["seasons"], reverse=True)
-    assert default["sourceNote"] == "基于 B 站投稿视频热度统计"
+    assert default["sourceNote"] == "基于 B 站投稿视频统计"
     assert default["asOf"] == "2099-01-01" and default["modelVersion"] == "test"
     data = get(client, "/api/aura/stage?season=2026-10")
     assert data["season"] == "2026-10"
@@ -176,7 +176,7 @@ def test_weekly_stage_and_boards(client, tmp_path, monkeypatch):
     stage = get(client, "/api/aura/stage?period=weekly")
     assert stage["period"] == "weekly" and stage["hasWeekly"] is True
     assert stage["boardId"] == 3 and stage["seasons"] == ["2026-10"]
-    assert stage["sourceNote"] == "基于近 7 天 B 站投稿视频热度统计"
+    assert stage["sourceNote"] == "基于近 7 天 B 站投稿视频统计"
     assert get(client, "/api/aura/stage")["hasWeekly"] is True
     for kind in ("anime", "male", "female"):
         board = get(client, "/api/heat/board", params=dict(season=stage["season"], type=kind, period="weekly"))

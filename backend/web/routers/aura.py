@@ -43,6 +43,6 @@ def stage(season: str = "", period: Literal["seasonal", "weekly"] = "seasonal"):
                 capturedAt=board["captured_at"], asOf=board["curve_as_of"],
                 modelVersion=board["curve_model_version"],
                 period=board["period"], hasWeekly=board["has_weekly"],
-                sourceNote=("基于近 7 天 B 站投稿视频热度统计" if board["period"] == "weekly"
-                            else "基于 B 站投稿视频热度统计"),
+                sourceNote=("基于近 7 天 B 站投稿视频统计" if board["period"] == "weekly"
+                            else "基于 B 站投稿视频统计"),
                 counts=board["counts"], top15=top)
