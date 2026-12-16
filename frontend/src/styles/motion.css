@@ -1,0 +1,19 @@
+@keyframes shimmer { 0%,100% { opacity: .48 } 50% { opacity: .95 } }
+@keyframes rise-sheet { from { transform: translateY(100%) } to { transform: none } }
+@keyframes shade { from { opacity: 0 } to { opacity: 1 } }
+
+.aura > div { transition: opacity .55s ease-in-out }
+.art { transition: transform .4s var(--ease-aura), opacity .35s }
+.segments i { transition: transform .38s var(--ease-aura) }
+.dots i { transition: width .3s var(--ease-aura), background-color .3s }
+.topbar, .dock a, .segments button { transition: color .22s, background-color .22s }
+.fold { transition: grid-template-rows .35s var(--ease-aura), opacity .25s }
+.rank-line button svg { transition: transform .3s var(--ease-aura) }
+.icon:active, .action-quiet:active, .rank-line a:active { background: var(--soft) }
+.sheet[open] { animation: rise-sheet .32s var(--ease-aura) }
+.sheet[open]::backdrop { animation: shade .24s }
+.skeleton { animation: shimmer 1.6s ease-in-out infinite }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, *::backdrop { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+}

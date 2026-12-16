@@ -9,7 +9,7 @@ fastapi>=0.115                  # Web API 与单进程静态托管
 uvicorn[standard]>=0.30         # ASGI 服务入口（serve.py）
 numpy>=2.0                      # 续作曲线
 pandas>=2.2                     # 续作曲线
-pillow>=10                      # 榜单图
+pillow>=10                      # 封面处理
 pytz
 requests>=2.31
 scipy>=1.13                     # 续作曲线

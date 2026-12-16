@@ -153,9 +153,10 @@ class HeatStore:
         now = timeutil.iso()
         with read_write(self.db_path) as con:
             con.execute("BEGIN IMMEDIATE")
-            previous = {r["entity_id"]: r for r in con.execute("""
-                SELECT entity_id,rank,score FROM ranking_entry JOIN ranking_run USING(run_id)
-                WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft' AND entity_type='anime'
+            previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
+                SELECT entity_type,entity_id,rank,score FROM ranking_entry JOIN ranking_run USING(run_id)
+                WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft'
+                  AND entity_type IN ('anime','char_m','char_f')
             """, (season, period))}
             con.execute("""
                 UPDATE ranking_run SET is_current=0 WHERE season=? AND period_type=? AND is_current=1
@@ -169,22 +170,13 @@ class HeatStore:
                 if "SENSITIVE" in e.flags:
                     self._write_entry(con, run, "anime", e)
                     continue
-                old = previous.get(str(e.anime_id))
-                delta = old["rank"] - e.rank if old else None
-                change = (e.score / old["score"] - 1) * 100 if old and old["score"] else None
-                flags = [f for f in e.flags if f not in {"NEW", "RISING", "BREAKOUT"}]
-                if not old:
-                    flags.append("NEW")
-                if delta and delta > 0:
-                    flags.append("RISING")
-                if (delta or 0) >= 5 or (change or 0) >= 50 or (old and not old["score"] and e.score):
-                    flags.append("BREAKOUT")
-                self._write_entry(con, run, "anime", replace(
-                    e, rank_delta=delta, score_change_pct=change, flags=tuple(flags)))
+                old = previous.get(("anime", str(e.anime_id)))
+                self._write_entry(con, run, "anime", self._with_delta(e, old))
             for kind, entries in (("char_m", males), ("char_f", females)):
                 for e in entries or ():
                     if e.score > 0:
-                        self._write_entry(con, run, kind, e)
+                        old = previous.get((kind, str(e.char_id))) if e.char_id is not None else None
+                        self._write_entry(con, run, kind, self._with_delta(e, old))
             if period == "seasonal":
                 if males is not None and females is not None:
                     self.sync_appearances_from_heat(con, males, females)
@@ -212,18 +204,36 @@ class HeatStore:
         )
         return con.total_changes - before
 
+    @staticmethod
+    def _with_delta(e: ScoredEntry, old) -> ScoredEntry:
+        delta = old["rank"] - e.rank if old else None
+        change = (e.score / old["score"] - 1) * 100 if old and old["score"] else None
+        flags = [f for f in e.flags if f not in {"NEW", "RISING", "BREAKOUT"}]
+        if not old:
+            flags.append("NEW")
+        if delta and delta > 0:
+            flags.append("RISING")
+        if (delta or 0) >= 5 or (change or 0) >= 50 or (old and not old["score"] and e.score):
+            flags.append("BREAKOUT")
+        return replace(e, rank_delta=delta, score_change_pct=change, flags=tuple(flags))
+
     def publish_char_board(self, run_id: int, males: Sequence[ScoredEntry],
                            females: Sequence[ScoredEntry]) -> None:
         with read_write(self.db_path) as con:
             con.execute("BEGIN IMMEDIATE")
             if not con.execute("SELECT 1 FROM ranking_run WHERE run_id=?", (run_id,)).fetchone():
                 raise ValueError(f"未知 run_id={run_id}")
+            previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
+                SELECT entity_type,entity_id,rank,score FROM ranking_entry
+                WHERE run_id=? AND entity_type IN ('char_m','char_f')
+            """, (run_id,))}
             for kind, entries in (("char_m", males), ("char_f", females)):
                 for table in ("ranking_top_video", "ranking_entry"):
                     con.execute(f"DELETE FROM {table} WHERE run_id=? AND entity_type=?", (run_id, kind))
                 for e in entries:
                     if e.score > 0:
-                        self._write_entry(con, run_id, kind, e)
+                        old = previous.get((kind, str(e.char_id))) if e.char_id is not None else None
+                        self._write_entry(con, run_id, kind, self._with_delta(e, old))
 
     @staticmethod
     def _write_entry(con, run_id: int, kind: str, e: ScoredEntry) -> None:

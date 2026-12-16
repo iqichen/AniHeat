@@ -22,17 +22,20 @@ GAPS_PATH = ROOT / "cache" / "reports" / "audit_2016_2026_gaps.json"
 VER_PATH = ROOT / "cache" / "reports" / "grok_39_gaps_verified.json"
 
 
-def _season_str(sd: dict, eps: int | None = None) -> tuple[str | None, str | None, str | None]:
-    yr = sd.get("year")
-    mo = sd.get("month")
-    if not yr:
-        return None, None, None
-    m = int(mo or 1)
-    q = 1 if m <= 3 else 4 if m <= 6 else 7 if m <= 9 else 10
-    start = datetime.date(int(yr), m, 1)
-    days = max(42, min(365, int((eps or 12) * 7)))
-    end = start + datetime.timedelta(days=days)
-    return f"{yr}-{q:02d}", start.isoformat(), end.isoformat()
+def _exact_date(parts):
+    try:
+        return datetime.date(*(int(parts[k]) for k in ("year", "month", "day"))).isoformat()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _season_str(sd, ed):
+    # Never infer an ending from the episode count or a nominal weekly schedule.
+    year, month = sd.get("year"), sd.get("month")
+    season = None
+    if year and month and 1 <= int(month) <= 12:
+        season = f"{year}-{(int(month) - 1) // 3 * 3 + 1:02d}"
+    return season, _exact_date(sd), _exact_date(ed)
 
 
 def main(argv=None):
@@ -69,7 +72,7 @@ def _insert_gaps(con, args, gaps, ver, now):
         title = g.get("title") or {}
         name_jp = title.get("native") or title.get("romaji") or f"MAL-{mal_id}"
         name_en = title.get("romaji") or name_jp
-        season, start_date, end_date = _season_str(g.get("startDate") or {}, g.get("episodes"))
+        season, start_date, end_date = _season_str(g.get("startDate") or {}, g.get("endDate") or {})
         eps = g.get("episodes")
         ip_id = f"mal_{mal_id}"
 

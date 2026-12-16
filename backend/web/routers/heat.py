@@ -10,7 +10,7 @@ from backend.lib import common, config, db, manual_lists, timeutil
 from backend.rank.names_db import ban_label
 
 from ..auth import require_admin
-from ..shared import current, fail, record, repo, season_key
+from ..shared import current, database, fail, record, repo, season_key
 from .anime import add_covers
 
 router = APIRouter(prefix="/api/heat")
@@ -66,11 +66,7 @@ def board(season: str, type: Literal["anime", "male", "female"] = "anime",
     if not data:
         fail(404, "board_not_found", "该季度暂无榜单")
     data["rows"] = [decorate(r) for r in data["rows"]]
-    data["hasPoster"] = period == "seasonal"
-    if period == "seasonal":
-        data["posterUrl"] = f"/api/poster?season={key}&v={data['board_id']}"
-    if type == "anime":
-        add_covers(data["rows"])
+    add_covers(data["rows"])
     return data
 
 
@@ -81,9 +77,18 @@ def trend(ipId: str = "", charId: int | None = Query(None, gt=0, lt=2**63),
         fail(400, "invalid_target", "请指定一个 IP 或角色")
     rows = repo.get_ip_history(ipId.strip(), period) if ipId.strip() else repo.get_char_history(charId, period)
     items = [record(r) for r in rows]
-    if ipId.strip():
-        add_covers(items)
-    return dict(ipId=ipId or None, charId=charId, rows=items)
+    work = None
+    if charId and not items:
+        # A searchable character may have an appearance but no ranking yet.
+        with database(repo.db_path) as con:
+            row = con.execute("""
+                SELECT a.anime_id, a.bgm_id, a.name_jp, c.gender
+                FROM appearance p JOIN anime a USING(anime_id) JOIN character c USING(char_id)
+                WHERE p.char_id=? ORDER BY a.bgm_id IS NULL, a.start_date DESC, a.anime_id LIMIT 1
+            """, (charId,)).fetchone()
+            work = record(row) if row else None
+    add_covers([work] if work else items)
+    return dict(ipId=ipId or None, charId=charId, rows=items, work=work)
 
 
 def _reserve_refresh(ip_id: str):

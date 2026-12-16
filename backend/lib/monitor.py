@@ -280,7 +280,7 @@ def note_day(con, row: dict) -> None:
     """把一条统计累进当天的日计数（daily 表）。"""
     kind = row.get("kind")
     day = str(row.get("time") or "")[:10]
-    if kind not in ("generate", "save", "curve_open", "talk_post", "talk_roll", "talk_reroll", "talk_delete", "music_play") or len(day) != 10:
+    if kind not in ("generate", "save", "curve_open", "talk_post", "talk_roll", "talk_reroll", "talk_delete") or len(day) != 10:
         return
     if kind in ("generate", "save"):
         if row.get("season"):

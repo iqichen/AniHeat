@@ -1,0 +1,36 @@
+.observatory { padding: 10px var(--gutter); background: radial-gradient(ellipse 400px 300px at 8% 2%,#79e8d10d,transparent) }
+.model-head summary { list-style: none; cursor: pointer }
+.model-head summary::-webkit-details-marker { display: none }
+.model-head .model-label, .observatory h2, .model-head h1, .model-facts, .pager { display: flex; align-items: center; justify-content: space-between }
+.model-head h1 { font-size: 28px; letter-spacing: -.04em; margin: 5px 0 }
+.model-head[open] svg { transform: rotate(180deg) }
+.model-facts { justify-content: flex-start; gap: 14px; font-size: 12px; color: var(--color-muted) }
+.model-facts span:last-child { margin-left: auto; color: var(--color-kizashi) }
+.model-head p, .result-note { color: var(--color-muted); margin: 12px 0; line-height: 1.8; font-size: 13px }
+.observatory section { margin-top: 30px }
+.observatory h2 { margin-bottom: 12px; scroll-margin-top: calc(68px + var(--head)) }
+.observatory h2 small { font-weight: 400 }
+.window-rail { display: flex; gap: 12px; overflow-x: auto; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); scroll-snap-type: x mandatory; scroll-padding-inline: var(--gutter); scrollbar-width: none }
+.window-card { flex: 0 0 min(82%, 292px); position: relative; padding: 13px; scroll-snap-align: start; border-radius: 20px; background: radial-gradient(ellipse at left top,#f0cd921c,transparent 90%),var(--color-velvet); box-shadow: inset 0 0 0 1px #f0cd9219 }
+.window-card > a, .prediction-row, .prediction-row > a { display: flex; align-items: center; gap: 10px }
+.window-card > a { align-items: start }
+.window-card .cover { width: 75px; border-radius: 11px }
+.window-card strong, .prediction-row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere }
+.window-card small, .prediction-row a div small { display: block; font-size: 11px; margin-top: 4px }
+.window-card .probability { position: absolute; bottom: 10px; left: 98px }
+.window-card .probability span { color: #f0cd92; background: #f0cd920e; box-shadow: inset 0 0 0 1px #f0cd922b }
+.prediction-row { min-height: 70px; gap: 6px }
+.prediction-row > a { min-width: 0; flex: 1 }
+.prediction-row > a > div { min-width: 0 }
+.prediction-row a div small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.prediction-row .cover { width: 32px }
+.prediction-row .probability span { padding: 0 7px; gap: 2px }
+.prediction-row .probability svg:first-child { display: none }
+.prediction-filters { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 6px; margin: 8px 0 15px }
+.prediction-filters select { min-width: 0; padding: 0 5px; font-size: 12px }
+.pager { margin-top: 14px }
+@media (max-width: 370px) {
+  .window-card { flex-basis: 92% }
+  .window-card small { font-size: 10px }
+  .prediction-row > a { gap: 6px }
+}

@@ -1,3 +1,5 @@
+import json
+
 from fastapi import APIRouter, Depends, Request
 
 from kizashi.version import MODEL_NAME
@@ -8,8 +10,7 @@ from backend.version import APP_VERSION, DB_SCHEMA_VERSION, HEAT_ALGO
 from ..auth import require_admin
 from ..index import rebuild
 from ..shared import current, database, fail, label, repo, season_key, stats
-from .anime import aliases, cast
-from .media import poster_response
+from .anime import aliases_by_id, cast_by_anime
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 
@@ -39,8 +40,10 @@ def catalog(season: str = ""):
             row = dict(item)
             title = common.row_title(row)
             if title and title not in titles:
-                row["aliases"] = aliases(con, "ip", row["ip_id"]) if row["ip_id"] else []
                 titles[title] = row
+        names = aliases_by_id(con, "ip", (row["ip_id"] for row in titles.values()))
+        for row in titles.values():
+            row["aliases"] = names.get(row["ip_id"], [])
     checks = common.default_anime_checks(list(titles.values()), current=not context.history)
     rows = []
     for (title, row), checked in zip(titles.items(), checks):
@@ -61,11 +64,12 @@ def chars(ids: str):
         fail(400, "invalid_ids", "番剧编号无效")
     rows = []
     with database(repo.db_path) as con:
-        for bid in dict.fromkeys(map(int, values)):
-            anime = con.execute("SELECT anime_id FROM anime WHERE bgm_id=?", (bid,)).fetchone()
-            if not anime:
-                continue
-            for person in cast(con, anime["anime_id"]):
+        bids = list(dict.fromkeys(map(int, values)))
+        anime = dict(con.execute("SELECT bgm_id,anime_id FROM anime WHERE bgm_id IN (SELECT value FROM json_each(?))",
+                                 (json.dumps(bids),)))
+        people = cast_by_anime(con, anime.values())
+        for bid in bids:
+            for person in people.get(anime.get(bid), []):
                 name = common.split_char_family_name(person["name_cn"] or person["name_jp"] or "")
                 if name and person["gender"] in ("M", "F") and person["role"] in ("主角", "配角"):
                     terms = [a for a in person["aliases"] if a != name]
@@ -107,6 +111,8 @@ def scheduler_for(request):
 async def start(request: Request, body: dict):
     jobs = scheduler_for(request)
     key = season_key(str(body.get("season") or ""))
+    if body.keys() - {"season", "period", "deepCount"}:
+        fail(400, "invalid_job", "仅支持 season、period、deepCount")
     count = body.get("deepCount", 20)
     if type(count) is not int or count < 0:
         fail(400, "invalid_job", "deepCount 必须为非负整数")
@@ -147,11 +153,3 @@ async def cancel(request: Request, job_id: str):
     if not result or not result["ok"]:
         fail(404, "job_not_found", "任务已结束或不存在")
     return result
-
-
-@router.get("/jobs/{job_id}/poster")
-async def job_poster(request: Request, job_id: str):
-    job = await job_detail(request, job_id)
-    if job["status"] != "done":
-        fail(409, "poster_pending", "本轮尚无海报")
-    return poster_response(job["season"])

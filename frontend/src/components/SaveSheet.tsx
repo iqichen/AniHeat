@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { GLOW } from "../lib/theme";
+import BottomSheet from "../ui/BottomSheet"
 import { canShareImage, downloadBlob, isIOS, shareBlob } from "../lib/saveImage";
 
 type Saved = { blob: Blob; filename: string; status: "downloaded" | "wechat" };
@@ -38,23 +38,13 @@ function SaveSheet({ saved, onClose }: { saved: Saved; onClose: () => void }) {
         ? `已开始下载「${filename}」。\niPhone 会存到「文件」App；想存进相册，点「分享」选「存储图像」。`
         : `已开始下载「${filename}」，可以在「下载」里找到。`;
 
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6" onClick={onClose}>
-      <div role="dialog" aria-modal="true" className="w-full max-w-sm rounded-2xl bg-[#1a1f38] p-5 text-center ring-1 ring-white/10" onClick={(e) => e.stopPropagation()}>
-        <p className="text-sm font-semibold whitespace-pre-wrap">{text}</p>
-        {url ? <img src={url} alt="长按保存" className="mx-auto mt-3 max-h-[50dvh] w-auto rounded-lg" /> : null}
-        {note ? <p className="mt-2 text-xs text-[#8f9bc4]">{note}</p> : null}
-        <div className="mt-4 flex gap-2">
-          <button type="button" onClick={onClose} className={`h-10 flex-1 rounded-xl text-sm font-semibold ${shareable ? "bg-white/[0.06] text-[#c6cdea] ring-1 ring-white/10" : `${GLOW} text-white`}`}>
-            好的
-          </button>
-          {shareable ? (
-            <button type="button" onClick={() => void share()} className={`h-10 flex-1 rounded-xl ${GLOW} text-sm font-semibold text-white`}>
-              分享
-            </button>
-          ) : null}
-        </div>
-      </div>
+  return <BottomSheet title="保存图片" onClose={onClose}>
+    <p className="whitespace-pre-wrap">{text}</p>
+    {url && <img src={url} alt="长按保存" className="mx-auto mt-3 max-h-[50dvh] rounded-lg" />}
+    {note && <small>{note}</small>}
+    <div className="mt-4 flex gap-2">
+      <button className="action-quiet flex-1" onClick={onClose}>好的</button>
+      {shareable && <button className="action-solid flex-1" onClick={share}>分享</button>}
     </div>
-  );
+  </BottomSheet>
 }

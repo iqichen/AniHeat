@@ -34,7 +34,7 @@ COUNT_RATING_SCORE_PERCENTILE = 40
 COUNT_RATING_CURRENT_PERCENTILE = 30
 COUNT_RATING_MIN = 20
 
-# 页面徽章文案。海报、勾选列表、续作曲线都读这两个，改这里就全变。
+# 页面徽章文案。
 BAN_LABEL_TAKEDOWN = "视频下架"   # ban_takedown：搜得到，热度偏低
 BAN_LABEL_BLOCKED = "搜索词屏蔽"  # ban_blocked：搜索词被挡，基本搜不到
 
@@ -122,7 +122,3 @@ DECAY_DAY_OFFSET = 4.0
 HISTORY_HEAT_BASE = 5.0          # 往季热度底数：不衰减，单条热度直接乘它
 DECAY_HEAT_BASE = 110.0          # 热度底数：当前季度单条热度 = 底数/(天数+4) × 半衰期衰减
 DECAY_HALF_LIFE_DAYS = 40.0
-
-# 站名和网址：榜单图（poster.py）用这里；前端用 frontend/src/lib/site.ts，两边要一致
-SITE_NAME = "番剧数研所"
-SITE_URL = "https://aniheat.dev"

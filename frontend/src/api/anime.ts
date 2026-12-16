@@ -1,0 +1,24 @@
+import { useQuery } from "@tanstack/react-query"
+import { query, request } from "./http"
+import type { Detail, Search } from "./types"
+
+export function useAnimeDetail(bgmId: number | null, series = true) {
+  return useQuery({
+    queryKey: ["anime", "profile", bgmId, series],
+    enabled: bgmId != null && bgmId > 0,
+    queryFn: ({ signal }) => request<Detail>(
+      query("/anime/" + bgmId, { include: series ? "series" : undefined }), { signal }),
+    refetchInterval: q => q.state.data?.forecastState === "computing" ? 10_000 : false,
+    staleTime: data => series && !data.state.data?.series ? 0 : 300_000
+  })
+}
+
+export function useSearch(term: string, limit = 12) {
+  const q = term.trim()
+  return useQuery({
+    queryKey: ["anime", "search", q, limit],
+    enabled: !!q,
+    queryFn: ({ signal }) => request<Search>(query("/search", { q, limit }), { signal }),
+    staleTime: 120_000
+  })
+}

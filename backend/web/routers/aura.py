@@ -1,0 +1,43 @@
+"""首屏只读榜单与最新预测快照，不触发推理。"""
+from fastapi import APIRouter
+
+from ..cover_store import localize
+from ..shared import fail, record, repo, season_key
+from .anime import forecast_context
+from .heat import decorate
+
+router = APIRouter(prefix="/api/aura")
+_KINDS = ("anime", "male", "female")
+_SHARED = ("bgm_id", "ip_id", "rank", "rank_delta", "score", "score_change_pct",
+           "season_pct", "historyPct", "video_count", "up_count")
+_FORECAST = ("prediction_source", "generation_id", "status", "p_total", "p_remain", "p_next_30", "p_next_90",
+             "window_prob", "window_start", "window_end", "announced", "announce_date")
+
+
+def _summary(row, kind):
+    item = {key: row[key] for key in _SHARED}
+    item.update(anime_id=row["anime_id"], cover_url=row["cover_url"], name_cn=row["name_cn"],
+                top_videos=row["top_videos"])
+    if kind == "anime":
+        item.update(title_raw=row["title_raw"], flags=row["flags"])
+        item["curve"] = record({k: row[k] for k in _FORECAST}) if row["as_of"] else None
+        item.update(forecast_context(row, item["curve"]))
+        return decorate(item)
+    item.update(gender=row["gender"], char_id=row["char_id"], char_raw=row["char_raw"], anime_raw=row["anime_raw"])
+    return item
+
+
+@router.get("/stage")
+def stage(season: str = ""):
+    board = repo.get_stage(season_key(season) if season else None)
+    if not board:
+        fail(404, "board_not_found", "该季度暂无榜单")
+
+    key = board["season"]
+    top = {k: [_summary(row, k) for row in board[k]] for k in _KINDS}
+    localize([row for group in top.values() for row in group])
+    return dict(season=key, seasons=board["seasons"], boardId=board["board_id"],
+                capturedAt=board["captured_at"], asOf=board["curve_as_of"],
+                modelVersion=board["curve_model_version"],
+                sourceNote="基于 B 站投稿视频热度统计",
+                counts=board["counts"], top15=top)

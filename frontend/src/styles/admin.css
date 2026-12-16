@@ -1,0 +1,36 @@
+.admin {
+  padding: 14px var(--gutter) 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  overflow-wrap: anywhere;
+  background: radial-gradient(ellipse 320px 260px at 0 0, #b9a5ff0e, transparent);
+}
+.admin h1 { letter-spacing: -.04em }
+.admin h2 { font-size: 17px }
+.admin-box {
+  border-radius: 20px;
+  padding: 16px;
+  background: var(--color-velvet);
+  box-shadow: inset 0 0 0 1px var(--soft);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.admin-head, .admin-job { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+.admin button { flex-shrink: 0; border-radius: 14px; padding: 0 14px; font-weight: 600; background: var(--soft) }
+.admin .admin-submit { background: var(--color-aura); color: var(--color-void) }
+.admin-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.admin label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: var(--color-muted); font-size: 13px }
+.admin input, .admin select { width: 100%; min-width: 0; background: var(--color-surface); color: var(--color-ink) }
+.admin-job + .admin-job { border-top: 1px solid var(--rim); padding-top: 14px }
+.admin-job > div { min-width: 0; flex: 1 }
+.admin-job small { display: block; margin-top: 5px }
+.admin-job button, .admin [role=alert], .admin-job [data-state=failed] { color: var(--color-fall) }
+.admin progress { display: block; width: 100%; height: 5px; margin-top: 10px; accent-color: var(--color-kizashi) }
+.admin [role=status], .admin-job [data-state=done], .admin-job [data-state=running] { color: var(--color-kizashi) }
+.admin-box > p { color: var(--color-muted); font-size: 13px }
+.admin summary { cursor: pointer; min-height: 44px; line-height: 44px; color: var(--color-muted) }
+.admin pre { max-height: 46dvh; padding: 12px; background: var(--color-void); border-radius: 12px; white-space: pre-wrap; word-break: break-all }
+.admin-login { margin-top: 10svh; gap: 20px; padding: 22px }
+.admin-login small { font: 600 12px var(--font-mono); color: var(--color-kizashi); letter-spacing: .14em }

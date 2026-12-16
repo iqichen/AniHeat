@@ -33,7 +33,7 @@ WEIGHTS = Path(__file__).resolve().parents[1] / "weights"
 MODEL_PATH = os.path.join(WEIGHTS, "shape.pkl")   # 时间曲线参数
 SEQ_PATH = os.path.join(WEIGHTS, f"{SEQ_MODEL_NAME}.pkl")
 # 缓存格式或算法改了就换这个（它是缓存 key 的一部分）
-ENGINE_VERSION = "kizashi2.0-condcurve-r1"
+ENGINE_VERSION = "kizashi2.0-condcurve-r2"
 # 长尾：训练集 249 部续作中 29 部在完结 2 年后才宣布（11.6%），超出 2 年的天数指数拟合均值 540 天
 LATE_SHARE = 29 / 249
 LATE_MEAN_DAYS = 540.0
@@ -120,6 +120,7 @@ def compute(today, model_path=MODEL_PATH, workers=None, seq_path=SEQ_PATH, db_pa
     import pandas as pd
 
     from . import shape as curve_io
+    from .windows import forecast
 
     today = pd.Timestamp(today).normalize()
     rows = load_rows(db_path)
@@ -152,7 +153,15 @@ def compute(today, model_path=MODEL_PATH, workers=None, seq_path=SEQ_PATH, db_pa
         start = df["sd"].iloc[i]
         ad = df["ad"].iloc[i]
         announced = bool(pd.notna(ad) and ad <= today)
+        completed = row.get("status") == "completed" and not announced
+        future = {}
+        if not announced and not completed:
+            days = np.maximum(0, np.arange(366) + (today - start).days)
+            future = forecast(today.date(), surv[i, days], float(p[-1]))
         items.append({
+            "completed": completed,
+            "prediction_source": "model" if int(ids[i]) in seq else "prior_only",
+            "forecast": future,
             "bgm_id": int(row["bgm_id"]),
             "mal_id": int(row["mal_id"]),
             "name_cn": row.get("name_cn") or None,
@@ -167,7 +176,7 @@ def compute(today, model_path=MODEL_PATH, workers=None, seq_path=SEQ_PATH, db_pa
             "announce_day": int((ad - start).days) if announced else None,
             "p_start": float(p[0]),
             "p_total": float(p_total[i]),                       # 续作概率
-            "p_remain": None if announced else float(p[-1]),    # 当前剩余（今日）
+            "p_remain": future.get("p_remain"),    # 当前剩余（今日）
         })
         series.append(p.astype(np.float32))
     # 排名：已完结（completed 且没宣布）不参与；excluded 只是不进训练，照常排名

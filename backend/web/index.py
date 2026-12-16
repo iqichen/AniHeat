@@ -1,7 +1,7 @@
 import logging
 
 from .shared import repo
-from .windows import sync_curve_snapshots
+from kizashi.inference.service import service
 
 
 def rebuild(*, startup=False):
@@ -13,10 +13,7 @@ def rebuild(*, startup=False):
         if not startup:
             raise
         logging.exception("启动时读取季度榜单失败")
-    try:
-        result["curve"] = sync_curve_snapshots(repo)
-    except Exception:
-        if not startup:
-            raise
-        logging.exception("启动时同步曲线快照失败")
+    # The watcher owns startup. Manual rebuilds serialize with that same publisher.
+    if not startup:
+        result["curve"] = service.check(force=True)
     return result

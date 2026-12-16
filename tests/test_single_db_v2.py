@@ -83,7 +83,7 @@ def test_alias_board_and_web(catalog, monkeypatch):
     index = HeatIndexRepository(db_path=catalog)
     index.upsert_curve_snapshots("2026-10-01", "test", [
         dict(bgm_id=701, ip_id="ip:z", announced=0, status="pending", p_total=0.8,
-             p_remain=0.6, window_prob=0.2),
+             p_remain=0.6, window_prob=0.2, window_start="2026-10-02", window_end="2026-10-31"),
         dict(anime_id=8, announced=0, status="pending", p_total=0.3)])
     assert index.get_board("2026-07")["rows"][0]["p_remain"] == 0.6
     monkeypatch.setattr(repo, "db_path", catalog)
@@ -95,7 +95,7 @@ def test_alias_board_and_web(catalog, monkeypatch):
         assert health["stats"]["modelCount"] == 2
         assert web.get("/api/admin/catalog?season=2026-07").json()["rows"][0]["bgmId"] == 701
         assert web.get("/api/admin/catalog/chars?ids=701").json()["rows"][0]["charId"] == 4
-        assert web.get("/api/heat/board?season=2026-07").json()["rows"][0]["coverUrl"] == "cover"
+        assert web.get("/api/heat/board?season=2026-07").json()["rows"][0]["coverUrl"] == "/api/cover/7"
         assert web.get("/api/heat?anime_id=7").json()["heat"] == 321
         assert web.get("/api/search", params={"q": "星海动画"}).json()["anime"][0]["animeId"] == 7
         assert not web.get("/api/search", params={"q": "禁用词"}).json()["ips"]
@@ -146,6 +146,13 @@ def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
 
     with TestClient(create_app(enable_background=False)) as web:
         for period, rid in runs.items():
+            for cid, gender, name in ((7, "M", "小海"), (4, "F", "小星")):
+                trend = web.get("/api/heat/trend", params={"charId": cid, "period": period}).json()
+                point, = trend["rows"]
+                assert (point["charId"], point["gender"], point["bgmId"]) == (cid, gender, 701)
+                assert point["coverUrl"] == "/api/cover/7"
+                assert point["topVideos"][0]["bvid"] == period + name
+                assert point["topVideos"][0]["runId"] == rid
             for kind in ("anime", "male", "female"):
                 response = web.get("/api/heat/board", params=dict(season="2026-07", type=kind, period=period))
                 assert response.status_code == 200, response.text
@@ -194,3 +201,72 @@ def test_seasonal_pruning_and_weekly_history(catalog):
         store.publish_board(result, males=[replace(entry, title="小海", char_id=7)], females=[])
     with open_v2(catalog, readonly=True) as con:
         assert snapshot(con) == before
+
+
+def test_profile_metrics_and_unranked_character(catalog, monkeypatch):
+    monkeypatch.setattr(repo, "db_path", catalog)
+    with open_v2(catalog) as con:
+        con.execute("""UPDATE anime SET director='监督甲', broadcast_slot='23:00',
+                       broadcast_day=3, airing_status='FINISHED' WHERE anime_id=7""")
+        con.execute("""INSERT INTO anime_metric_snapshot
+                       (anime_id,captured_at,source,anilist_popularity,anilist_favourites,quality)
+                       VALUES (7,'2026-09-03','anilist',4321,0,'measured')""")
+    with TestClient(create_app(enable_background=False)) as web:
+        anime = web.get("/api/anime/701").json()["anime"]
+        assert (anime["anilistPopularity"], anime["anilistFavourites"]) == (4321, 0)
+        assert (anime["director"], anime["broadcastSlot"], anime["broadcastDay"]) == ("监督甲", "23:00", "3")
+        assert anime["airingStatus"] == "FINISHED"
+        result = web.get("/api/heat/trend?charId=4").json()
+        assert not result["rows"] and result["work"]["bgmId"] == 701
+        assert result["work"]["coverUrl"] == "/api/cover/7"
+
+
+def test_anilist_cover_sync(catalog, monkeypatch):
+    from backend.web import cover_store as covers
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(repo, "db_path", catalog)
+    primary = "https://s4.anilist.co/xl.jpg"
+    fallback = "https://lain.bgm.tv/8.jpg"
+    with open_v2(catalog) as con:
+        con.execute("UPDATE anime SET cover_url=? WHERE anime_id=8", (fallback,))
+        con.execute("INSERT INTO anime(anime_id,cover_url) VALUES(9,'https://lain.bgm.tv/no_icon_subject.png')")
+    monkeypatch.setattr(covers, "_anilist_urls", lambda ids: {99: primary})
+    download = Mock(return_value=("image/jpeg", b"jpeg", 400, 600))
+    monkeypatch.setattr(covers, "_download", download)
+    assert covers.sync_anilist("2026-07") == {"anilist": 1}
+    assert covers.sync_anilist() == {"anilist": 1, "fallback": 1, "missing": 1}
+    assert download.call_count == 2
+    with open_v2(catalog, readonly=True) as con:
+        assert tuple(con.execute("SELECT cover_url,mal_id FROM anime WHERE anime_id=7").fetchone()) == (primary, 99)
+        assert con.execute("SELECT cover_url FROM anime WHERE anime_id=8").fetchone()[0] == fallback
+    monkeypatch.setattr(covers, "_anilist_urls", lambda ids: {99: primary + "?v=2"})
+    download.side_effect = TimeoutError()
+    assert covers.sync_anilist(force=True) == {"retained": 2, "missing": 1}
+    assert download.call_count == 4
+    assert covers.get_asset(7)[1] == b"jpeg"
+    with open_v2(catalog, readonly=True) as con:
+        assert con.execute("SELECT cover_url FROM anime WHERE anime_id=7").fetchone()[0] == primary
+
+
+def test_anilist_cover_pages_and_retry(monkeypatch):
+    from backend.web import cover_store as covers
+    from unittest.mock import Mock
+
+    slow = Mock(status_code=429, headers={"Retry-After": "7"})
+    def page(items, more=False):
+        response = Mock(status_code=200)
+        response.json.return_value = {"data": {"Page": {"media": items, "pageInfo": {"hasNextPage": more}}}}
+        return response
+
+    post = Mock(side_effect=[slow, page([dict(idMal=1, popularity=2, coverImage={"extraLarge": "a"})], True),
+                             page([dict(idMal=1, popularity=10, coverImage={"extraLarge": "b"})]),
+                             page([dict(idMal=51, popularity=1, coverImage=None)])])
+    sleep = Mock()
+    monkeypatch.setattr(covers.requests, "post", post)
+    monkeypatch.setattr(covers.time, "sleep", sleep)
+    assert covers._anilist_urls(list(range(1, 52))) == {1: "b"}
+    variables = [call.kwargs["json"]["variables"] for call in post.call_args_list]
+    assert [len(v["ids"]) for v in variables] == [50, 50, 50, 1]
+    assert [v["page"] for v in variables] == [1, 1, 2, 1]
+    sleep.assert_any_call(7)

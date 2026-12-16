@@ -29,6 +29,7 @@ logs/
 
 # 原始数据库、运行态、归档与缓存：绝不公开
 data/*.db
+data/covers.db*
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm

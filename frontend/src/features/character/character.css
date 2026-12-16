@@ -1,0 +1,25 @@
+.character-sheet > section { height: 64dvh }
+.character-sheet header h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.character-sheet .sheet-body { flex: 1 }
+.character-intro, .character-tabs, .character-season, .character-profile { display: flex; align-items: center }
+.character-intro { gap: 16px; margin: 6px 0 14px }
+.character-intro .cover { width: 68px; border-radius: 12px; flex-shrink: 0 }
+.character-intro strong { display: block; margin-block: 6px 10px; overflow-wrap: anywhere }
+.character-intro > div > div { color: var(--color-muted); font-size: 12px }
+.character-intro b { font: 600 17px var(--font-mono); margin-right: 16px; color: var(--color-kizashi) }
+.character-chart { padding: 2px 14px 12px; background: var(--soft); border-radius: 18px; margin-bottom: 16px }
+.character-tabs strong { flex: 1; font-size: 14px }
+.character-tabs button { min-width: 48px; min-height: 44px; font-size: 13px; color: var(--color-muted) }
+.character-tabs button[aria-pressed=true] { color: var(--color-kizashi); font-weight: 650 }
+.character-tabs button:last-child[aria-pressed=true] { color: var(--color-aura) }
+.character-chart svg { width: 100%; display: block }
+.character-chart small { display: flex; justify-content: space-between; font-size: 11px }
+.character-videos { margin-block: 14px }
+.character-videos .evidence { margin: 5px 0; background: var(--soft) }
+.character-sheet .sheet-body > h3 { font-size: 14px; margin-top: 16px }
+.character-season { min-height: 56px; font-size: 14px; gap: 10px }
+.character-season b { color: var(--color-aura); font-family: var(--font-mono); min-width: 36px }
+.character-season span { flex: 1; min-width: 0 }
+.character-season small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.character-profile { min-height: 48px; margin-top: 12px; justify-content: center; gap: 8px;
+  background: var(--color-aura); color: var(--color-void); font-weight: 650; border-radius: 16px }

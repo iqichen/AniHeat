@@ -1,0 +1,50 @@
+.profile { padding: 0 var(--gutter); overflow-wrap: anywhere }
+.profile .aura { height: calc(490px + var(--head)) }
+.profile-actions, .profile-actions button, .profile-hero, .profile-stats, .export-button,
+.collection-title, .distribution-key, .platform, .history-row { display: flex; align-items: center }
+.profile-actions, .profile-stats, .collection-title, .distribution-key, .platform { justify-content: space-between }
+.profile-actions button { gap: 6px; font-size: 13px }
+.profile-actions [aria-pressed=true] { color: var(--color-aura) }
+.profile-hero { gap: 18px; margin: 16px 0 26px }
+.profile-hero .cover { width: 36%; border-radius: 17px; box-shadow: 0 12px 24px #0005 }
+.profile-hero h1 { font-size: clamp(21px, 6vw, 27px); letter-spacing: -.03em; line-height: 1.25; text-wrap: balance }
+.profile-hero small { display: block; margin: 5px 0; color: #d5d2df }
+.profile-hero p, .profile section > p { font-size: 13px; color: #d7d6e1; margin-top: 8px }
+.profile-stats { gap: 8px; align-items: start; padding: 0 1px }
+.profile-stats dt { font-size: 12px; color: #c8c7d1 }
+.profile-stats dd { font: 650 clamp(15px, 4.6vw, 21px)/1.6 var(--font-mono); letter-spacing: -.06em; white-space: nowrap }
+.profile-stats small { color: var(--color-aura); font-weight: 700 }
+.profile > section { margin-top: 30px }
+.profile h2 { margin: 5px 0 12px; letter-spacing: -.025em; font-size: 19px }
+.profile h3 { font-size: 13px; color: var(--color-muted); margin-top: 16px }
+.profile .forecast-block { padding: 16px 14px 2px; border-radius: 20px; background: radial-gradient(ellipse at top right,#79e8d10d,transparent 60%),var(--color-velvet) }
+.forecast-block > .model-label { display: flex; align-items: center; justify-content: space-between }
+.export-button { width: 100%; color: var(--color-kizashi); background: #79e8d110; border-radius: 13px; gap: 8px; justify-content: center; font-weight: 600 }
+.profile .evidence { margin: 12px 0 0; padding: 0; background: transparent }
+.profile .evidence h3 { display: none }
+.distribution { display: flex; height: 8px; border-radius: 10px; overflow: hidden; margin: 10px 0 }
+.distribution-key { font-size: 12px; margin-bottom: 16px; flex-wrap: wrap; gap: 5px }
+.distribution-key dd { font-weight: 600; margin-top: 3px }
+.platform { padding-block: 8px; color: var(--color-muted) }
+.platform b { text-align: right; max-width: 73%; overflow-wrap: anywhere; color: var(--color-ink); font: 600 15px var(--font-mono) }
+.credit-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px }
+.credit-tags span { font-size: 12px; padding: 5px 9px; border-radius: 10px; background: var(--soft) }
+.history-row { min-height: 58px; gap: 12px; padding-block: 8px }
+.history-row b { min-width: 34px; color: var(--color-aura); font: 600 14px var(--font-mono) }
+.history-row > div { flex: 1; min-width: 0 }
+.history-row small { display: block; margin-top: 3px }
+.history-row span { font: 600 14px var(--font-mono) }
+.history-row:active { background: var(--soft) }
+
+.export-container { position: fixed; left: -10000px; top: 0; pointer-events: none }
+.export-card {
+  width: 360px; padding: 22px; color: #f6f5fa; font: 14px/1.5 var(--font-sans);
+  background: radial-gradient(ellipse at top left, #3b3255, transparent 55%), linear-gradient(150deg,#191a23,#101118 58%,#123032);
+}
+.export-art { float: right; width: 68px; height: 102px; margin-left: 12px; border-radius: 11px; background-size: cover; background-position: center }
+.export-card h2 { font-size: 21px; margin: 12px 0 6px }
+.export-card .forecast-metrics, .export-card > p { clear: both; padding-top: 22px }
+.export-card .forecast-metrics dd { font-size: 16px }
+.export-card .curve-chart, .export-card .window-band, .export-card > small:last-child { display: block; margin-top: 18px }
+.export-card .window-band { display: flex }
+.export-card > small:last-child { clear: both; font-size: 11px }

@@ -25,7 +25,7 @@ from pathlib import Path
 
 from backend.lib import timeutil
 
-from kizashi.version import model_info
+from kizashi.version import MODEL_NAME, model_info
 from .build import ANIME_DB, SEQ_PATH, ENGINE_VERSION, MODEL_PATH
 from .build import rows_digest
 
@@ -150,31 +150,26 @@ def _prefer(db_value, model_value):
 
 def _public_item(it: dict, extra: dict) -> dict:
     """概率来自模型；名字、日期、宣布日、制作、评分来自库。库里空着才退回模型原值。"""
-    start = _prefer(extra.get("start_date"), it.get("start_date"))
+    start = it["start_date"]
     year = it.get("year")
     if extra.get("start_date"):
         try:
             year = int(str(extra["start_date"])[:4])
         except ValueError:
             pass
-    # 宣布日以库里训练表为准（曲线也是按它算的；库里改了日期不用等重算）
-    announce = extra.get("s2_announce_date")
-    announced = False
-    if announce:
-        try:
-            announced = datetime.date.fromisoformat(str(announce)[:10]) <= timeutil.today()
-        except ValueError:
-            announced = True
+    # 发布后保持日期和终态与该批次一致。
+    announce = it.get("announce_date")
+    announced = bool(it["announced"])
     return {
-        "bgm_id": extra.get("bgm_id"),
+        "bgm_id": it["bgm_id"],
         "name_cn": _prefer(extra.get("name_cn"), it.get("name_cn")),
         "name_jp": _prefer(extra.get("name_jp"), it.get("name_jp")),
         "year": year,
         "start_date": start,
-        "end_date": _prefer(extra.get("end_date"), it.get("end_date")),
+        "end_date": it["end_date"],
         "announced": announced,
         "announce_date": announce,
-        "completed": bool(extra.get("completed")) and not announced,   # 没宣布但已完结：不给概率
+        "completed": it["completed"],   # 没宣布但已完结：不给概率
         "seq_status": extra.get("status"),   # sequel/announced/unannounced/completed/excluded
         "studio": extra.get("studio"),
         "tags": extra.get("tags"),
@@ -184,7 +179,7 @@ def _public_item(it: dict, extra: dict) -> dict:
         "bgm_votes": extra.get("bgm_votes"),
         "source_type": extra.get("source_type"),
         "pixiv_illusts": extra.get("pixiv_illusts"),  # 所属 IP 的 Pixiv 作品数（按 IP 日文名搜）
-        "ban_status": (status := manual_lists.ban_status(extra.get("bgm_id"))),
+        "ban_status": (status := manual_lists.ban_status(it["bgm_id"])),
         "ban_label": ban_label(status),   # 页面文案，字在 config.BAN_LABEL_TAKEDOWN / BAN_LABEL_BLOCKED
     }
 
@@ -196,6 +191,9 @@ class CurveService:
     def __init__(self, model_path: str = MODEL_PATH) -> None:
         self.model_path = model_path
         self.mu = threading.Lock()
+        self._check_lock = threading.Lock()
+        self._extras = {}
+        self.publication = None
         self.result: dict | None = None
         self.by_id: dict[int, int] = {}
         self.list_body: bytes = b""
@@ -224,7 +222,22 @@ class CurveService:
                 print(f"[续作曲线] 检查失败：{type(exc).__name__}: {exc}", flush=True)
             time.sleep(CHECK_SEC)
 
-    def check(self) -> None:
+    def check(self, *, force=False):
+        with self._check_lock:
+            if force:
+                self._stamp = None
+            try:
+                self._check(force)
+            except Exception as exc:
+                self._stamp = None
+                with self.mu:
+                    self.error = str(exc)
+                raise
+            if force and self.error:
+                raise RuntimeError(self.error)
+            return self.publication
+
+    def _check(self, force):
         today = timeutil.today()
         db_mtime = _db_stamp(ANIME_DB)
         # 模型指纹：时间曲线 shape.pkl + 续作模型，换任一个都重算；文件变了才重读
@@ -242,7 +255,7 @@ class CurveService:
         key = f"{self._digest[0]}_{today.isoformat()}_{self._model_sha}_{ENGINE_VERSION}"
         self._stamp = stamp
         if key == self.key and self.result is not None:
-            self._publish(self.result, key)   # 库改了名字/日期/宣布日：不重算曲线，只刷新列表
+            self._publish(self.result, key, persist=force)   # 库改了名字/日期/宣布日：不重算曲线，只刷新列表
             return
         path = os.path.join(CACHE_DIR, f"curve_{key}.pkl")
         if os.path.isfile(path) and self._load(path, key):
@@ -291,9 +304,11 @@ class CurveService:
         self._publish(result, key)
         return True
 
-    def _publish(self, result: dict, key: str) -> None:
+    def _publish(self, result: dict, key: str, *, persist=True) -> None:
         """按库里最新的名字/日期/宣布日拼列表。库改了但曲线不用重算时也走这里刷新。"""
         by_bgm = _load_by_bgm()
+        if len(result["items"]) != len(result["series"]):
+            raise ValueError("不完整的曲线批次")
         items = []
         index = {}
         for i, (it, p) in enumerate(zip(result["items"], result["series"])):
@@ -314,6 +329,11 @@ class CurveService:
                            "count": len(items), "total": len(items), "items": items},
                           ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         with self.mu:
+            if persist:
+                from backend.heat_index.repository import HeatIndexRepository
+                from backend.web.windows import sync_curve_snapshots
+                self.publication = sync_curve_snapshots(HeatIndexRepository(db_path=ANIME_DB), result, key)
+            self._extras = by_bgm
             self.result = result
             self.by_id = index
             self.list_body = body
@@ -349,6 +369,7 @@ class CurveService:
         """详情 JSON。同一部番在曲线重算前只拼一次。"""
         bgm_id = int(bgm_id)
         with self.mu:
+            generation = self.key
             hit = self.detail_body_cache.get(bgm_id)
         if hit is not None:
             return hit
@@ -357,20 +378,21 @@ class CurveService:
             return None
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         with self.mu:
-            if self.result is not None and bgm_id in self.by_id:
+            if self.key == generation and self.result is not None and bgm_id in self.by_id:
                 self.detail_body_cache[bgm_id] = body
         return body
 
     def detail_payload(self, bgm_id: int) -> dict | None:
         with self.mu:
             result = self.result
+            extras, generation = self._extras, self.key
             i = self.by_id.get(int(bgm_id)) if result is not None else None
         if i is None or result is None:
             return None
         it = result["items"][i]
         p = result["series"][i]
         days = _detail_days(it, len(p))
-        extra = _load_by_bgm().get(int(it["bgm_id"]), dict(_EXTRA_EMPTY))
+        extra = extras.get(int(it["bgm_id"]), dict(_EXTRA_EMPTY))
         out = _public_item(it, extra)
         # 模型的第几天按模型自己的开播日算；页面按库里的开播日标日期。两边差几天时整体平移，
         # 宣布日、完结日按库里的日期重算，免得圆环和曲线上的宣布日差一天。
@@ -384,9 +406,12 @@ class CurveService:
                    announce_day=(ann_day if ann_day is not None else moved(it.get("announce_day")))
                    if out.get("announced") else None,
                    rank=it.get("rank"))
-        out.update(status="ok", today=result["today"], total=result.get("ranked", len(self.by_id)),
-                   p_start=_r(it["p_start"]), p_total=_r(it["p_total"]),
-                   p_remain=None if it["p_remain"] is None or out.get("announced") else _r(it["p_remain"]),
+        if not out["completed"] and not out["announced"]:
+            out.update(it["forecast"])
+        out.update(status="ok", as_of=result["today"], model_version=MODEL_NAME, generation_id=generation,
+                   prediction_source=it["prediction_source"], today=result["today"], total=result.get("ranked", len(self.by_id)),
+                   p_start=_r(it["p_start"]), p_total=it["p_total"],
+                   p_remain=None if out["announced"] else it["p_remain"],
                    daily=len(days) == len(p),
                    series={"day": [d for d, _ in points], "p": [v for _, v in points]})
         if out.get("completed"):

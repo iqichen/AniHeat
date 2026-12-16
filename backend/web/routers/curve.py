@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query
 from kizashi.version import model_info
 from kizashi.inference.service import service
 
+from ..cover_store import localize
 from ..shared import ApiResponse, database, fail, record, repo
 
 router = APIRouter(prefix="/api/curve")
@@ -25,6 +26,8 @@ def ranked(status, sort, year, q, limit, offset):
     if status != "all":
         where.append("c.status=?")
         args.append(status)
+    if status == "pending":
+        where.append("c.prediction_source IS NOT 'prior_only'")
     if q:
         where.append("""(instr(lower(a.name_cn),lower(?)) OR instr(lower(a.name_jp),lower(?))
                       OR CAST(a.bgm_id AS TEXT)=?)""")
@@ -41,13 +44,13 @@ def ranked(status, sort, year, q, limit, offset):
                    a.start_date, a.end_date, NULLIF(trim(a.cover_url),'') AS cover_url
             {source} ORDER BY c.{_SORTS[sort]} DESC, a.bgm_id, c.anime_id LIMIT ? OFFSET ?
         """, [*args, limit, offset])
-        result["items"] = [record(r) for r in rows]
+        result["items"] = localize([record(r) for r in rows])
     return result
 
 
 @router.get("/list")
 def curve_list(status: Literal["pending", "announced", "completed", "all"] = "pending",
-               sort: Literal["pRemain", "pTotal", "pNext90"] = "pRemain",
+               sort: Literal["pRemain", "pTotal", "pNext90", "pNext30"] = "pRemain",
                year: str = "", q: str = "", limit: int = Query(100, ge=1, le=500),
                offset: int = Query(0, ge=0, le=2**31-1)):
     if year and (len(year) != 4 or not year.isdecimal()):
@@ -67,8 +70,8 @@ def windows(limit: int = Query(30, ge=1, le=500)):
             """, [r["anime_id"] for r in rows])}
         for row in rows:
             row.update(titles.get(row["anime_id"], {"cover_url": None}))
-    meta = repo.get_latest_curve_meta()
-    return dict(items=[record(r) for r in rows], asOf=meta[0] if meta else None, model=model_info())
+    meta = (rows[0]["as_of"], rows[0]["model_version"]) if rows else repo.get_latest_curve_meta()
+    return dict(items=localize([record(r) for r in rows]), asOf=meta[0] if meta else None, model=model_info())
 
 
 @router.get("/model")

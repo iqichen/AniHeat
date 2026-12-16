@@ -1,0 +1,18 @@
+.discover { padding: 14px var(--gutter) 0; background: radial-gradient(ellipse 360px 260px at 4% 0%,#b9a5ff0f, transparent) }
+.discover section { margin-top: 24px }
+.discover h2, .shelf-title, .shelf-undo { display: flex; align-items: center; gap: 9px }
+.discover h2 { min-height: 44px }
+.discover h2 small { font-weight: 500 }
+.shelf-title, .shelf-undo { justify-content: space-between }
+.shelf-title svg { color: var(--color-aura) }
+.shelf-title > button { color: var(--color-muted); font-size: 13px; text-align: right }
+.shelf p, .archive p, .shelf-undo { font-size: 13px; color: var(--color-muted); padding: 4px 0 }
+.shelf-undo button { color: var(--color-kizashi) }
+.shelf-track { display: flex; overflow-x: auto; gap: 12px; margin-inline: calc(-1 * var(--gutter)); padding: 6px var(--gutter); scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); scrollbar-width: none }
+.shelf-item { min-width: 0; flex: 0 0 clamp(94px, 27vw, 118px); position: relative; scroll-snap-align: start }
+.shelf-item a { display: block }
+.shelf-item .cover { width: 100%; border-radius: 13px }
+.shelf-item strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; margin-top: 8px }
+.shelf-item button { display: grid; place-items: center; position: absolute; right: 0; top: 0 }
+.shelf-item button svg { width: 26px; height: 26px; padding: 5px; background: #08090ebd; border-radius: 50%; backdrop-filter: blur(12px) }
+.archive .season-picker { margin-top: 6px }

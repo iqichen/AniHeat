@@ -61,6 +61,9 @@ def record(row):
                 item[field] = json.loads(item[field])
             except ValueError:
                 item[field] = [item[field]] if item[field] else []
+    if item.get("status") == "completed" and "p_total" in item:
+        item.update(p_total=None, p_remain=None, p_next_30=None, p_next_90=None,
+                    window_prob=None, window_start=None, window_end=None)
     if item.get("announced") is not None:
         item["announced"] = bool(item["announced"])
     return item

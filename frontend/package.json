@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 8080",
-    "build": "node scripts/subsetFont.mjs && tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build",
     "font": "node scripts/subsetFont.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 8081"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
     "html-to-image": "^1.11.13",
+    "lucide-react": "^1.92.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

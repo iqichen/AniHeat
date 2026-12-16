@@ -27,11 +27,18 @@ def client(tmp_path_factory):
         with TestClient(create_app(enable_background=False)) as connection:
             board = repo.get_board("2026-10")
             item = next(r for r in board["rows"] if r["bgm_id"] and r["ip_id"])
+            others = [r for r in board["rows"] if r["bgm_id"] and r["bgm_id"] != item["bgm_id"]]
+            other, completed = others[:2]
             repo.upsert_curve_snapshots("2099-01-01", "test", [
                 dict(bgm_id=item["bgm_id"], ip_id=item["ip_id"], status="pending",
                      announced=0, p_total=0.8, p_remain=0.7, p_next_30=0.1,
                      p_next_90=0.3, window_prob=0.2, window_start="2099-02-01",
-                     window_end="2099-03-02")
+                     window_end="2099-03-02"),
+                dict(bgm_id=other["bgm_id"], ip_id=other["ip_id"], status="pending",
+                     announced=0, p_total=0.6, p_remain=0.5, p_next_30=0.15,
+                     window_prob=0.18, window_start="2099-02-02", window_end="2099-03-03"),
+                dict(bgm_id=completed["bgm_id"], status="completed", announced=0,
+                     p_total=0.9, window_prob=0.9, window_start="2099-02-02", window_end="2099-03-03")
             ])
             yield connection
 
@@ -42,28 +49,185 @@ def get(client, path, **kwargs):
     return response.json()
 
 
-def test_overview(client):
-    data = get(client, "/api/overview")
+def test_metadata(client):
+    data = get(client, "/api/meta")
     seasons = get(client, "/api/heat/seasons")
     assert len(seasons["seasons"]) >= 44
-    assert data["season"] == seasons["seasons"][0]["season"]
     assert seasons["currentSeason"] in seasons["openSeasons"]
     assert data["stats"]["seasonCount"] == len(seasons["seasons"])
     assert data["stats"]["animeCount"] > 0 and data["stats"]["characterCount"] > 0
-    assert data["heatTop"]["anime"] and len(data["heatTop"]["male"]) <= 6
-    assert data["quote"]["text"] and data["modelVersion"]
-    assert "highHigh" in data["quadrants"]
-    assert data["goldenWindows"][0]["pNext30"] == 0.1
-    assert data["sequelTop"][0]["pRemain"] == 0.7
+    assert data["modelVersion"] == "test" and data["asOf"] == "2099-01-01"
+    assert client.post("/api/event", json={"kind": "unknown"}).status_code == 400
 
 
 @pytest.mark.parametrize("kind", ["anime", "male", "female"])
 def test_board(client, kind):
     board = get(client, "/api/heat/board", params=dict(season="2026-10", type=kind))
-    assert board["hasPoster"] and board["posterUrl"].startswith("/api/poster?")
     row = board["rows"][0]
     assert {"seasonPct", "historyPct", "pRemain", "pTotal", "announced", "banLabel"} <= row.keys()
     assert 0 <= row["historyPct"] <= 1
+
+
+def test_stage(client):
+    default = get(client, "/api/aura/stage")
+    assert default["season"] == default["seasons"][0]
+    assert get(client, "/api/aura/stage?season=2016-01")["season"] == "2016-01"
+    assert default["seasons"] == sorted(default["seasons"], reverse=True)
+    assert default["sourceNote"] == "基于 B 站投稿视频热度统计"
+    assert default["asOf"] == "2099-01-01" and default["modelVersion"] == "test"
+    data = get(client, "/api/aura/stage?season=2026-10")
+    assert data["season"] == "2026-10"
+    common = {"bgmId", "ipId", "coverUrl", "rank", "rankDelta", "score", "scoreChangePct",
+              "seasonPct", "historyPct", "videoCount", "upCount", "topVideos"}
+    for kind in ("anime", "male", "female"):
+        board = get(client, "/api/heat/board", params={"season": data["season"], "type": kind})
+        for key in ("boardId", "capturedAt"):
+            assert data[key] == board[key]
+        rows = data["top15"][kind]
+        assert data["counts"][kind] == len(board["rows"])
+        assert len(rows) == min(15, data["counts"][kind])
+        fields = ({"animeId", "titleRaw", "nameCn", "flags", "banLabel", "curve",
+                   "forecastState", "predictionSource", "airingStatus"}
+                  if kind == "anime" else {"charId", "charRaw", "animeRaw"})
+        for row, full in zip(rows, board["rows"]):
+            assert common | fields <= row.keys()
+            for field in common - {"topVideos"}:
+                assert row[field] == full[field]
+            assert row["topVideos"] == full["topVideos"][:3]
+            assert row["ipId"] is None or isinstance(row["ipId"], str)
+    curve = next(r["curve"] for r in data["top15"]["anime"] if r["curve"] and r["curve"]["pRemain"] == 0.7)
+    assert curve["announced"] is False and curve["pNext30"] == 0.1
+    assert {"status", "pTotal", "pNext90", "windowProb", "windowStart", "windowEnd", "announceDate"} <= curve.keys()
+    assert client.get("/api/aura/stage?season=bad").status_code == 400
+    assert client.get("/api/aura/stage?season=1900-01").status_code == 404
+
+
+@pytest.mark.parametrize("limit", [0, 16])
+def test_stage_invalid_limit(limit):
+    with pytest.raises(ValueError):
+        repo.get_stage(limit=limit)
+
+
+def test_stage_bounded_query(client, monkeypatch):
+    expected = repo.get_boards("2026-10")
+    monkeypatch.setattr(repo, "get_boards", Mock(side_effect=AssertionError("unexpected full board")))
+    monkeypatch.setattr(repo, "list_seasons", Mock(side_effect=AssertionError("unexpected season counts")))
+    stage = repo.get_stage("2026-10", limit=3)
+    assert stage["board_id"] == expected["board_id"]
+    for kind in ("anime", "male", "female"):
+        assert stage["counts"][kind] == len(expected[kind])
+        assert len(stage[kind]) == min(len(expected[kind]), 3)
+        for entry, full in zip(stage[kind], expected[kind]):
+            assert entry["entity_id"] == full["entity_id"]
+            assert entry["historyPct"] == full["historyPct"]
+            assert entry["top_videos"] == full["top_videos"][:3]
+    assert get(client, "/api/aura/stage?season=2026-10")["counts"] == stage["counts"]
+
+
+def test_stage_percentile_cache(tmp_path):
+    from backend.db_v2.v2_schema import init_v2_db, open_v2
+    from backend.heat_index.repository import HeatIndexRepository
+
+    path = tmp_path / "anime.db"
+    init_v2_db(path)
+    index = HeatIndexRepository(path)
+
+    def publish(rid, season, scores):
+        with open_v2(path) as con:
+            con.execute("UPDATE ranking_run SET is_current=0 WHERE season=?", (season,))
+            con.execute("""
+                INSERT INTO ranking_run(run_id,season,period_type,period_key,as_of,half_days,algorithm_version,created_at)
+                VALUES (?,?,'seasonal',?,'2026-12-15',7,'test','2026-12-15')
+            """, (rid, season, season))
+            con.executemany("""
+                INSERT INTO ranking_entry(run_id,entity_type,entity_id,title,rank,score,season_pct)
+                VALUES (?,'anime',?,'test',?,?,0)
+            """, [(rid, str(i), i, value) for i, value in enumerate(scores, 1)])
+
+    publish(1, "2026-10", [50])
+    assert index.get_stage()["anime"][0]["historyPct"] == 1
+    publish(2, "2026-07", [50, 20])
+    assert index.get_stage()["anime"][0]["historyPct"] == .75
+    publish(3, "2026-07", [90, 80])
+    stage = index.get_stage()
+    assert stage["anime"][0]["historyPct"] == 0
+    assert stage["counts"] == {"anime": 1, "male": 0, "female": 0}
+
+
+def test_cast_aliases_batched(tmp_path):
+    from backend.db_v2.v2_schema import init_v2_db, open_v2
+    from backend.web.routers.anime import cast
+
+    path = tmp_path / "anime.db"
+    init_v2_db(path)
+    with open_v2(path) as con:
+        con.execute("INSERT INTO anime(anime_id) VALUES (1)")
+        con.executemany("INSERT INTO character(char_id,name_cn) VALUES (?,?)",
+                        [(i, f"角色{i}") for i in range(1, 41)])
+        con.executemany("INSERT INTO appearance(anime_id,char_id) VALUES (1,?)", [(i,) for i in range(1, 41)])
+        con.executemany("""
+            INSERT INTO alias(entity_type,entity_id,term,term_norm,origin,verdict)
+            VALUES ('char',?,?,?,'manual',?)
+        """, [("1", "甲", "a", "allow"), ("2", "乙", "b", "allow"),
+              ("1", "屏蔽", "c", "allow"), ("1", "屏蔽", "c", "deny"), ("1", "丁", "d", "allow")])
+        trace = []
+        con.set_trace_callback(trace.append)
+        people = cast(con, 1)
+        con.set_trace_callback(None)
+        assert len(people) == 40
+        assert [r["aliases"] for r in people[:3]] == [["甲", "丁"], ["乙"], []]
+        assert len([sql for sql in trace if sql.lstrip().upper().startswith("SELECT")]) == 2
+
+
+def test_snapshot_batch_lookup_and_index(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from backend.db_v2.v2_schema import init_v2_db, open_v2
+    from backend.heat_index import repository
+
+    path = tmp_path / "anime.db"
+    init_v2_db(path)
+    with open_v2(path) as con:
+        con.executemany("INSERT INTO anime(bgm_id) VALUES (?)", [(i,) for i in range(1, 21)])
+        columns = [(r["name"], r["desc"]) for r in con.execute("PRAGMA index_xinfo(ix_curve_next30)") if r["key"]]
+        assert columns == [("as_of", 0), ("model_version", 0), ("status", 0), ("p_next_30", 1), ("anime_id", 0)]
+    trace = []
+
+    @contextmanager
+    def traced(db_path):
+        with open_v2(db_path) as con:
+            con.set_trace_callback(trace.append)
+            yield con
+
+    monkeypatch.setattr(repository, "open_v2", traced)
+    index = repository.HeatIndexRepository(path)
+    rows = [dict(bgm_id=i, p_total=.5, announced=0, status="pending") for i in range(1, 21)]
+    assert index.upsert_curve_snapshots("2026-12-15", "test", rows, replace_batch=True) == 20
+    assert len([sql for sql in trace if sql.lstrip().upper().startswith("SELECT")]) == 1
+
+
+def test_profile_series(client, monkeypatch):
+    from backend.web.routers.anime import service
+
+    rows = get(client, "/api/heat/board?season=2026-10")["rows"]
+    row = next(r for r in rows if r["bgmId"])
+    points = {"day": [0, 10], "p": [0.4, 0.7]}
+    monkeypatch.setattr(service, "detail_payload", lambda _: dict(
+        series=points, start_date="2026-10-01", today_day=70, end_day=80, announce_day=0))
+    path = f"/api/anime/{row['bgmId']}"
+    data = get(client, path + "?include=series")
+    assert data["series"] == dict(points, todayDay=70, endDay=80, announceDay=0, startDate="2026-10-01")
+    season = data["heatHistory"][-1]["season"]
+    board = get(client, "/api/heat/board", params={"season": season})
+    latest = next(r for r in board["rows"] if r["animeId"] == row["animeId"])
+    assert data["topVideos"] == latest["topVideos"]
+    assert get(client, path)["series"] is None
+
+
+def test_next30(client):
+    rows = get(client, "/api/curve/list?sort=pNext30")["items"]
+    assert [r["pNext30"] for r in rows] == [0.15, 0.1]
+    assert rows[0]["windowProb"] == 0.18
+    assert client.get("/api/curve/list?sort=invalid").status_code == 422
 
 
 def test_profile_and_search(client):
@@ -82,11 +246,12 @@ def test_profile_and_search(client):
 
 def test_curve(client):
     windows = get(client, "/api/curve/windows?limit=5")["items"]
-    assert len(windows) == 1
+    assert [w["windowProb"] for w in windows] == [0.2, 0.18]
+    assert [w["status"] for w in windows] == ["pending", "pending"]
     assert {"nameCn", "studio", "endDate"} <= windows[0].keys()
     assert all(not w["announced"] and 0 <= w["windowProb"] <= 1 for w in windows)
     data = get(client, "/api/curve/list?status=pending&sort=pNext90&year=&limit=3")
-    assert len(data["items"]) == data["total"] == 1
+    assert len(data["items"]) == data["total"] == 2
     assert data["model"] == get(client, "/api/curve/model")
     assert all(row["status"] == "pending" for row in data["items"])
 
@@ -104,44 +269,6 @@ def test_conditional_window_includes_last_day():
     assert row["window_prob"] == pytest.approx(0.3 * 0.8 / 0.6)
     assert (date.fromisoformat(row["window_start"]) - today).days == 336
     assert (date.fromisoformat(row["window_end"]) - today).days == 365
-
-
-def test_media(client):
-    quotes = get(client, "/api/quotes")
-    assert quotes and {"text", "char", "work", "lines"} <= quotes[0].keys()
-    tracks = get(client, "/api/music")["tracks"]
-    if tracks:
-        url = tracks[0]["url"]
-        part = client.get(url, headers={"Range": "bytes=0-0"})
-        assert part.status_code == 206 and len(part.content) == 1
-        assert part.headers["content-range"].startswith("bytes 0-0/")
-        assert client.get(url, headers={"Range": "bytes=-0"}).status_code == 416
-
-
-def test_cold_poster(client, monkeypatch):
-    from backend.server import boards
-    from PIL import Image
-
-    board = repo.get_boards("2026-10")
-    draw = Mock(return_value=Image.new("RGB", (2, 2)))
-    monkeypatch.setattr(boards.poster, "draw_dashboard", draw)
-    boards._render.cache_clear()
-    for season in ("2026-10", "2026年10月"):
-        response = client.get("/api/poster", params={"season": season})
-        assert response.status_code == 200 and response.content.startswith(bytes.fromhex("89504e47"))
-        assert response.headers["content-type"] == "image/png"
-    draw.assert_called_once()
-    for group, rows in zip(("anime", "male", "female"), draw.call_args.args[:3]):
-        first = board[group][0]
-        assert rows[0][1]["score"] == int(first["score"])
-        if group != "anime":
-            assert rows[0][1]["anime"] == first["anime_raw"]
-    monkeypatch.setattr(repo, "get_boards", lambda key: dict(board, run_id=board["run_id"] + 1))
-    assert client.get("/api/poster?season=2026-10").status_code == 200
-    assert draw.call_count == 2
-    monkeypatch.setattr(repo, "get_boards", lambda key: None)
-    assert client.get("/api/poster?season=2026-10").status_code == 404
-    boards._render.cache_clear()
 
 
 @pytest.mark.parametrize("url", ["/api/talk/posts", "/api/nope", "/api/talk/me"])
@@ -212,3 +339,108 @@ def test_admin_default_deep_count(client, monkeypatch):
                            headers={"Authorization": "Bearer test-token"})
     assert response.status_code == 202
     submit.assert_called_once_with("2026-10", period_type="seasonal", deep_count=20)
+
+
+def test_admin_run_contract(client, monkeypatch):
+    monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
+    submit = Mock(return_value={"jobId": "demo", "status": "queued"})
+    monkeypatch.setattr(client.app.state, "heat_scheduler", SimpleNamespace(submit_board=submit), raising=False)
+    headers = {"Authorization": "Bearer test-token"}
+    payload = {"season": "2026-10", "period": "weekly", "deepCount": 0}
+    assert client.post("/api/admin/jobs", json=payload, headers=headers).status_code == 202
+    for bad in (dict(items=[]), dict(deepCount=-1), dict(deepCount=True)):
+        assert client.post("/api/admin/jobs", json={**payload, **bad}, headers=headers).status_code == 400
+    submit.assert_called_once_with("2026-10", period_type="weekly", deep_count=0)
+
+
+def test_cover_store(client, monkeypatch):
+    from backend.web import cover_store
+
+    with database(repo.db_path) as con:
+        aid, miss = [r[0] for r in con.execute(
+            "SELECT anime_id FROM anime WHERE trim(cover_url)<>'' ORDER BY anime_id LIMIT 2")]
+    from io import BytesIO
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (40, 60)).save(buffer, format="PNG")
+    image = buffer.getvalue()
+    fetch = Mock(return_value=("image/png", image, 40, 60))
+    monkeypatch.setattr(cover_store, "_download", fetch)
+    path = f"/api/cover/{aid}"
+    first = client.get(path)
+    assert first.status_code == 200 and first.content == image
+    assert first.headers["cache-control"] == "public, max-age=86400"
+    assert first.headers["content-type"] == "image/png"
+    assert client.get(path).content == image
+    cached = client.get(path, headers={"If-None-Match": first.headers["etag"]})
+    assert cached.status_code == 304 and not cached.content
+    assert fetch.call_count == 1
+    assert cover_store.localize([dict(anime_id=aid, cover_url=None)])[0]["cover_url"] == path
+    fetch.side_effect = TimeoutError()
+    for _ in range(2):
+        assert client.get(f"/api/cover/{miss}").status_code == 404
+    assert client.get("/api/cover/9223372036854775807").status_code == 404
+    assert fetch.call_count == 2
+    with database(cover_store.store_path()) as con:
+        assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert con.execute("SELECT width FROM cover_asset WHERE anime_id=?", (aid,)).fetchone()[0] == 40
+
+
+@pytest.mark.parametrize("url", ["http://lain.bgm.tv/a", "https://s4.anilist.co.example.org/x",
+                                  "https://s4.anilist.co@localhost/x", "https://api.bgm.tv:81/"])
+def test_cover_rejects_untrusted_source(url):
+    from backend.web.cover_store import _download
+
+    with pytest.raises(ValueError):
+        _download(url)
+
+
+def test_forecast_context():
+    from backend.web.routers.anime import forecast_context
+
+    meta = dict(bgm_id=1, mal_id=2, start_date="2026-10-01", airing_status="RELEASING")
+    assert forecast_context(meta, None)["forecast_state"] == "airing_no_end_date"
+    assert forecast_context({}, None)["forecast_state"] == "missing_metadata"
+    assert forecast_context(meta, dict(status="completed"))["forecast_state"] == "completed"
+    assert forecast_context(meta, dict(status="announced"))["forecast_state"] == "announced"
+    for source, state in (("model", "ready"), ("prior_only", "prior_only")):
+        curve = dict(status="pending", prediction_source=source, p_remain=0.0)
+        assert forecast_context(meta, curve)["forecast_state"] == state
+
+
+def test_atomic_curve_publication(tmp_path, monkeypatch):
+    from backend.db_v2.v2_schema import init_v2_db, open_v2
+    from backend.heat_index.repository import HeatIndexRepository
+    from kizashi.inference import service as runtime
+
+    path = tmp_path / "anime.db"
+    init_v2_db(path)
+    with open_v2(path) as con:
+        con.execute("INSERT INTO anime(anime_id,bgm_id) VALUES (1,101),(2,102)")
+    monkeypatch.setattr(runtime, "ANIME_DB", path)
+    monkeypatch.setattr(runtime, "_load_by_bgm", lambda: {})
+    service = runtime.CurveService()
+    index = HeatIndexRepository(db_path=path)
+    item = dict(bgm_id=101, completed=False, announced=False, announce_date=None, p_total=.8,
+                p_start=.8, p_remain=.6, today_day=1, start_date="2026-01-01", end_date="2026-01-02",
+                prediction_source="model", forecast=dict(p_remain=.6, p_next_30=.2, p_next_90=.3,
+                window_prob=.25, window_start="2026-02-01", window_end="2026-03-02"))
+    done = dict(item, bgm_id=102, completed=True, p_remain=None)
+    result = dict(today="2026-01-02", items=[item, done], series=[[.8, .6], [.8, .6]])
+    service._publish(result, "first")
+    snapshot = index.get_curve_snapshot(101)
+    detail = service.detail_payload(101)
+    for key in ("generation_id", "as_of", "model_version", "prediction_source", "p_remain"):
+        assert snapshot[key] == detail[key]
+    assert snapshot["p_next_30"] == .2
+    finished = index.get_curve_snapshot(102)
+    assert finished["status"] == "completed" and service.detail_payload(102)["series"]["day"] == []
+    assert all(finished[k] is None for k in ("p_remain", "p_next_30", "p_next_90", "window_prob",
+                                             "window_start", "window_end"))
+    broken = dict(result, items=[item, dict(done, bgm_id=999)])
+    with pytest.raises(KeyError):
+        service._publish(broken, "failed")
+    assert service.key == index.get_curve_snapshot(101)["generation_id"] == "first"
+    service._publish(dict(result, items=[item], series=[[.8, .6]]), "second")
+    assert index.get_curve_snapshot(102) is None and service.detail_payload(102) is None

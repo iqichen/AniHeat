@@ -171,9 +171,10 @@ CREATE TABLE IF NOT EXISTS curve_snapshot (
     anime_id INTEGER NOT NULL REFERENCES anime(anime_id), ip_id TEXT REFERENCES ip(ip_id),
     p_total REAL NOT NULL, p_remain REAL, p_next_30 REAL, p_next_90 REAL,
     window_start TEXT, window_end TEXT, window_prob REAL, announced INTEGER NOT NULL,
-    announce_date TEXT, status TEXT, PRIMARY KEY(as_of, model_version, anime_id)
+    announce_date TEXT, status TEXT, prediction_source TEXT, generation_id TEXT, PRIMARY KEY(as_of, model_version, anime_id)
 );
 CREATE INDEX IF NOT EXISTS ix_curve_anime ON curve_snapshot(anime_id, as_of);
+CREATE INDEX IF NOT EXISTS ix_curve_next30 ON curve_snapshot(as_of, model_version, status, p_next_30 DESC, anime_id);
 CREATE INDEX IF NOT EXISTS ix_curve_window ON curve_snapshot(as_of, model_version, announced, window_prob DESC);
 """
 
@@ -196,6 +197,10 @@ def init_v2_db(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open_v2(path) as db:
         db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+        existing = {r[1] for r in db.execute("PRAGMA table_info(curve_snapshot)")}
+        for name in ("prediction_source", "generation_id"):
+            if name not in existing:
+                db.execute(f"ALTER TABLE curve_snapshot ADD COLUMN {name} TEXT")
         db.execute("INSERT OR IGNORE INTO schema_meta VALUES ('schema_version', ?)",
                    (str(SCHEMA_VERSION),))
         version = db.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]

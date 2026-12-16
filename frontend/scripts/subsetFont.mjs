@@ -1,5 +1,5 @@
 // 台词字体：读 data/quotes.json 里全部台词用字，从完整霞鹜臻楷（scripts/fonts/LXGWZhenKaiGB-Regular.ttf）裁出
-// src/assets/ZhenKai-quotes.woff2。需要 fonttools + brotli（pip install fonttools brotli）。
+// cache/fonts/ZhenKai-quotes.woff2。需要 fonttools + brotli（pip install fonttools brotli）。
 // 没装时只警告、保留现有字体文件，不挡构建。
 import { execFileSync } from "node:child_process";
 import { python, root } from "./pyenv.mjs";
@@ -16,7 +16,8 @@ chars |= set(chr(c) for c in range(0x20, 0x7f))           # ASCII
 chars |= set("，。！？、；：…—～·「」『』“”‘’（）《》【】")   # 常用中文标点
 text = "".join(sorted(chars))
 src = "frontend/scripts/fonts/LXGWZhenKaiGB-Regular.ttf"
-out = "frontend/src/assets/ZhenKai-quotes.woff2"
+out = "cache/fonts/ZhenKai-quotes.woff2"
+os.makedirs(os.path.dirname(out), exist_ok=True)
 opts = subset.Options(); opts.flavor = "woff2"; opts.layout_features = ["*"]; opts.name_IDs = ["*"]
 font = subset.load_font(src, opts); s = subset.Subsetter(opts); s.populate(text=text); s.subset(font)
 subset.save_font(font, out + ".tmp", opts); os.replace(out + ".tmp", out)
