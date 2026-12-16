@@ -68,6 +68,30 @@ def test_board(client, kind):
     assert 0 <= row["historyPct"] <= 1
 
 
+def test_heat_hall(client):
+    data = get(client, "/api/heat/hall")
+    champions, hall = data["champions"], data["hall"]
+    seasons = get(client, "/api/heat/seasons")["seasons"]
+    assert [(c["season"], c["animeCount"]) for c in champions] == [
+        (s["season"], s["animeCount"]) for s in seasons if s["animeCount"]
+    ]
+    first = champions[0]
+    board = get(client, "/api/heat/board", params={"season": first["season"]})
+    assert first["animeId"] == board["rows"][0]["animeId"]
+    assert len(hall) == len({item["animeId"] for item in hall}) == 50
+    with database(repo.db_path) as con:
+        scores = con.execute("""
+            SELECT max(e.score) FROM ranking_run r JOIN ranking_entry e USING(run_id)
+            WHERE r.period_type='seasonal' AND r.is_current=1 AND r.status<>'draft'
+              AND e.entity_type='anime' AND e.anime_id IS NOT NULL
+            GROUP BY e.anime_id ORDER BY max(e.score) DESC LIMIT 50
+        """)
+        assert [item["score"] for item in hall] == [row[0] for row in scores]
+    for item in champions + hall:
+        assert {"nameCn", "titleRaw", "bgmId", "season", "score", "coverUrl"} <= item.keys()
+        assert not item["coverUrl"] or item["coverUrl"].startswith("/api/cover/")
+
+
 def test_stage(client):
     default = get(client, "/api/aura/stage")
     assert default["season"] == default["seasons"][0]

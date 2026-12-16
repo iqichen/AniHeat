@@ -44,13 +44,8 @@ function seasonLabel(row: CurveRow, fallback = "") {
   return fallback ? formatSeason(fallback) : ""
 }
 
-function openExplorer(season?: string) {
-  const params = new URLSearchParams({ explore: "1" })
-  if (season) {
-    params.set("quarter", season)
-    params.set("status", "all")
-    params.set("sort", "pTotal")
-  }
+function openExplorer(filters?: { quarter?: string; status: Status; sort: Sort }) {
+  const params = new URLSearchParams({ explore: "1", ...filters })
   history.pushState({ sequelExplorer: true }, "", "#/sequel?" + params)
   window.dispatchEvent(new Event("hashchange"))
 }
@@ -161,10 +156,34 @@ function SeasonCards({ season, onEmpty }: { season: string; onEmpty?: () => void
         </a>
         <ProbabilityPill entry={row} metric="pTotal" />
       </article>)}</div>
-    {total > 12 && <button className="forecast-more" onClick={() => openExplorer(season)}>
+    {total > 12 && <button className="forecast-more"
+      onClick={() => openExplorer({ quarter: season, status: "all", sort: "pTotal" })}>
       查看该季全部 {total} 部 <ChevronRight size={15} />
     </button>}
   </>}</Results>
+}
+
+function Announcements() {
+  const result = useCurveList({ status: "announced", sort: "announceDate", limit: 6 })
+  return <section>
+    <div className="forecast-heading">
+      <h2>近期官宣 · 命中回顾</h2>
+      <button className="forecast-all" onClick={() => openExplorer({ status: "announced", sort: "announceDate" })}>
+        全部已官宣 <ChevronRight size={15} />
+      </button>
+    </div>
+    <Results result={result}>{items => items.map(row =>
+      <a className="forecast-hit" key={row.animeId} href={href(row)}>
+        <Cover url={row.coverUrl} />
+        <div>
+          <strong>{formatTitle(row)}</strong>
+          <small className="forecast-sub">{seasonLabel(row)}
+            {row.announceDate && <time dateTime={row.announceDate}>{monthDay(row.announceDate)} 官宣</time>}
+          </small>
+        </div>
+        {row.pTotal != null && <b>预测 {formatPercent(row.pTotal)}</b>}
+      </a>)}</Results>
+  </section>
 }
 
 function Explorer({ params, seasons }: { params: URLSearchParams; seasons: string[] }) {
@@ -270,9 +289,6 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
   if (explore) return <Explorer params={params} seasons={seasons} />
   const meta = best.data ?? recent.data
   const model = meta?.model
-  const updated = meta?.asOf
-    ? (meta.asOf === new Date().toISOString().slice(0, 10) ? "今日更新" : monthDay(meta.asOf) + " 更新")
-    : ""
   return <div className="observatory">
     <header className="forecast-top">
       <button type="button" className="kizashi-brand" aria-label="查看 KIZASHI 模型说明" onClick={() => setInfo(true)}>
@@ -284,7 +300,7 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
         <span className="kizashi-sub">
           <span>续作生存模型</span>
           {model?.auc != null && <><em>·</em><b>AUC {model.auc.toFixed(3)}</b></>}
-          {updated && <><em>·</em><span>{updated}</span></>}
+          <em>·</em><span>预测说明</span>
           <ChevronRight size={12} />
         </span>
       </button>
@@ -321,6 +337,7 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
         <p className="forecast-note">{catalog.error ? <button onClick={() => catalog.refetch()}>季度加载失败，重试</button>
           : catalog.isPending ? "正在读取季度…" : "暂无季度"}</p>}
     </section>
+    <Announcements />
     {info && <ModelInfo data={best.data ?? recent.data} close={() => setInfo(false)} />}
   </div>
 }

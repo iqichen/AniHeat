@@ -124,6 +124,13 @@
 .forecast-ticket footer b { color: rgb(240 205 146 / .85); font-weight: 550; font-family: var(--font-mono) }
 
 .forecast-season { --accent: var(--color-aura) }
+.forecast-hit { display: flex; align-items: center; gap: 10px; padding-block: 7px }
+.forecast-hit .cover { width: 32px }
+.forecast-hit div { flex: 1; min-width: 0 }
+.observatory .forecast-hit strong { -webkit-line-clamp: 1 }
+.forecast-hit .forecast-sub { display: flex; flex-wrap: wrap; gap: 2px 10px }
+.forecast-hit time { color: var(--color-ink) }
+.forecast-hit b { color: var(--color-kizashi); font: 600 13px var(--font-mono) }
 .forecast-season .season-pill { margin-left: auto; flex: none }
 .forecast-season .season-pill span { margin: 0; color: var(--accent); background: #b9a5ff14 }
 .forecast-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px }

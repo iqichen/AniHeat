@@ -1,11 +1,11 @@
-import { useId, useMemo, useState, type PointerEvent } from "react"
+import { useId, useMemo, useState, type PointerEvent, type ReactNode } from "react"
 import type { Series } from "../../api/types"
 import { dateAt, nearest, samples } from "./forecast"
 
 const left = 32, right = 306, top = 12, bottom = 132, width = 316
 const y = (p: number) => bottom - p * (bottom - top)
 
-export function CurveChart({ series }: { series: Series }) {
+export function CurveChart({ series, children }: { series: Series; children?: ReactNode }) {
   const id = "fill" + useId().replace(/[^a-z0-9]/gi, "")
   const points = useMemo(() => samples(series), [series])
   const [index, setIndex] = useState<number | null>(null)
@@ -32,7 +32,7 @@ export function CurveChart({ series }: { series: Series }) {
     const px = (e.clientX - rect.left) * width / rect.width
     setIndex(nearest(points, first + (px - left) / (right - left) * span))
   }
-  return <div className="curve-chart">
+  return <><div className="curve-chart">
     <div className="curve-read"><span>{readout}</span><strong><small>剩余</small> {value}</strong></div>
     <svg viewBox="0 0 316 146" role="slider" aria-label="剩余续作概率历史"
       tabIndex={0} aria-valuemin={0} aria-valuemax={points.length - 1}
@@ -67,5 +67,5 @@ export function CurveChart({ series }: { series: Series }) {
     <div className="curve-anchors">{anchors.map(({ day, label, color }) => day != null &&
       <div key={label}><span style={{ color }}>{label}</span>
         <small>{dateAt(series.startDate, day) || "D" + day}</small></div>)}</div>
-  </div>
+  </div>{children}</>
 }

@@ -2,6 +2,23 @@ import { useQuery } from "@tanstack/react-query"
 import { query, request } from "./http"
 import type { Board, Kind, Period, RecordRow, Seasons } from "./types"
 
+type HallEntry = {
+  season: string; animeId: number; bgmId: number | null; nameCn: string | null
+  titleRaw: string; score: number; coverUrl: string | null
+}
+type HeatHall = {
+  champions: (Omit<HallEntry, "animeId"> & { animeId: number | null; animeCount: number })[]
+  hall: (HallEntry & { rank: number })[]
+}
+
+export function useHeatHall() {
+  return useQuery({
+    queryKey: ["heat", "hall"],
+    queryFn: ({ signal }) => request<HeatHall>("/heat/hall", { signal }),
+    staleTime: 300_000
+  })
+}
+
 export function useSeasons(enabled = true) {
   return useQuery({
     enabled,

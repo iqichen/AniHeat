@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { LoaderCircle } from "lucide-react"
 import { useCurveDetail } from "../../api/curve"
 import { ApiError } from "../../api/http"
@@ -15,8 +16,9 @@ export function ForecastMetrics({ curve }: { curve: ForecastSummary | null }) {
   </dl>
 }
 
-export function CurvePanel({ bgmId, curve, series }: {
+export function CurvePanel({ bgmId, curve, series, children }: {
   bgmId: number | null; curve: ForecastSummary | null; series?: Series | null
+  children?: ReactNode
 }) {
   const finished = curve?.status === "completed"
   const priorOnly = curve?.predictionSource === "prior_only" && !outcome(curve)
@@ -41,7 +43,7 @@ export function CurvePanel({ bgmId, curve, series }: {
     {state && <p className="outcome">{state}{curve?.announceDate && " · " + curve.announceDate}
       {state === "已完结" ? "，已停止续作预测" : "，仅展示官宣前的历史预测"}</p>}
     {!state && summary && <ForecastMetrics curve={summary} />}
-    {state !== "已完结" && (history ? <CurveChart series={history} /> :
+    {state !== "已完结" && (history ? <CurveChart series={history}>{children}</CurveChart> :
       !bgmId || status === 404 ? <p className="curve-message">暂无历史曲线</p> :
       detail.isPending ? <p className="curve-message" role="status"><LoaderCircle className="animate-spin" size={18} />
         {status === 202 ? "正在计算曲线，稍后自动更新" : "正在加载曲线"}</p> :

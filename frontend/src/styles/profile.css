@@ -1,4 +1,7 @@
 .profile { padding: 8px var(--gutter) 0; overflow-wrap: anywhere }
+.prediction-signals { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--color-muted); font-size: 12px }
+.prediction-signals span { display: inline-flex; align-items: center; gap: 6px; min-width: 0 }
+.prediction-signals svg { flex: none; color: var(--color-kizashi) }
 .profile-actions, .profile-actions button, .profile-hero, .profile .model-label,
 .collection-title, .distribution-key, .platform, .history-row { display: flex; align-items: center }
 .profile-actions, .collection-title, .distribution-key, .platform { justify-content: space-between }

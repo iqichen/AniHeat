@@ -15,4 +15,25 @@
 .shelf-item strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; margin-top: 8px }
 .shelf-item button { display: grid; place-items: center; position: absolute; right: 0; top: 0 }
 .shelf-item button svg { width: 26px; height: 26px; padding: 5px; background: #08090ebd; border-radius: 50%; backdrop-filter: blur(12px) }
-.archive .season-picker { margin-top: 6px; padding: 12px 14px; border-radius: 18px }
+.archive h2 svg, .archive-more { color: var(--color-aura) }
+.archive-more { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; margin-top: 8px; font-size: 13px }
+.archive-more[aria-expanded=true] svg { transform: rotate(180deg) }
+.archive strong { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.archive a small { display: block; font-size: 11px; color: var(--color-muted) }
+.champion-wall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 12px; margin-top: 6px }
+.champion-wall .cover { width: 100%; border-radius: 13px; box-shadow: 0 6px 16px #0003 }
+.champion-wall a small { margin: 8px 0 2px; color: var(--color-aura) }
+.hall-row { display: flex; align-items: center; gap: 10px; padding-block: 9px }
+.hall-row > b { font: 600 13px var(--font-mono); color: var(--color-muted) }
+.hall-row:nth-of-type(-n+3) > b { color: var(--color-aura); text-shadow: 0 0 10px #b9a5ff80 }
+.hall-row .cover { width: 36px; border-radius: 7px }
+.hall-row div { min-width: 0; flex: 1 }
+.hall-row div small { margin-block: 3px 6px }
+.hall-score { font: 650 14px var(--font-mono); text-align: right; color: var(--color-aura) }
+.hall-score small { margin-bottom: 3px; font-weight: 400 }
+.hall-track { display: block; height: 2px; background: #ffffff12; border-radius: 99px }
+.hall-track i {
+  display: block; height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-aura), var(--color-kizashi));
+  box-shadow: 0 0 7px #b9a5ff80;
+}

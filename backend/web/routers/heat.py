@@ -10,6 +10,7 @@ from backend.lib import common, config, db, manual_lists, timeutil
 from backend.rank.names_db import ban_label
 
 from ..auth import require_admin
+from ..cover_store import localize
 from ..shared import current, database, fail, record, repo, season_key
 from .anime import add_covers
 
@@ -23,6 +24,46 @@ def seasons(period: Literal["seasonal", "weekly"] = "seasonal"):
     return dict(seasons=repo.list_seasons(period), currentSeason=now,
                 openSeasons=sorted((s for s in options if int(s[:4]) >= config.RANK_OPEN_FROM_YEAR
                                     and s <= now), reverse=True))
+
+
+@router.get("/hall")
+def hall():
+    with database(repo.db_path) as con:
+        rows = [dict(row) for row in con.execute("""
+            WITH entries AS (
+                SELECT r.season, e.anime_id, e.title AS title_raw, e.rank, e.score,
+                       count(*) OVER (PARTITION BY r.run_id) AS anime_count
+                FROM ranking_run r JOIN ranking_entry e USING(run_id)
+                WHERE r.period_type='seasonal' AND r.is_current=1 AND r.status<>'draft'
+                  AND e.entity_type='anime'
+            ), peaks AS (
+                SELECT *, row_number() OVER (
+                    PARTITION BY anime_id ORDER BY score DESC, season DESC, rank
+                ) AS position
+                FROM entries WHERE anime_id IS NOT NULL
+            ), top50 AS (
+                SELECT * FROM peaks WHERE position=1
+                ORDER BY score DESC, season DESC, anime_id LIMIT 50
+            ), selections AS (
+                SELECT season, anime_id, title_raw, score, anime_count, NULL AS rank
+                FROM entries WHERE rank=1
+                UNION ALL
+                SELECT season, anime_id, title_raw, score, NULL, rank FROM top50
+            )
+            SELECT s.*, a.bgm_id, a.name_cn, a.cover_url
+            FROM selections s LEFT JOIN anime a USING(anime_id)
+            ORDER BY s.rank IS NULL DESC, CASE WHEN s.rank IS NULL THEN s.season END DESC,
+                     s.score DESC, s.season DESC, s.anime_id
+        """)]
+    champions, hall = [], []
+    for row in localize(rows):
+        if row["rank"] is None:
+            del row["rank"]
+            champions.append(row)
+        else:
+            del row["anime_count"]
+            hall.append(row)
+    return dict(champions=champions, hall=hall)
 
 
 def decorate(row):

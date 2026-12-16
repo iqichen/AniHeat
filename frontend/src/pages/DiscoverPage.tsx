@@ -1,11 +1,10 @@
 import { useState } from "react"
-import { Heart, History, X } from "lucide-react"
-import { useSeasons } from "../api/heat"
+import { ChevronDown, Crown, Heart, History, Trophy, X } from "lucide-react"
+import { useHeatHall } from "../api/heat"
 import { favorites, recent, type LibraryItem } from "../lib/history"
-import { formatSeason } from "../lib/format"
+import { formatHeatScore, formatSeason, formatTitle } from "../lib/format"
 import { animeLink } from "../lib/router"
 import { Cover } from "../ui/Cover"
-import SeasonPicker from "../ui/SeasonPicker"
 import SearchBox from "../features/search/SearchBox"
 import { useAura } from "../features/stage/AuraBackdrop"
 import "../styles/discover.css"
@@ -46,15 +45,55 @@ function Shelf({ items, saved = false }: { items: LibraryItem[]; saved?: boolean
 }
 
 function Archive() {
-  const seasons = useSeasons()
-  const keys = [...new Set(seasons.data?.seasons.map(s => s.season))].sort().reverse()
-  return <section className="archive">
-    <h2>历季热榜 <small>{keys.length ? keys.length + " 季" : ""}</small></h2>
-    {seasons.isPending ? <p role="status">正在读取季度…</p> :
-      seasons.error ? <button onClick={() => seasons.refetch()}>读取失败，点此重试</button> :
-      !keys.length ? <p>暂无季度记录</p> :
-      <SeasonPicker seasons={keys} onSelect={key => { location.hash = "#/?season=" + key }} />}
+  const { data, error, refetch } = useHeatHall()
+  const [allSeasons, setAllSeasons] = useState(false)
+  const [allTitles, setAllTitles] = useState(false)
+  if (!data) return <section className="archive">
+    <h2><Crown size={18} />历季霸权墙</h2>
+    {error ? <button onClick={() => refetch()}>读取失败，点此重试</button> :
+      <p role="status">正在读取历季热榜…</p>}
   </section>
+  const { champions, hall } = data
+  const peak = hall[0]?.score ?? 0
+  return <>
+    <section className="archive">
+      <h2><Crown size={18} />历季霸权墙 <small>{champions.length} 季</small></h2>
+      {!champions.length ? <p>暂无季度记录</p> :
+        <div className="champion-wall">
+          {champions.slice(0, allSeasons ? undefined : 12).map(item =>
+            <a key={item.season} href={"#/?season=" + item.season}>
+              <Cover url={item.coverUrl} />
+              <small>{formatSeason(item.season)}</small>
+              <strong>{formatTitle(item)}</strong>
+            </a>)}
+        </div>}
+      {champions.length > 12 && <button className="archive-more" aria-expanded={allSeasons}
+        onClick={() => setAllSeasons(!allSeasons)}>
+        {allSeasons ? "收起" : `展开全部 ${champions.length} 季`} <ChevronDown size={15} />
+      </button>}
+    </section>
+    <section className="archive">
+      <h2><Trophy size={18} />历史热度殿堂 <small>TOP {hall.length || 50}</small></h2>
+      {!hall.length && <p>暂无历史热度记录</p>}
+      {hall.slice(0, allTitles ? undefined : 20).map((item, index) =>
+        <a className="hall-row" key={item.animeId} href={item.bgmId ? animeLink(item.bgmId) : undefined}>
+          <b>{String(index + 1).padStart(2, "0")}</b>
+          <Cover url={item.coverUrl} />
+          <div>
+            <strong>{formatTitle(item)}</strong>
+            <small>{formatSeason(item.season)} · 季榜 #{item.rank}</small>
+            <span className="hall-track" aria-hidden>
+              <i style={{ width: (peak > 0 ? Math.max(0, item.score / peak) * 100 : 0) + "%" }} />
+            </span>
+          </div>
+          <span className="hall-score"><small>峰值热度</small>{formatHeatScore(item.score)}</span>
+        </a>)}
+      {hall.length > 20 && <button className="archive-more" aria-expanded={allTitles}
+        onClick={() => setAllTitles(!allTitles)}>
+        {allTitles ? "收起" : `展开前 ${hall.length} 名`} <ChevronDown size={15} />
+      </button>}
+    </section>
+  </>
 }
 
 export default function DiscoverPage() {
