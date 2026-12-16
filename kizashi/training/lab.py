@@ -1,4 +1,4 @@
-"""Kizashi 2.3 消融实验。默认只写战报，--promote 才导出模型。"""
+"""Kizashi 2.4 消融实验。默认只写战报，--promote 才导出模型。"""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,8 @@ import json
 import pickle
 import re
 import warnings
-from collections import Counter
+from bisect import bisect_left
+from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from . import cure, legacy_train as legacy
 from .legacy_shape import Q_PRIOR
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_VERSION_PREFIX = "2.3kizashi_"
+DEFAULT_VERSION_PREFIX = "2.4kizashi_"
 REPORT = HERE.parents[1] / "cache" / "reports" / "kizashi_lab_report.json"
 SEQ = legacy.train_seq
 BASE = ("drive", "mal_score", "sm_prime", "sm_cnt",
@@ -40,15 +41,18 @@ COMMITTEE = ("studio_te", "studio_n_log", "producer_count", "producer_te_mean",
 SOURCE = ("is_original", "is_original_2cour", "is_original_closed", "is_original_open",
           "is_manga", "source_releasing", "source_finished", "log_source_volumes", "source_vol_per_ep")
 PLATFORM = ("sm_netflix", "sm_crunchyroll", "sm_west_ratio", "is_spring_fall", "is_split_cour")
-ANIME_DEFAULTS = {"is_multimedia_ip": 0.0, "jp_commercial_tier": 1.0, "production_cost_tier": 2.0}
+ANIME_DEFAULTS = {"is_multimedia_ip": 0.0, "jp_commercial_tier": 1.0, "production_cost_tier": 2.0,
+                  "source_hiatus_or_axed": 0.0}
 INCREASING = cure.INCREASING | {
     "jp_commercial_tier", "roi_jp_ratio", "roi_west_ratio", "roi_global_ratio",
     "v2_up_count_yr", "v2_heat_score_yr", "v2_season_pct",
+    "sm_west_yr", "remaining_cour_capacity", "publisher_ln_pipeline",
 }
 V2 = ("v2_season_pct", "v2_heat_score_yr", "v2_up_count_yr", "v2_video_count_yr",
       "log_v2_up_count", "v2_global_heat_mean", "adapted_complete", "story_closed",
       "is_isekai", "novel_x_west", *ANIME_DEFAULTS,
-      "roi_jp_ratio", "roi_west_ratio", "roi_global_ratio", "global_heat_mean_clean")
+      "roi_jp_ratio", "roi_west_ratio", "roi_global_ratio", "global_heat_mean_clean",
+      "sm_west_yr", "remaining_cour_capacity", "publisher_ln_pipeline")
 ALL = BASE + CROSS + COMMITTEE + SOURCE + PLATFORM + V2
 # 预先固定，避免在外折上反复选列。
 CORE_FEATS = ("drive", "mal_score", "bili_yr", "pixiv_yr", "sm_cnt", "tg_cnt",
@@ -59,6 +63,7 @@ CORE_FEATS = ("drive", "mal_score", "bili_yr", "pixiv_yr", "sm_cnt", "tg_cnt",
               "is_original", "is_original_2cour", "is_manga", "source_releasing",
               "source_finished", "log_source_volumes", "source_vol_per_ep", "sm_west_ratio") + V2
 RANKS = {"bili_yr": "bili_yr", "pixiv_yr": "pixiv_yr",
+         "sm_west_yr": "sm_west",
          "mal_members_yr": "log_mal_members", "mal_score_yr": "mal_score",
          "anilist_pop_yr": "log_anilist_pop", "v2_heat_score_yr": "v2_heat_score",
          "v2_up_count_yr": "v2_up_count", "v2_video_count_yr": "v2_video_count"}
@@ -105,8 +110,9 @@ def add_heat(x, df, con, cutoff):
 
 def add_fundamentals(x, df, con):
     columns = {row[1] for row in con.execute("PRAGMA main.table_info(anime)")}
-    fields = [name for name in ANIME_DEFAULTS if name in columns]
-    for name, default in ANIME_DEFAULTS.items():
+    defaults = {**ANIME_DEFAULTS, "adapted_volumes": 0.0}
+    fields = [name for name in defaults if name in columns]
+    for name, default in defaults.items():
         x[name] = default
     if not fields:
         return
@@ -117,7 +123,24 @@ def add_fundamentals(x, df, con):
         values = pd.to_numeric(df.anime_id.map(data[name]), errors="coerce")
         if name == "production_cost_tier":
             values = values.where(values > 0)
-        x[name] = values.fillna(ANIME_DEFAULTS[name])
+        x[name] = values.fillna(defaults[name])
+
+
+def publisher_ln_pipeline(df, is_novel):
+    history = defaultdict(list)
+    for sd, members in zip(df.sd[is_novel], df.producers[is_novel]):
+        for member in set(members):
+            history[member].append(sd)
+    for dates in history.values():
+        dates.sort()
+
+    # 两端均取左插入点，计入第 1095 天，排除同日开播的所有作品。
+    counts = []
+    for sd, members in zip(df.sd, df.producers):
+        start = sd - pd.Timedelta(days=1095)
+        counts.append(max((bisect_left(history[m], sd) - bisect_left(history[m], start)
+                           for m in members), default=0))
+    return np.log1p(counts)
 
 
 def raw_features(df, args, cutoff):
@@ -142,6 +165,7 @@ def raw_features(df, args, cutoff):
     x["is_original_2cour"] = x.is_original & df.episodes.ge(20)
     x["is_manga"] = src.str.contains("漫画|Manga", case=False)
     x["is_novel"] = src.str.contains("小说|Novel", case=False)
+    x["publisher_ln_pipeline"] = publisher_ln_pipeline(df, x.is_novel)
     x["is_isekai"] = df.tags.fillna("").astype(str).str.contains("异世界|转生|穿越|魔王|勇者|冒险者")
     x["is_game"] = src.str.contains("游戏|Game", case=False)
     x["source_releasing"] = snapshots.work_status.eq("RELEASING")
@@ -159,6 +183,11 @@ def raw_features(df, args, cutoff):
     with cure.open_compat_ro(args.anime_db, index_db) as con:
         add_heat(x, df, con, cutoff)
         add_fundamentals(x, df, con)
+    adapted = x.pop("adapted_volumes")
+    cours = (pd.to_numeric(df.episodes, errors="coerce") / 12.0).clip(lower=0.5)
+    eligible = (x.is_manga | x.is_novel) & ~x.is_original & adapted.gt(0)
+    capacity = (volumes - adapted) / (adapted / cours).clip(lower=1.0)
+    x["remaining_cour_capacity"] = capacity.clip(0.0, 3.0).where(eligible).fillna(0.0)
     x["is_split_cour"] = df.is_split_cour.astype(float)
     x["is_original_closed"] = x["is_original"] & df.story_open.eq(0)
     x["is_original_open"] = x["is_original"] & df.story_open.eq(1)
@@ -198,16 +227,29 @@ def design(df, raw, tr, te, event):
     med = x.iloc[train].median().fillna(0)
     x = x.fillna(med)
     state = dict(medians=med.to_dict(), ranks={}, alpha=legacy.ALPHA, rank_sources=RANKS)
-    years = df.sd.iloc[idx].dt.year.to_numpy()
+    dates = pd.DatetimeIndex(df.sd.iloc[idx])
+    years = dates.year.to_numpy()
+    ref_rows = {}
+    for yr in np.unique(years):
+        rows = train[years[train] == yr]
+        if not len(rows):
+            # 未见年份只借用同期可见特征，训练年份仍严格限于训练折。
+            rows = np.flatnonzero(years == yr)
+            if len(rows) < 15:
+                end = dates[rows].max()
+                rows = np.flatnonzero((dates > end - pd.DateOffset(months=12)) & (dates <= end))
+                if len(rows) < 15:
+                    rows = train
+        ref_rows[yr] = rows
     for col, source in RANKS.items():
         v = x[source].to_numpy()
-        refs = {yr: np.sort(v[train[years[train] == yr]]) for yr in np.unique(years[train])}
+        refs = {yr: np.sort(v[rows]) for yr, rows in ref_rows.items()}
         refs[None] = np.sort(v[train])
         state["ranks"][col] = refs
         ranks = np.empty(len(v))
-        for yr in np.unique(years):
+        for yr in ref_rows:
             mask = years == yr
-            ref = refs.get(yr, refs[None])
+            ref = refs[yr]
             a, b = ref.searchsorted(v[mask]), ref.searchsorted(v[mask], side="right")
             ranks[mask] = (a + b + (b > a)) / (2 * len(ref))
         x[col] = ranks
@@ -277,8 +319,8 @@ def fit_models(cfg, x, w):
         params = {"sample_weight": sw}
         if kind == "cat":
             from catboost import CatBoostClassifier
-            model = CatBoostClassifier(depth=3 if reg else 4, iterations=400, learning_rate=.04,
-                                       l2_leaf_reg=8 if reg else 5, verbose=0, random_seed=0,
+            model = CatBoostClassifier(depth=3 if reg else 4, iterations=200 if reg else 400,
+                                       learning_rate=.04, l2_leaf_reg=10 if reg else 5, verbose=0, random_seed=0,
                                        thread_count=1, allow_writing_files=False)
         elif kind == "lgb":
             from lightgbm import LGBMClassifier
@@ -288,11 +330,12 @@ def fit_models(cfg, x, w):
                                    random_state=0)
         elif kind == "hgb":
             model = HistGradientBoostingClassifier(
-                max_depth=3, learning_rate=.05, l2_regularization=1.5, min_samples_leaf=25 if reg else 20,
+                max_depth=3, learning_rate=.05, l2_regularization=3.0 if reg else 1.5,
+                min_samples_leaf=30 if reg else 20,
                 monotonic_cst=[int(c in INCREASING) for c in x],
                 early_stopping=False, random_state=0)
         elif kind == "et":
-            model = ExtraTreesClassifier(n_estimators=400, min_samples_leaf=25 if reg else 5,
+            model = ExtraTreesClassifier(n_estimators=400, min_samples_leaf=15 if reg else 5,
                                          criterion="log_loss", random_state=0, n_jobs=1)
         else:
             # 历史折可能整列缺失，填充后常量列没有可用的样条节点区间。
@@ -490,7 +533,8 @@ PROTOCOL = (
     "recent_25 测试 2025 起全部番，使用 u × (1 − S(已观测天数))。"
     "时间切分训练使用分界日前全部样本，标签与快照冻结到前一日，legacy 快照例外。"
     "测试快照截至 as_of。本体、制作关系与原作状态来自当前主库。"
-    "未见年份使用训练折全局分位。三个验证集均参与选优，结果含选择偏差。"
+    "未见年份按当年可见特征计算分位，不足 15 部时回看 12 个月，仍不足则用全部训练样本。"
+    "三个验证集均参与选优，结果含选择偏差。"
 )
 RULE = ("各组取 AUC − Brier − 0.5 × ECE10 − 0.1 × LogLoss，按 OOF、时间、新番 "
         "20%、40%、40% 加权后减去三次 OOF AUC 标准差。")
@@ -610,7 +654,7 @@ def promote(df, raw, today, args, report):
 def markdown(report):
     results = report["results"]
     winner = report["winner"]
-    lines = [f"# Kizashi 2.3 实验战报 · {report['as_of']}", "",
+    lines = [f"# Kizashi 2.4 实验战报 · {report['as_of']}", "",
              f"**胜出模型** `{winner}`，综合分 {results[winner]['score']:.6f}。", "",
              PROTOCOL, "", RULE, ""]
     for message in report["checks"]:

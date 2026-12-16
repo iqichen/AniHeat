@@ -1,4 +1,4 @@
-"""Single-round Kizashi 2.2 co-evolution runner.
+"""Single-round Kizashi 2.4 co-evolution runner.
 
 Each round:
   1. Trains & evaluates the exact feature list once (oof_ever, time_23, recent_25).
@@ -21,6 +21,7 @@ from . import lab
 BLENDS = {
     "hgb_et": {"hgb": 0.5, "et": 0.5},
     "hgb_et_cat": {"hgb": 0.4, "et": 0.3, "cat": 0.3},
+    "hgb50_et25_cat25": {"hgb": 0.50, "et": 0.25, "cat": 0.25},
     "hgb_et_lgb": {"hgb": 0.4, "et": 0.3, "lgb": 0.3},
     "quad": {"hgb": 0.35, "et": 0.25, "cat": 0.2, "lgb": 0.2},
 }
@@ -92,6 +93,7 @@ def main(argv=None):
     p.add_argument("--name", default="R2_round")
     p.add_argument("--base", default=",".join([*GOLDEN_R1, *lab.V2]))
     p.add_argument("--blend", choices=BLENDS, default="hgb_et")
+    p.add_argument("--regularized", action="store_true")
     p.add_argument("--add", default="")
     p.add_argument("--drop", default="")
     p.add_argument("--as-of", type=date.fromisoformat, default=date(2026, 12, 15))
@@ -116,7 +118,8 @@ def main(argv=None):
     raw = lab.raw_features(df, args, today)
     folds, targets, meta = lab.make_splits(df, raw, today, args)
 
-    cfg = dict(cols=cols, weights=BLENDS[args.blend], regularized=False, conditional=lab.has_heat(cols))
+    cfg = dict(cols=cols, weights=BLENDS[args.blend], regularized=args.regularized,
+               conditional=lab.has_heat(cols))
     with parallel_config(backend="loky", n_jobs=args.jobs, inner_max_num_threads=1):
         with Parallel() as pool:
             res = lab.evaluate_round(cfg, folds, targets, pool)
