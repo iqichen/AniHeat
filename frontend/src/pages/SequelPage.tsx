@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
-import { Activity, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react"
+import { Activity, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Info, Search, X } from "lucide-react"
 import { useCurveList, type CurveFilters } from "../api/curve"
 import { useSeasons } from "../api/heat"
 import type { CurveRow, Predictions } from "../api/types"
@@ -306,17 +306,13 @@ function Overview({ catalog, seasons }: { catalog: ReturnType<typeof useSeasons>
   return <div className="observatory">
     <header className="forecast-top">
       <button type="button" className="kizashi-brand" aria-label="查看 KIZASHI 模型说明" onClick={() => setInfo(true)}>
-        <span className="kizashi-title">
-          <Activity size={17} strokeWidth={2.4} />
-          <strong>KIZASHI</strong>
-          {model?.version && <span className="kizashi-ver">{model.version}</span>}
-        </span>
-        <span className="kizashi-sub">
-          <span>续作生存模型</span>
-          {model?.auc != null && <><em>·</em><b>AUC {model.auc.toFixed(3)}</b></>}
-          <em>·</em><span>预测说明</span>
-          <ChevronRight size={12} />
-        </span>
+        <Activity size={17} strokeWidth={2.4} />
+        <strong>KIZASHI</strong>
+        {model?.version && <span className="kizashi-ver">{model.version}</span>}
+      </button>
+      <button type="button" className="kizashi-auc" aria-label="查看预测说明" onClick={() => setInfo(true)}>
+        {model?.auc != null ? <><span>AUC</span><b>{model.auc.toFixed(3)}</b></> : <span>模型说明</span>}
+        <Info size={13} aria-hidden />
       </button>
       <button className="icon" aria-label="全局搜索" onClick={() => setSearchOpen(true)}><Search /></button>
     </header>

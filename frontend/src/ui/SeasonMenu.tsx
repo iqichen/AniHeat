@@ -63,7 +63,7 @@ export default function SeasonMenu({
       <div className="season-dropdown">
         {onWeekly && <button type="button" className="season-weekly" aria-pressed={weekly}
           disabled={hasWeekly === false} onClick={() => { close(); onWeekly() }}>
-          {hasWeekly === false ? "近 7 天 · 暂未生成" : "近 7 天"}
+          {hasWeekly === false ? "近 7 天 · 暂未生成" : <><span>近 7 天</span><small>每日 04:00</small></>}
         </button>}
         <SeasonPicker seasons={seasons} value={season} onSelect={s => {
           close()

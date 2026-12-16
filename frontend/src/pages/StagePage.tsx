@@ -48,7 +48,9 @@ function BoardSection({
       </div>
       {sourceNote && capturedAt && <p className="podium-source">
         <span>{sourceNote}</span>
-        <time dateTime={capturedAt}>{capturedAt.slice(0, 10)} 更新</time>
+        <time dateTime={capturedAt} title={capturedAt.slice(0, 10) + " 更新"}>
+          {period === "weekly" ? "每日 04:00 更新" : capturedAt.slice(0, 10) + " 更新"}
+        </time>
       </p>}
     </header>
 
