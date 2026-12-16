@@ -1,11 +1,13 @@
 .discover { padding: var(--space-content) var(--gutter) 0; background: radial-gradient(ellipse 360px 260px at 4% 0%,#b9a5ff0f, transparent) }
-.discover section { margin-top: var(--space-section) }
-.discover h2, .shelf-title, .shelf-undo { display: flex; align-items: center; gap: 9px }
+.discover section + section { margin-top: var(--space-section) }
+.discover h2, .shelf-title, .shelf-undo, .shelf-actions { display: flex; align-items: center; gap: 9px }
 .discover h2 { flex-wrap: wrap; min-width: 0; min-height: 44px }
 .discover h2 small { font-weight: 500 }
 .shelf-title, .shelf-undo { justify-content: space-between }
-.shelf-title svg { color: var(--color-aura) }
-.shelf-title > button { color: var(--color-muted); font-size: var(--size-note); text-align: right }
+.shelf-title h2 svg { color: var(--color-aura) }
+.shelf-actions { gap: 4px; flex: none }
+.shelf-clear { color: var(--color-muted); font-size: var(--size-note); text-align: right; padding-inline: 6px }
+.discover-search-btn { color: var(--color-ink); margin-right: -10px }
 .shelf p, .archive p, .shelf-undo { font-size: var(--size-note); color: var(--color-muted); padding: 4px 0 }
 .shelf-undo button { color: var(--color-aura) }
 .shelf-track { display: flex; overflow-x: auto; gap: 12px; margin-inline: calc(-1 * var(--gutter)); padding: 6px var(--gutter); scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); scrollbar-width: none }

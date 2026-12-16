@@ -1,16 +1,17 @@
-import { useState } from "react"
-import { ChevronDown, Crown, Heart, History, Trophy, X } from "lucide-react"
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react"
+import { ChevronDown, Crown, Heart, History, Search, Trophy, X } from "lucide-react"
 import { useHeatHall } from "../api/heat"
 import { favorites, recent, type LibraryItem } from "../lib/history"
 import { formatHeatScore, formatSeason, formatTitle } from "../lib/format"
 import { animeLink, useEntryState, useShelfPosition } from "../lib/router"
 import { MeterFill } from "../ui/MeterFill"
 import { Cover } from "../ui/Cover"
-import SearchBox from "../features/search/SearchBox"
 import { useAura } from "../features/stage/AuraBackdrop"
 import "../styles/discover.css"
 
-function Shelf({ items, saved = false }: { items: LibraryItem[]; saved?: boolean }) {
+const SearchModal = lazy(() => import("../components/SearchModal"))
+
+function Shelf({ items, saved = false, action }: { items: LibraryItem[]; saved?: boolean; action?: ReactNode }) {
   const restoreLeft = useShelfPosition(saved ? "savedLeft" : "recentLeft")
   const store = saved ? favorites : recent
   const [undo, setUndo] = useState<{ removed: LibraryItem[]; index: number } | null>(null)
@@ -26,7 +27,10 @@ function Shelf({ items, saved = false }: { items: LibraryItem[]; saved?: boolean
   return <section className="shelf">
     <div className="shelf-title">
       <h2><Icon size={18} />{label} <small>{items.length}</small></h2>
-      {!!items.length && <button aria-label={"清空" + label} onClick={() => change(store.clear(), items)}>清空</button>}
+      {(!!items.length || action) && <div className="shelf-actions">
+        {!!items.length && <button className="shelf-clear" aria-label={"清空" + label} onClick={() => change(store.clear(), items)}>清空</button>}
+        {action}
+      </div>}
     </div>
     {!!items.length && <div className="shelf-track" ref={restoreLeft}>
       {items.map((item, index) => <div className="shelf-item" key={item.bgmId}>
@@ -99,13 +103,25 @@ function Archive() {
 }
 
 export default function DiscoverPage() {
+  const [searchOpen, setSearchOpen] = useState(false)
+  useEffect(() => {
+    const close = () => setSearchOpen(false)
+    window.addEventListener("hashchange", close)
+    return () => window.removeEventListener("hashchange", close)
+  }, [])
   const saved = favorites.useItems()
   const history = recent.useItems()
   useAura(saved.find(item => item.coverUrl)?.coverUrl ?? history.find(item => item.coverUrl)?.coverUrl ?? null)
   return <div className="discover">
-    <SearchBox />
-    <Shelf saved items={saved} />
+    <Shelf saved items={saved} action={
+      <button type="button" className="icon discover-search-btn" aria-label="全局搜索" onClick={() => setSearchOpen(true)}>
+        <Search />
+      </button>
+    } />
     <Shelf items={history} />
     <Archive />
+    {searchOpen && <Suspense fallback={<span className="audio-note" role="status">正在加载搜索…</span>}>
+      <SearchModal close={() => setSearchOpen(false)} />
+    </Suspense>}
   </div>
 }
