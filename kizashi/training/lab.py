@@ -1,4 +1,4 @@
-"""Kizashi 2.2 消融实验。默认只写战报，--promote 才导出模型。"""
+"""Kizashi 2.3 消融实验。默认只写战报，--promote 才导出模型。"""
 from __future__ import annotations
 
 import argparse
@@ -26,7 +26,7 @@ from . import cure, legacy_train as legacy
 from .legacy_shape import Q_PRIOR
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_VERSION_PREFIX = "2.2kizashi_"
+DEFAULT_VERSION_PREFIX = "2.3kizashi_"
 REPORT = HERE.parents[1] / "cache" / "reports" / "kizashi_lab_report.json"
 SEQ = legacy.train_seq
 BASE = ("drive", "mal_score", "sm_prime", "sm_cnt",
@@ -40,9 +40,15 @@ COMMITTEE = ("studio_te", "studio_n_log", "producer_count", "producer_te_mean",
 SOURCE = ("is_original", "is_original_2cour", "is_original_closed", "is_original_open",
           "is_manga", "source_releasing", "source_finished", "log_source_volumes", "source_vol_per_ep")
 PLATFORM = ("sm_netflix", "sm_crunchyroll", "sm_west_ratio", "is_spring_fall", "is_split_cour")
+ANIME_DEFAULTS = {"is_multimedia_ip": 0.0, "jp_commercial_tier": 1.0, "production_cost_tier": 2.0}
+INCREASING = cure.INCREASING | {
+    "jp_commercial_tier", "roi_jp_ratio", "roi_west_ratio", "roi_global_ratio",
+    "v2_up_count_yr", "v2_heat_score_yr", "v2_season_pct",
+}
 V2 = ("v2_season_pct", "v2_heat_score_yr", "v2_up_count_yr", "v2_video_count_yr",
       "log_v2_up_count", "v2_global_heat_mean", "adapted_complete", "story_closed",
-      "is_isekai", "novel_x_west")
+      "is_isekai", "novel_x_west", *ANIME_DEFAULTS,
+      "roi_jp_ratio", "roi_west_ratio", "roi_global_ratio", "global_heat_mean_clean")
 ALL = BASE + CROSS + COMMITTEE + SOURCE + PLATFORM + V2
 # 预先固定，避免在外折上反复选列。
 CORE_FEATS = ("drive", "mal_score", "bili_yr", "pixiv_yr", "sm_cnt", "tg_cnt",
@@ -97,6 +103,23 @@ def add_heat(x, df, con, cutoff):
     x["log_v2_up_count"] = np.log1p(x["v2_up_count"].clip(lower=0))
 
 
+def add_fundamentals(x, df, con):
+    columns = {row[1] for row in con.execute("PRAGMA main.table_info(anime)")}
+    fields = [name for name in ANIME_DEFAULTS if name in columns]
+    for name, default in ANIME_DEFAULTS.items():
+        x[name] = default
+    if not fields:
+        return
+    key = "anime_id" if "anime_id" in columns else "id"
+    data = pd.read_sql_query(f"SELECT {key}, {', '.join(fields)} FROM main.anime",
+                             con, index_col=key)
+    for name in fields:
+        values = pd.to_numeric(df.anime_id.map(data[name]), errors="coerce")
+        if name == "production_cost_tier":
+            values = values.where(values > 0)
+        x[name] = values.fillna(ANIME_DEFAULTS[name])
+
+
 def raw_features(df, args, cutoff):
     """快照按字段取最后一个非空值。监督名单留在 df，raw 只返回浮点列。"""
     index_db = getattr(args, "index_db", None)
@@ -135,6 +158,7 @@ def raw_features(df, args, cutoff):
                        for value in df.director.fillna("")]
     with cure.open_compat_ro(args.anime_db, index_db) as con:
         add_heat(x, df, con, cutoff)
+        add_fundamentals(x, df, con)
     x["is_split_cour"] = df.is_split_cour.astype(float)
     x["is_original_closed"] = x["is_original"] & df.story_open.eq(0)
     x["is_original_open"] = x["is_original"] & df.story_open.eq(1)
@@ -159,6 +183,18 @@ def design(df, raw, tr, te, event):
     train = np.arange(len(tr))
     test = np.arange(len(tr), len(idx))
     x = raw.iloc[idx].reset_index(drop=True)
+    # 分位计算沿用原填充规则，仅在计算无稀释均值时排除原始缺失的区域。
+    west_cols = ["mal_members_yr", "anilist_pop_yr"]
+    west_missing = x[[RANKS[col] for col in west_cols]].isna()
+    west_missing.columns = west_cols
+    heat_cols = ["bili_yr", "pixiv_yr", "mal_members_yr"]
+    missing = x[[RANKS[col] for col in heat_cols]].isna()
+    missing.columns = heat_cols
+    clean_missing = pd.DataFrame({
+        "bili_yr": missing["bili_yr"],
+        "pixiv_yr": missing["pixiv_yr"],
+        "west_pop_yr": west_missing["mal_members_yr"] & west_missing["anilist_pop_yr"],
+    })
     med = x.iloc[train].median().fillna(0)
     x = x.fillna(med)
     state = dict(medians=med.to_dict(), ranks={}, alpha=legacy.ALPHA, rank_sources=RANKS)
@@ -175,11 +211,15 @@ def design(df, raw, tr, te, event):
             a, b = ref.searchsorted(v[mask]), ref.searchsorted(v[mask], side="right")
             ranks[mask] = (a + b + (b > a)) / (2 * len(ref))
         x[col] = ranks
-    x["west_pop_yr"] = (x.mal_members_yr + x.anilist_pop_yr) / 2.0
+    x["west_pop_yr"] = x[west_cols].mask(west_missing).mean(axis=1).fillna(0.5)
     x["novel_x_west"] = x.is_novel * x.west_pop_yr
     x["v2_global_heat_mean"] = x[["v2_up_count_yr", "pixiv_yr", "west_pop_yr"]].mean(axis=1)
-    heat = x[["bili_yr", "pixiv_yr", "mal_members_yr"]]
+    heat = x[heat_cols]
     x["global_heat_mean"] = heat.mean(axis=1)
+    x["global_heat_mean_clean"] = x[["bili_yr", "pixiv_yr", "west_pop_yr"]].mask(clean_missing).mean(axis=1).fillna(0.5)
+    x["roi_jp_ratio"] = x.jp_commercial_tier / x.production_cost_tier
+    x["roi_west_ratio"] = x.west_pop_yr / x.production_cost_tier
+    x["roi_global_ratio"] = x.global_heat_mean / x.production_cost_tier
     x["global_heat_min"] = heat.min(axis=1)
     x["global_heat_spread"] = heat.max(axis=1) - x.global_heat_min
     x["bili_vs_mal_gap"] = x.bili_yr - x.mal_members_yr
@@ -249,7 +289,7 @@ def fit_models(cfg, x, w):
         elif kind == "hgb":
             model = HistGradientBoostingClassifier(
                 max_depth=3, learning_rate=.05, l2_regularization=1.5, min_samples_leaf=25 if reg else 20,
-                monotonic_cst=[int(c in cure.INCREASING) for c in x],
+                monotonic_cst=[int(c in INCREASING) for c in x],
                 early_stopping=False, random_state=0)
         elif kind == "et":
             model = ExtraTreesClassifier(n_estimators=400, min_samples_leaf=25 if reg else 5,
@@ -274,14 +314,17 @@ def predict(cfg, models, x):
     return np.clip(p, cure.EPS, 1 - cure.EPS)
 
 
+HEAT_MODIFIERS = ("global_heat_mean", "global_heat_mean_clean", "west_pop_yr", "v2_global_heat_mean")
+
+
 def has_heat(cols):
-    return any(c in cols for c in ("west_pop_yr", "global_heat_mean", "v2_global_heat_mean"))
+    return any(c in cols for c in HEAT_MODIFIERS)
 
 
 def modifiers(x):
     """仅使用当前配置保留的列，缺失热度取中性值。"""
     heat = np.full(len(x), 0.5)
-    for col in ("global_heat_mean", "west_pop_yr", "v2_global_heat_mean"):
+    for col in HEAT_MODIFIERS:
         if col in x:
             values = x[col].to_numpy(float, na_value=np.nan)
             heat = np.where(np.isfinite(values), values, heat)
@@ -567,7 +610,7 @@ def promote(df, raw, today, args, report):
 def markdown(report):
     results = report["results"]
     winner = report["winner"]
-    lines = [f"# Kizashi 2.2 实验战报 · {report['as_of']}", "",
+    lines = [f"# Kizashi 2.3 实验战报 · {report['as_of']}", "",
              f"**胜出模型** `{winner}`，综合分 {results[winner]['score']:.6f}。", "",
              PROTOCOL, "", RULE, ""]
     for message in report["checks"]:
@@ -616,7 +659,7 @@ def main(argv=None):
     parser.add_argument("--write-version", action="store_true")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"\d+\.\d[a-z]+_", args.version_prefix):
-        parser.error("--version-prefix 格式应为版本号、小写模型名和下划线，例如 2.2kizashi_")
+        parser.error(f"--version-prefix 格式应为版本号、小写模型名和下划线，例如 {DEFAULT_VERSION_PREFIX}")
     if args.write_version and not args.promote:
         parser.error("--write-version 需要 --promote")
     if not args.jobs:
