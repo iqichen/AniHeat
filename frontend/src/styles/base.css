@@ -285,7 +285,7 @@
 
 .search-backdrop {
   position: fixed; inset: 0 auto 0 50%; transform: translateX(-50%);
-  margin: 0; border: 0; padding: calc(var(--head) + 12px) var(--gutter) 0;
+  margin: 0; border: 0; padding: calc(var(--head) + 8px) var(--gutter) 0;
   width: min(460px, 100%); max-width: none; height: 100dvh; max-height: none;
   background: transparent; color: var(--color-ink);
 }

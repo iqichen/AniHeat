@@ -1,5 +1,6 @@
-.discover { padding: var(--space-content) var(--gutter) 0; background: radial-gradient(ellipse 360px 260px at 4% 0%,#b9a5ff0f, transparent) }
+.discover { padding: 0 var(--gutter) 0; background: radial-gradient(ellipse 360px 260px at 4% 0%,#b9a5ff0f, transparent) }
 .discover section + section { margin-top: var(--space-section) }
+.discover > .shelf:first-child .shelf-title { min-height: 60px }
 .discover h2, .shelf-title, .shelf-undo, .shelf-actions { display: flex; align-items: center; gap: 9px }
 .discover h2 { flex-wrap: wrap; min-width: 0; min-height: 44px }
 .discover h2 small { font-weight: 500 }
