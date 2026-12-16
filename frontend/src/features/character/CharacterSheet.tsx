@@ -63,7 +63,7 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
   const bgmId = work.bgmId ?? entry.bgmId
   return <BottomSheet title={formatTitle(entry)} onClose={close} className="character-sheet">
     <div className="character-intro">
-      <Cover url={work.coverUrl ?? entry.coverUrl} />
+      <Cover url={entry.coverUrl ?? work.coverUrl} />
       <div>
         <small>{gender === "M" ? "男角色" : gender === "F" ? "女角色" : "角色"} · #{charId}</small>
         {title && <strong>{title}</strong>}

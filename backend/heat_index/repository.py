@@ -192,10 +192,13 @@ class HeatIndexRepository:
                 SELECT e.entity_type, e.entity_id, e.anime_id, e.char_id, e.title AS title_raw,
                        e.rank, e.score, e.rank_delta, e.score_change_pct, e.flags_json,
                        e.season_pct, e.video_count, e.up_count, coalesce(e.ip_id,a.ip_id) AS ip_id,
-                       a.bgm_id, a.name_cn, a.cover_url, coalesce(a.name_cn,a.name_jp,'') AS anime_raw,
+                       a.bgm_id, a.name_cn,
+                       CASE WHEN e.entity_type='anime' THEN a.cover_url ELSE ch.cover_url END AS cover_url,
+                       coalesce(a.name_cn,a.name_jp,'') AS anime_raw,
                        a.airing_status, a.season, a.mal_id, a.start_date, a.end_date,
                        l.status AS seq_status, l.s2_announce_date, {_CURVE_SELECT}, {_provenance(con)}
                 FROM picked e LEFT JOIN anime a ON a.anime_id=e.anime_id
+                LEFT JOIN character ch ON ch.char_id=e.char_id
                 LEFT JOIN sequel_label l ON l.anime_id=e.anime_id
                 LEFT JOIN curve_snapshot c ON c.anime_id=e.anime_id AND c.as_of=:day
                     AND c.model_version=:version AND e.entity_type='anime'
@@ -317,8 +320,6 @@ class HeatIndexRepository:
     def get_anime_characters_in_boards(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
         """最好名次对应的整行及历史最高分。未识别的行各自保留。"""
         with read_only(self.db_path) as con:
-            cover = "c.cover_url" if any(r[1] == "cover_url" for r in con.execute(
-                "PRAGMA table_info(character)")) else "NULL"
             return _rows(con, f"""
                 WITH records AS (
                     SELECT r.*, max(score) OVER entity AS best_score,
@@ -335,7 +336,7 @@ class HeatIndexRepository:
                     )
                 )
                 SELECT r.char_id, r.bgm_id, r.ip_id, char_raw, anime_raw, r.gender, match_status,
-                       c.bgm_char_id, {cover} AS cover_url,
+                       c.cover_url,
                        rank AS best_rank, season AS best_season, score, season_pct,
                        best_score, appearances
                 FROM records r LEFT JOIN character c USING(char_id)

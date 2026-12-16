@@ -37,7 +37,7 @@ def catalog(tmp_path):
             VALUES (7,'2026-09-01','mal',8.5,100,'measured');
             INSERT INTO anime_metric_snapshot(anime_id,captured_at,source,bgm_votes,quality)
             VALUES (7,'2026-09-02','bgm',0,'measured');
-            INSERT INTO character(char_id,name_cn,gender) VALUES (4,'小星','F');
+            INSERT INTO character(char_id,name_cn,gender,cover_url) VALUES (4,'小星','F','https://s4.anilist.co/c4.jpg');
             INSERT INTO appearance(anime_id,char_id,bgm_relation) VALUES (7,4,'主角');
         """)
     HeatStore(path).append_ip_heat("ip:z", 321)
@@ -110,7 +110,7 @@ def test_alias_board_and_web(catalog, monkeypatch):
 
 def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
     with open_v2(catalog) as con:
-        con.execute("INSERT INTO character(char_id,name_cn,gender) VALUES (7,'小海','M')")
+        con.execute("INSERT INTO character(char_id,name_cn,gender,cover_url) VALUES (7,'小海','M','https://s4.anilist.co/c7.jpg')")
         indexes = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
         assert con.execute("SELECT is_sensitive FROM anime WHERE anime_id=7").fetchone()[0] == 0
         assert not indexes.intersection({"ix_alias_entity", "ix_metric_time"})
@@ -150,7 +150,7 @@ def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
                 trend = web.get("/api/heat/trend", params={"charId": cid, "period": period}).json()
                 point, = trend["rows"]
                 assert (point["charId"], point["gender"], point["bgmId"]) == (cid, gender, 701)
-                assert point["coverUrl"] == "/api/cover/7"
+                assert point["coverUrl"] == f"/api/cover/character/{cid}"
                 assert point["topVideos"][0]["bvid"] == period + name
                 assert point["topVideos"][0]["runId"] == rid
             for kind in ("anime", "male", "female"):
@@ -190,7 +190,7 @@ def test_seasonal_pruning_and_weekly_history(catalog):
         for table in ("ranking_entry", "ranking_top_video"):
             assert [r[0] for r in before[table]] == [other, week1, week2, latest]
         assert not con.execute("PRAGMA foreign_key_check").fetchall()
-        con.execute("INSERT INTO character(char_id,name_cn,gender) VALUES (7,'小海','M')")
+        con.execute("INSERT INTO character(char_id,name_cn,gender,cover_url) VALUES (7,'小海','M','https://s4.anilist.co/c7.jpg')")
         con.execute("""
             CREATE TRIGGER fail_cleanup AFTER DELETE ON ranking_run BEGIN
                 SELECT RAISE(ABORT, 'cleanup failed');
@@ -218,7 +218,7 @@ def test_profile_metrics_and_unranked_character(catalog, monkeypatch):
         assert anime["airingStatus"] == "FINISHED"
         result = web.get("/api/heat/trend?charId=4").json()
         assert not result["rows"] and result["work"]["bgmId"] == 701
-        assert result["work"]["coverUrl"] == "/api/cover/7"
+        assert result["work"]["coverUrl"] == "/api/cover/character/4"
 
 
 def test_anilist_cover_sync(catalog, monkeypatch):

@@ -61,6 +61,7 @@ function Matches({ data, close }: { data: SearchData; close?: () => void }) {
     {active === "characters" && data.characters.map(c =>
       <button className="search-hit" key={c.charId}
         aria-haspopup="dialog" onClick={() => { close?.(); openCharacter(c) }}>
+        <Cover url={c.coverUrl} />
         <div><strong>{formatTitle(c)}</strong><small>{c.nameJp && c.nameCn ? c.nameJp : "角色"} · #{c.charId}</small></div>
         <ChevronRight size={16} />
       </button>)}

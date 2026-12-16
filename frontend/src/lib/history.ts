@@ -23,8 +23,9 @@ function collection(key: string, limit?: number) {
       valid.push({
         bgmId: item.bgmId, title: item.title,
         season: typeof item.season === "string" ? item.season : null,
-        coverUrl: typeof item.coverUrl !== "string" ? null : item.coverUrl.startsWith("/api/cover/")
-          ? item.coverUrl : "/api/cover/bgm/" + item.bgmId
+        coverUrl: typeof item.coverUrl === "string"
+          && item.coverUrl.startsWith("/api/cover/") && !item.coverUrl.startsWith("/api/cover/bgm/")
+          ? item.coverUrl : null
       })
       if (valid.length === limit) break
     }

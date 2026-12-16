@@ -65,6 +65,21 @@ def add_covers(rows):
     localize(rows)
 
 
+def add_char_covers(rows):
+    ids = list({r["char_id"] for r in rows if r.get("char_id") is not None})
+    covers = {}
+    if ids:
+        with database(repo.db_path) as con:
+            for start in range(0, len(ids), 900):
+                batch = ids[start:start + 900]
+                marks = ",".join("?" for _ in batch)
+                covers.update(con.execute(
+                    f"SELECT char_id, cover_url FROM character WHERE char_id IN ({marks})", batch))
+    for row in rows:
+        row["cover_url"] = covers.get(row.get("char_id"))
+    localize(rows, character=True)
+
+
 def credits(con, aid):
     result = dict(producers=[dict(r) for r in con.execute("""
         SELECT p.name, l.role, p.category FROM anime_producer l JOIN producer p USING(producer_id)
@@ -115,6 +130,7 @@ def cast_by_anime(con, aids):
     for people in groups.values():
         for person in people:
             person["aliases"] = names[str(person["char_id"])]
+        localize(people, character=True)
     return groups
 
 
@@ -181,7 +197,7 @@ def matches(con, table, key, term, limit):
     kind, identity, fields = {
         "anime": ("anime", "anime_id", ("anime_id", "ip_id", "season", "cover_url", "name_en")),
         "ip": ("ip", "ip_id", ()),
-        "character": ("char", "char_id", ("ip_id", "gender")),
+        "character": ("char", "char_id", ("ip_id", "gender", "cover_url")),
     }[table]
     names = ["name_cn", "name_jp"]
     selected = [key, *names, *fields]
@@ -206,4 +222,4 @@ def search(q: str, limit: int = Query(12, ge=1, le=100)):
     with database(repo.db_path) as con:
         return dict(anime=localize(matches(con, "anime", "bgm_id", q.strip(), limit)),
                     ips=matches(con, "ip", "ip_id", q.strip(), limit),
-                    characters=matches(con, "character", "char_id", q.strip(), limit))
+                    characters=localize(matches(con, "character", "char_id", q.strip(), limit), character=True))

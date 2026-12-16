@@ -12,7 +12,7 @@ from backend.rank.names_db import ban_label
 from ..auth import require_admin
 from ..cover_store import localize
 from ..shared import current, database, fail, record, repo, season_key
-from .anime import add_covers
+from .anime import add_char_covers, add_covers
 
 router = APIRouter(prefix="/api/heat")
 
@@ -107,7 +107,10 @@ def board(season: str, type: Literal["anime", "male", "female"] = "anime",
             fail(404, "weekly_board_not_found", "该季度暂无周榜")
         fail(404, "board_not_found", "该季度暂无榜单")
     data["rows"] = [decorate(r) for r in data["rows"]]
-    add_covers(data["rows"])
+    if type in ("male", "female"):
+        add_char_covers(data["rows"])
+    else:
+        add_covers(data["rows"])
     if period == "weekly" and type == "anime":
         data["entries"] = data["rows"]
     return data
@@ -125,12 +128,15 @@ def trend(ipId: str = "", charId: int | None = Query(None, gt=0, lt=2**63),
         # A searchable character may have an appearance but no ranking yet.
         with database(repo.db_path) as con:
             row = con.execute("""
-                SELECT a.anime_id, a.bgm_id, a.name_jp, c.gender
+                SELECT c.char_id, a.anime_id, a.bgm_id, a.name_cn, a.name_jp, c.gender
                 FROM appearance p JOIN anime a USING(anime_id) JOIN character c USING(char_id)
                 WHERE p.char_id=? ORDER BY a.bgm_id IS NULL, a.start_date DESC, a.anime_id LIMIT 1
             """, (charId,)).fetchone()
             work = record(row) if row else None
-    add_covers([work] if work else items)
+    if charId:
+        add_char_covers([work] if work else items)
+    else:
+        add_covers(items)
     return dict(ipId=ipId or None, charId=charId, rows=items, work=work)
 
 

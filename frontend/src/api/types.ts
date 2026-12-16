@@ -84,14 +84,14 @@ export type Detail = ForecastContext & {
     volumes: Num; chapters: Num; adaptedVolume: number | string | null
   } | null
   ip: Named & { ipId: string; aliases: string[]; sourceType: string | null; pixivIllusts: Num; biliHeat: Num } | null
-  characters: (Named & { charId: number; gender: string; role: string | null })[]
+  characters: (Named & Cover & { charId: number; gender: string; role: string | null })[]
   heatHistory: RecordRow[]; ipHistory: RecordRow[]; characterRanks: RecordRow[]; peers: RecordRow[]
   topVideos: TopVideo[]; curve: Snapshot | null; series: Series | null
 }
 export type Search = {
   anime: (Omit<Subject, "bgmScore"> & { nameEn: string | null; ipId: string | null })[]
   ips: (Named & { ipId: string })[]
-  characters: (Named & { charId: number; ipId: string | null; gender: string })[]
+  characters: (Named & Cover & { charId: number; ipId: string | null; gender: string })[]
 }
 
 export type Period = "seasonal" | "weekly"

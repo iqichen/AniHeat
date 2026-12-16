@@ -467,13 +467,15 @@ def test_cover_store(client, monkeypatch):
     path = f"/api/cover/{aid}"
     first = client.get(path)
     assert first.status_code == 200 and first.content == image
-    assert first.headers["cache-control"] == "public, max-age=86400"
+    assert first.headers["cache-control"] == "public, max-age=0, must-revalidate"
     assert first.headers["content-type"] == "image/png"
     assert client.get(path).content == image
     cached = client.get(path, headers={"If-None-Match": first.headers["etag"]})
     assert cached.status_code == 304 and not cached.content
     assert fetch.call_count == 1
-    assert cover_store.localize([dict(anime_id=aid, cover_url=None)])[0]["cover_url"] == path
+    assert cover_store.localize([dict(anime_id=aid, cover_url="https://s4.anilist.co/a.jpg")])[0]["cover_url"] == path
+    assert cover_store.localize([dict(char_id=1, cover_url="https://s4.anilist.co/c.jpg")], character=True)[0]["cover_url"] == "/api/cover/character/1"
+    assert cover_store.localize([dict(anime_id=aid, cover_url=None)])[0]["cover_url"] is None
     fetch.side_effect = TimeoutError()
     for _ in range(2):
         assert client.get(f"/api/cover/{miss}").status_code == 404

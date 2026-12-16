@@ -37,7 +37,8 @@ def stage(season: str = "", period: Literal["seasonal", "weekly"] = "seasonal"):
 
     key = board["season"]
     top = {k: [_summary(row, k) for row in board[k]] for k in _KINDS}
-    localize([row for group in top.values() for row in group])
+    localize(top["anime"])
+    localize(top["male"] + top["female"], character=True)
     return dict(season=key, seasons=board["seasons"], boardId=board["board_id"],
                 capturedAt=board["captured_at"], asOf=board["curve_as_of"],
                 modelVersion=board["curve_model_version"],
