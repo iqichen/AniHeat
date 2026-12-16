@@ -1,22 +1,38 @@
-import { useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react"
 
-type Layers = { urls: (string | null)[]; active: number }
+export const AuraContext = createContext<(url: string | null) => void>(() => {})
+
+export function useAura(url: string | null) {
+  const setCover = useContext(AuraContext)
+  useLayoutEffect(() => {
+    setCover(url)
+    return () => setCover(null)
+  }, [setCover, url])
+}
+
+type Layers = { urls: (string | null)[]; active: number; visible: boolean }
 
 export function AuraBackdrop({ url, fixed = false }: { url: string | null; fixed?: boolean }) {
-  const [layers, setLayers] = useState<Layers>({ urls: [null, null], active: 0 })
+  const [layers, setLayers] = useState<Layers>({ urls: [null, null], active: 0, visible: false })
   useEffect(() => {
     let live = true
     function reveal(src: string | null) {
       if (!live) return
       setLayers(prev => {
-        if (prev.urls[prev.active] === src) return prev
+        // Keep the fading image in place so a late cover can use the other layer.
+        if (!src) return prev.visible ? { ...prev, visible: false } : prev
+        if (prev.urls[prev.active] === src) return prev.visible ? prev : { ...prev, visible: true }
         const active = 1 - prev.active
         const urls = [...prev.urls]
         urls[active] = src
-        return { urls, active }
+        return { urls, active, visible: true }
       })
     }
-    if (!url) { reveal(null); return }
+    // Bridge short gaps while a lazy route or its data loads.
+    if (!url) {
+      const timer = window.setTimeout(() => reveal(null), 160)
+      return () => window.clearTimeout(timer)
+    }
     const image = new Image()
     image.referrerPolicy = "no-referrer"
     image.onload = () => reveal(url)
@@ -26,7 +42,7 @@ export function AuraBackdrop({ url, fixed = false }: { url: string | null; fixed
   }, [url])
 
   return <div aria-hidden="true" className={"aura" + (fixed ? " aura-fixed" : "")}>
-    {layers.urls.map((src, i) => <div key={i} className={i === layers.active ? "lit" : ""}>
+    {layers.urls.map((src, i) => <div key={i} className={layers.visible && i === layers.active ? "lit" : ""}>
       {src && <img src={src} alt="" referrerPolicy="no-referrer" />}
     </div>)}
   </div>

@@ -17,6 +17,9 @@
   --gutter: 20px;
   --soft: rgb(255 255 255 / .065);
   --rim: rgb(255 255 255 / .10);
+  --glass: rgb(18 19 30 / .62);
+  --glass-edge: inset 0 0 0 1px var(--rim), inset 0 1px 0 rgb(255 255 255 / .04);
+  --glass-filter: blur(16px) saturate(1.15);
   --safe: env(safe-area-inset-bottom, 0px);
   --head: env(safe-area-inset-top, 0px);
   --paper: min(58vw, 266.8px, 29svh);

@@ -5,6 +5,7 @@ import type { CurveRow, Predictions } from "../api/types"
 import { formatTitle } from "../lib/format"
 import { animeLink } from "../lib/router"
 import { Cover } from "../ui/Cover"
+import { useAura } from "../features/stage/AuraBackdrop"
 import { ProbabilityPill } from "../features/kizashi/ProbabilityPill"
 import { metrics, type Metric } from "../features/kizashi/forecast"
 import "../features/kizashi/kizashi.css"
@@ -58,7 +59,11 @@ function Entry({ row, metric, rank }: { row: CurveRow; metric: Metric | "windowP
   </article>
 }
 
-function Explorer({ params }: { params: URLSearchParams }) {
+function firstCover(data?: Predictions) {
+  return data?.items.find(row => row.coverUrl)?.coverUrl ?? null
+}
+
+function Explorer({ params, featured }: { params: URLSearchParams; featured: string | null }) {
   const term = params.get("q") ?? ""
   const [search, setSearch] = useState(term)
   const rawSort = params.get("sort") || ""
@@ -75,6 +80,9 @@ function Explorer({ params }: { params: URLSearchParams }) {
     return () => clearTimeout(timer)
   }, [term])
   const result = useCurveList({ status, sort, year, q: search.trim(), limit: size, offset: (page - 1) * size })
+  const filtered = search.trim() || year || rawSort || rawStatus || page > 1
+  const topCover = filtered ? firstCover(result.data) : featured ?? firstCover(result.data)
+  useAura(topCover)
   const total = result.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / size))
   function change(key: string, value: string) {
@@ -137,6 +145,6 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
       <Results result={recent}>{recent.data?.items.map((row, i) =>
         <Entry key={row.animeId} rank={i + 1} row={row} metric="pNext30" />)}</Results>
     </section>
-    <Explorer params={params} />
+    <Explorer params={params} featured={firstCover(windows.data) ?? firstCover(recent.data)} />
   </div>
 }

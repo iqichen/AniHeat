@@ -16,6 +16,7 @@
   pre { font-size: 12px; overflow: auto }
 }
 
+.page-main { padding-top: var(--head); --color-muted: #c3c3d1 }
 .shell {
   width: 100%; min-height: 100dvh; margin: auto; position: relative; isolation: isolate;
   background: var(--color-void); padding-bottom: calc(108px + var(--safe));
@@ -36,13 +37,16 @@
   background: var(--soft); box-shadow: inset 0 0 0 1px var(--rim); font-size: 13px; font-weight: 550;
   padding: 0 10px 0 13px; height: 32px; gap: 5px; border-radius: 99px; margin-right: 5px;
 }
+.season-pill[aria-expanded=true] span { color: var(--color-aura); background: #b9a5ff14 }
+.season-pill[aria-expanded=true] svg { transform: rotate(180deg) }
 .icon { width: 44px; height: 44px; border-radius: 50%; flex: none }
 .icon svg { width: 20px; height: 20px; stroke-width: 1.8 }
-.audio-note { position: absolute; top: 100%; right: 14px; background: var(--color-surface); padding: 10px 16px; border-radius: 16px }
+.audio-note { position: absolute; top: 100%; right: 14px; padding: 10px 16px; border-radius: 16px }
 .dock {
   position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--safe));
   width: min(calc(100% - 44px), 360px); height: 66px; padding: 5px 8px; border-radius: 34px;
-  backdrop-filter: blur(26px) saturate(1.25); background: #16171ee6;
+  -webkit-backdrop-filter: blur(26px) saturate(1.25);
+  backdrop-filter: blur(26px) saturate(1.25); background: rgb(22 23 30 / .78);
   box-shadow: inset 0 0 0 1px var(--rim), 0 8px 28px #0009, 0 0 32px 14px #08090e80;
 }
 .dock a { flex: 1; height: 100%; gap: 3px; border-radius: 30px; flex-direction: column; font-size: 11px; font-weight: 600; color: var(--color-muted) }
@@ -57,19 +61,34 @@
 .segments button { z-index: 1; color: #d2d1dc; font-weight: 550; border-radius: 99px }
 .segments button[aria-pressed=true] { color: var(--color-velvet); font-weight: 700 }
 
-/* Two independent, clipped colour layers behind the transparent header. */
+/* The gradient stays visible underneath both crossfading cover layers. */
 .aura {
-  position: absolute; z-index: -1; pointer-events: none; inset: 0 0 auto;
-  height: calc(1.5 * var(--paper) + 340px + var(--head)); overflow: hidden;
-  background: radial-gradient(ellipse at 40% 40%, #443e61, var(--color-void) 78%);
+  position: absolute; z-index: -1; pointer-events: none; inset: 0; overflow: hidden;
+  background: radial-gradient(ellipse 95% 54% at 18% 14%, #473769, transparent 86%),
+    radial-gradient(ellipse 90% 60% at 94% 49%, #243f65, transparent 88%),
+    linear-gradient(165deg, #16142b, #0d101c 75%, #151229);
+}
+.aura-fixed {
+  position: fixed; inset: 0 auto auto 50%; transform: translateX(-50%);
+  width: min(100%, 460px); height: 100lvh; min-height: 100vh;
 }
 .aura > div { position: absolute; inset: 0; opacity: 0 }
-.aura > div.lit { opacity: 1 }
+.aura > div.lit { opacity: .9 }
 .aura img { width: 100%; height: 100%; object-fit: cover; filter: blur(56px) saturate(1.35); transform: translateZ(0) scale(1.25) }
 .aura::after {
   content: ""; position: absolute; inset: 0;
-  background: radial-gradient(ellipse at 50% 40%, transparent 15%, #08090e38 70%, #08090e88),
-    linear-gradient(180deg, #08090ec4, #08090e4d 36%, #08090e69 56%, #08090ef2 86%, var(--color-void) 100%);
+  background: radial-gradient(ellipse at 50% 28%, transparent 10%, #08090e42 64%, #08090e88 100%),
+    linear-gradient(180deg, #08090eaa, #08090e64 26%, #08090e82 64%, #08090eae);
+}
+.aura:has(~ .page-main) > div.lit { opacity: .46 }
+
+/* Keep long lists transparent and reserve backdrop filtering for panels. */
+:where(.audio-note, .segments, .searchbox, .evidence, .forecast-block, .window-card,
+  .prediction-filters select, .archive .season-picker, .admin-box, .sheet) {
+  background-color: var(--glass);
+  box-shadow: var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
 }
 .cover {
   position: relative; display: grid; place-items: center; flex: none; overflow: hidden; color: #c7bdf78c;
@@ -147,7 +166,7 @@
 .fold { display: grid; grid-template-rows: 0fr; opacity: 0 }
 .fold[data-open=true] { grid-template-rows: 1fr; opacity: 1 }
 .fold > div { overflow: hidden }
-.evidence { margin: 2px 15px 10px 0; padding: 14px; background: var(--color-velvet); border-radius: 16px }
+.evidence { margin: 2px 15px 10px 0; padding: 14px; border-radius: 16px }
 button.history-row { width: 100%; text-align: left }
 .rank-metrics { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 12px }
 .rank-metrics dt { color: var(--color-muted); font-size: 11px }
@@ -172,9 +191,9 @@ button.history-row { width: 100%; text-align: left }
 .stage-links { margin-top: 8px; text-align: center }
 .full-board { display: flex; margin: 10px var(--gutter); gap: 8px; color: var(--color-aura) }
 .full-board { height: 50px; border-radius: 16px; background: #b9a5ff15; font-weight: 650 }
-.searchbox { width: 100%; background: var(--soft); border-radius: 14px; color: var(--color-muted); margin-top: 14px; display: flex; align-items: center; padding-inline: 14px; gap: 10px }
-.board-title { display: flex; align-items: center; margin: 8px 10px 16px }
-.board-title h1 { font-size: 20px }
+.searchbox { width: 100%; border-radius: 14px; color: var(--color-muted); margin-top: 14px; display: flex; align-items: center; padding-inline: 14px; gap: 10px }
+.board-title { display: flex; align-items: center; padding: 8px 10px 16px; white-space: nowrap }
+.board-title h1 { margin-left: 8px; font-size: 18px }
 .board-page .searchbox { margin: 16px var(--gutter) 10px; width: auto }
 .searchbox input { min-width: 0; flex: 1; padding: 0; background: transparent; color: var(--color-ink) }
 .empty { display: grid; justify-items: center; color: var(--color-muted); padding: 56px var(--gutter); gap: 10px }
@@ -186,74 +205,70 @@ button.history-row { width: 100%; text-align: left }
 
 /* Native dialogs provide modal focus and Escape handling. */
 .sheet { position: fixed; color: var(--color-ink); padding: 0; border: none; width: min(460px,100%); max-width: 100%; margin: 0 auto }
-.sheet { inset: auto 0 0; background: var(--color-velvet); max-height: 84dvh; border-radius: 28px 28px 0 0; overflow: hidden }
-.sheet::backdrop { background: #020307a8; backdrop-filter: blur(5px) }
+.sheet { inset: auto 0 0; background: rgb(16 17 27 / .8); max-height: 84dvh; border-radius: 28px 28px 0 0; overflow: hidden }
+.sheet::backdrop { background: #02030770; backdrop-filter: blur(5px) }
 .sheet > section { display: flex; flex-direction: column; max-height: 84dvh }
 .sheet header { position: relative; touch-action: none; display: flex; align-items: center; justify-content: space-between; padding: 15px 10px 6px var(--gutter); user-select: none }
 .sheet header::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; transform: translateX(-50%); background: #ffffff30; border-radius: 5px }
 .sheet-body { overflow-y: auto; overscroll-behavior: contain; padding: 6px var(--gutter) calc(22px + var(--safe)) }
 .sheet-body input { min-width: 0; flex: 1 }
-.season-picker { display: grid; gap: 14px; padding-top: 2px }
-.year-rail {
-  display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none;
-  scroll-snap-type: x proximity; padding: 2px 0;
+.season-backdrop {
+  position: fixed; inset: 0; margin: 0; border: 0; padding: 0;
+  width: 100%; max-width: none; height: 100dvh; max-height: none;
+  background: transparent; color: var(--color-ink);
 }
-.year-rail::-webkit-scrollbar { display: none }
-.year-rail button {
-  flex: none; scroll-snap-align: start; min-height: 36px; min-width: 64px;
-  padding: 0 14px; border-radius: 99px; background: var(--soft);
-  color: var(--color-muted); font: 600 13px var(--font-mono);
-  transition: background .18s var(--ease-aura), color .18s var(--ease-aura);
+.season-backdrop::backdrop {
+  background: rgb(5 6 12 / .18);
 }
-.year-rail button[aria-selected=true] {
-  background: #b9a5ff24; color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px #b9a5ff55;
+.season-dropdown {
+  position: absolute; top: var(--menu-top); left: var(--menu-edge); width: 184px;
+  padding: 8px 10px 8px; border: 1px solid rgb(255 255 255 / .16); border-radius: 15px;
+  background: linear-gradient(150deg, rgb(255 255 255 / .12), rgb(185 165 255 / .09) 48%, rgb(18 19 30 / .52) 100%);
+  -webkit-backdrop-filter: blur(32px) saturate(1.55);
+  backdrop-filter: blur(32px) saturate(1.55);
+  box-shadow: 0 12px 36px rgb(0 0 0 / .42), inset 0 1px 0 rgb(255 255 255 / .20);
 }
-.quarter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
-.quarter-card {
-  position: relative; display: flex; flex-direction: column; align-items: flex-start;
-  gap: 2px; padding: 14px 15px; border-radius: 18px; text-align: left;
-  background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--rim);
-  overflow: hidden; transition: transform .14s var(--ease-aura), box-shadow .18s var(--ease-aura);
+.season-dropdown[data-align=right] { left: auto; right: calc(100% - var(--menu-edge)) }
+.season-picker { --step: 30px; display: grid; gap: 6px }
+.season-wheels { position: relative; display: grid; grid-template-columns: 1.1fr .9fr }
+.season-wheels::before {
+  content: ""; position: absolute; inset: var(--step) 0; pointer-events: none;
+  border-radius: 9px; background: rgb(255 255 255 / .10);
+  box-shadow: inset 0 0 0 1px rgb(185 165 255 / .34), inset 0 1px 0 rgb(255 255 255 / .14);
 }
-.quarter-card:active:not(:disabled) { transform: scale(.98) }
-.quarter-card::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .22;
+.season-wheel {
+  height: calc(3 * var(--step)); padding-block: var(--step); box-sizing: border-box;
+  overflow-y: auto; overscroll-behavior-y: contain; scroll-snap-type: y mandatory;
+  scrollbar-width: none; touch-action: pan-y pinch-zoom; user-select: none;
+  --fade: linear-gradient(transparent, black 28%, black 72%, transparent);
+  -webkit-mask-image: var(--fade); mask-image: var(--fade);
 }
-.quarter-card.tone-winter::before { background: radial-gradient(circle at 90% 10%, #7dd3fc, transparent 68%) }
-.quarter-card.tone-spring::before { background: radial-gradient(circle at 90% 10%, #f9a8d4, transparent 68%) }
-.quarter-card.tone-summer::before { background: radial-gradient(circle at 90% 10%, #5eead4, transparent 68%) }
-.quarter-card.tone-autumn::before { background: radial-gradient(circle at 90% 10%, #fcd34d, transparent 68%) }
-.quarter-card.tone-winter .quarter-head svg:first-child { color: #7dd3fc }
-.quarter-card.tone-spring .quarter-head svg:first-child { color: #f9a8d4 }
-.quarter-card.tone-summer .quarter-head svg:first-child { color: #5eead4 }
-.quarter-card.tone-autumn .quarter-head svg:first-child { color: #fcd34d }
-.quarter-head {
-  width: 100%; display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 10px; position: relative;
+.season-wheel:focus, .season-wheel:focus-visible { outline: none }
+.season-wheel::-webkit-scrollbar { display: none }
+.season-wheel [role=option] {
+  height: var(--step); display: grid; place-items: center; scroll-snap-align: center;
+  font-size: 13.5px; font-weight: 500; color: rgb(246 245 250 / .62); cursor: pointer;
 }
-.quarter-check { color: var(--color-aura) }
-.quarter-none { font-size: 11px; color: var(--color-muted) }
-.quarter-card strong { font-size: 16px; line-height: 1.25; position: relative }
-.quarter-card small { font-size: 12px; position: relative }
-.quarter-card[aria-pressed=true] {
-  background: #b9a5ff1a; box-shadow: inset 0 0 0 1.5px var(--color-aura);
+.season-wheel [aria-selected=true] { font-size: 14px; font-weight: 650; color: var(--color-ink) }
+.season-wheel [aria-disabled=true] { opacity: .32 }
+.season-actions {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-top: 6px; border-top: 1px solid rgb(255 255 255 / .10);
 }
-.quarter-card:disabled { opacity: .38 }
+.season-actions button {
+  min-height: 28px; min-width: auto; padding: 0 6px;
+  font-size: 12px; font-weight: 550; color: rgb(246 245 250 / .78);
+}
+.season-actions button:last-child {
+  padding: 0 13px; border-radius: 9px; background: rgb(185 165 255 / .88); color: #151126;
+  font-weight: 650; outline-offset: 2px;
+}
 
 .action-solid, .action-quiet { padding: 0 14px; border-radius: 14px; font-weight: 600 }
 .action-quiet { background: var(--soft) }
 .action-solid { background: var(--color-aura); color: var(--color-void) }
 
 /* AURA PODIUM (Scheme 1+) */
-.aura.aura-fixed {
-  position: fixed; top: 0; left: 50%; transform: translateX(-50%);
-  width: min(100%, 460px); height: 100lvh; min-height: 100vh;
-}
-.aura.aura-fixed::after {
-  background: radial-gradient(ellipse at 50% 28%, transparent 10%, #08090e52 64%, #08090eb8 100%),
-    linear-gradient(180deg, #08090eb8 0%, #08090e54 26%, #08090e78 64%, #08090ed9 100%);
-}
 .stage-board { position: relative; z-index: 0 }
 .stage-board + .stage-board { margin-top: 40px }
 .podium-header { padding: 6px var(--gutter) 4px }

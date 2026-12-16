@@ -4,7 +4,6 @@ import type { Detail } from "../../api/types"
 import { formatHeatScore, formatNumber, formatTitle } from "../../lib/format"
 import { favorites } from "../../lib/history"
 import { Cover } from "../../ui/Cover"
-import { AuraBackdrop } from "../stage/AuraBackdrop"
 import { prediction } from "../kizashi/forecast"
 
 export function ProfileHeader({ data, back }: { data: Detail; back: () => void }) {
@@ -25,7 +24,6 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
     setFailed(!ok)
   }
   return <>
-    <AuraBackdrop url={anime.coverUrl ?? null} />
     <div className="profile-actions">
       <button onClick={back}><ArrowLeft size={17} />返回</button>
       {anime.bgmId && <button aria-pressed={saved} onClick={toggle}>

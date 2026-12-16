@@ -15,4 +15,4 @@
 .shelf-item strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; margin-top: 8px }
 .shelf-item button { display: grid; place-items: center; position: absolute; right: 0; top: 0 }
 .shelf-item button svg { width: 26px; height: 26px; padding: 5px; background: #08090ebd; border-radius: 50%; backdrop-filter: blur(12px) }
-.archive .season-picker { margin-top: 6px }
+.archive .season-picker { margin-top: 6px; padding: 12px 14px; border-radius: 18px }

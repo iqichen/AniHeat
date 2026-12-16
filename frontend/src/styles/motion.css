@@ -1,6 +1,12 @@
 @keyframes shimmer { 0%,100% { opacity: .48 } 50% { opacity: .95 } }
 @keyframes rise-sheet { from { transform: translateY(100%) } to { transform: none } }
 @keyframes shade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes season-drop { from { opacity: 0; transform: translateY(-6px) } }
+
+.season-pill svg { transition: transform .2s var(--ease-aura) }
+.season-wheel { scroll-behavior: smooth }
+.season-dropdown { animation: season-drop .18s var(--ease-aura) }
+.season-backdrop::backdrop { animation: shade .18s }
 
 .aura > div { transition: opacity .55s ease-in-out }
 .art { transition: transform .4s var(--ease-aura), opacity .35s }

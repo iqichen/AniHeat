@@ -7,11 +7,11 @@ import { animeLink } from "../lib/router"
 import { Cover } from "../ui/Cover"
 import SeasonPicker from "../ui/SeasonPicker"
 import SearchBox from "../features/search/SearchBox"
+import { useAura } from "../features/stage/AuraBackdrop"
 import "../styles/discover.css"
 
-function Shelf({ saved = false }: { saved?: boolean }) {
+function Shelf({ items, saved = false }: { items: LibraryItem[]; saved?: boolean }) {
   const store = saved ? favorites : recent
-  const items = store.useItems()
   const [undo, setUndo] = useState<LibraryItem[]>([])
   const [error, setError] = useState(false)
   const label = saved ? "我的收藏" : "最近浏览"
@@ -58,11 +58,14 @@ function Archive() {
 }
 
 export default function DiscoverPage() {
+  const saved = favorites.useItems()
+  const history = recent.useItems()
+  useAura(saved.find(item => item.coverUrl)?.coverUrl ?? history.find(item => item.coverUrl)?.coverUrl ?? null)
   return <div className="discover">
     <h1>发现</h1>
     <SearchBox />
-    <Shelf saved />
-    <Shelf />
+    <Shelf saved items={saved} />
+    <Shelf items={history} />
     <Archive />
   </div>
 }

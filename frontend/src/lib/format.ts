@@ -12,10 +12,10 @@ export const formatPercent = (n: Value) => valid(n) ? (100 * n).toFixed(1) + "%"
 export const formatRankDelta = (n: Value) => !valid(n) ? "—" : n === 0 ? "持平" :
   (n > 0 ? "↑ " : "↓ ") + Math.abs(n)
 
-const seasons: Record<string, string> = { "01": "冬", "04": "春", "07": "夏", "10": "秋" }
+const seasons: Record<string, string> = { "01": "1月", "04": "4月", "07": "7月", "10": "10月" }
 export function formatSeason(key: string) {
   const [year, month] = key.split("-")
-  return seasons[month] ? year + " " + seasons[month] : key || "—"
+  return seasons[month] ? year + "年" + seasons[month] : key || "—"
 }
 
 type Title = Partial<Record<"nameCn" | "nameJp" | "titleRaw" | "charRaw" | "title" | "name", string | null>>

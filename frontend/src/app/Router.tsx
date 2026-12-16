@@ -46,6 +46,7 @@ export default function Router() {
   }
   // Keep an implicit latest season implicit when changing tabs on the stage.
   const select = (k: Kind) => navigate(home ? requested : season, k)
+  const onSeason = (s: string) => navigate(s, kind)
   useLayoutEffect(() => {
     const returning = path === "/sequel" && previous.current?.startsWith("#/anime/")
     window.scrollTo(0, returning ? sequelScroll.current : 0)
@@ -56,10 +57,11 @@ export default function Router() {
   }, [path, requested, kind])
 
   return <MobileShell path={path} season={season} seasons={seasons} kind={kind}
-    onSeason={s => navigate(s, kind)}>
+    onSeason={onSeason}>
     <Suspense fallback={<Skeleton />}>
       {home ? <StagePage stage={stage} kind={kind} select={select} /> :
-        board ? season ? <BoardPage key={season + kind + params.get("q")} initialQuery={params.get("q") ?? ""} season={season} kind={kind} select={select} /> :
+        board ? season ? <BoardPage key={season + kind + params.get("q")} initialQuery={params.get("q") ?? ""}
+          season={season} seasons={seasons} onSeason={onSeason} kind={kind} select={select} /> :
           catalog.error ? <LoadError error={catalog.error} retry={catalog.refetch} /> :
           catalog.data ? <p className="empty">暂无季度榜单</p> : <Skeleton /> :
         path === "/discover" ? <DiscoverPage /> :

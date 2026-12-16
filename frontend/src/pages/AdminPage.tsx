@@ -3,6 +3,7 @@ import { useAdminAction, useHealth, useJobs, useSession, type AdminSession } fro
 import { useSeasons } from "../api/heat"
 import type { Job, Period } from "../api/types"
 import { formatSeason } from "../lib/format"
+import { useAura } from "../features/stage/AuraBackdrop"
 import "../styles/admin.css"
 
 const states: Record<string, string> = {
@@ -102,6 +103,7 @@ function Gate({ session, logout }: { session: AdminSession; logout: () => void }
 }
 
 export default function AdminPage() {
+  useAura(null)
   const [session, setSession] = useState(() => {
     const token = sessionStorage.getItem(key)
     return token ? login(token) : null

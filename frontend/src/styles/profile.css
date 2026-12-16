@@ -1,5 +1,4 @@
-.profile { padding: 0 var(--gutter); overflow-wrap: anywhere }
-.profile .aura { height: calc(490px + var(--head)) }
+.profile { padding: 8px var(--gutter) 0; overflow-wrap: anywhere }
 .profile-actions, .profile-actions button, .profile-hero, .profile-stats, .export-button,
 .collection-title, .distribution-key, .platform, .history-row { display: flex; align-items: center }
 .profile-actions, .profile-stats, .collection-title, .distribution-key, .platform { justify-content: space-between }
@@ -17,10 +16,10 @@
 .profile > section { margin-top: 30px }
 .profile h2 { margin: 5px 0 12px; letter-spacing: -.025em; font-size: 19px }
 .profile h3 { font-size: 13px; color: var(--color-muted); margin-top: 16px }
-.profile .forecast-block { padding: 16px 14px 2px; border-radius: 20px; background: radial-gradient(ellipse at top right,#79e8d10d,transparent 60%),var(--color-velvet) }
+.profile .forecast-block { padding: 16px 14px 2px; border-radius: 20px; background-image: radial-gradient(ellipse at top right,#79e8d10d,transparent 60%) }
 .forecast-block > .model-label { display: flex; align-items: center; justify-content: space-between }
 .export-button { width: 100%; color: var(--color-kizashi); background: #79e8d110; border-radius: 13px; gap: 8px; justify-content: center; font-weight: 600 }
-.profile .evidence { margin: 12px 0 0; padding: 0; background: transparent }
+.profile .evidence { margin: 12px 0 0 }
 .profile .evidence h3 { display: none }
 .distribution { display: flex; height: 8px; border-radius: 10px; overflow: hidden; margin: 10px 0 }
 .distribution-key { font-size: 12px; margin-bottom: 16px; flex-wrap: wrap; gap: 5px }

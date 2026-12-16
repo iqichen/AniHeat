@@ -4,7 +4,7 @@ import type { Kind } from "../api/types"
 import type { useStage } from "../api/stage"
 import { query } from "../api/http"
 import { Skeleton, LoadError } from "../ui/Skeleton"
-import { AuraBackdrop } from "../features/stage/AuraBackdrop"
+import { useAura } from "../features/stage/AuraBackdrop"
 import { PodiumStage, type StageRow } from "../features/stage/PodiumStage"
 import { FocusCarousel } from "../features/ranking/FocusCarousel"
 
@@ -131,10 +131,10 @@ export default function StagePage({ stage }: Props) {
     animeRows[Math.min(animeIdx, Math.max(0, animeRows.length - 1))]?.coverUrl
   ) ?? animeRows[0]?.coverUrl ?? femaleRows[0]?.coverUrl ?? maleRows[0]?.coverUrl ?? null
 
+  useAura(activeCover)
   const hasAny = animeRows.length > 0 || femaleRows.length > 0 || maleRows.length > 0
 
   return <>
-    <AuraBackdrop url={activeCover} fixed />
     {!data ? stage.error ? <LoadError error={stage.error} retry={stage.refetch} /> : <Skeleton stage /> :
       !hasAny ? <p className="empty">本季暂无热度榜数据</p> :
       <div key={data.boardId} className="stage-stack">

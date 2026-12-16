@@ -6,6 +6,7 @@ import { forecastLabels } from "../features/kizashi/forecast"
 import { CurvePanel } from "../features/kizashi/CurvePanel"
 import { ExportCard } from "../features/kizashi/ExportCard"
 import { ProfileHeader } from "../features/profile/ProfileHeader"
+import { useAura } from "../features/stage/AuraBackdrop"
 import { Credits, Histories, Platforms } from "../features/profile/ProfileSections"
 import { VideoEvidence } from "../features/ranking/VideoEvidence"
 import "../styles/profile.css"
@@ -13,6 +14,7 @@ import "../styles/profile.css"
 export default function AnimePage({ id, back }: { id: string; back: () => void }) {
   const profile = useAnimeDetail(Number(id))
   const data = profile.data
+  useAura(data?.anime.coverUrl ?? null)
   useEffect(() => {
     if (data?.anime) recent.add(data.anime)
   }, [data?.anime])
