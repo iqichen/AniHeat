@@ -39,8 +39,6 @@ data/tuning.json
 data/settled.json
 data/ip_order_lists.json
 data/quotes.json
-data/roll_override.json
-data/maint_no_cooldown.json
 cache/
 
 # 模型大体积调试包（仅允许 kizashi/weights/ 下轻量线上权重入库）

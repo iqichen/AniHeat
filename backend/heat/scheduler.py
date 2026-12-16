@@ -12,8 +12,8 @@ from .store import HeatStore
 
 class HeatScheduler:
     def __init__(self, store: HeatStore | None = None, engine: HeatEngine | None = None,
-                 *, db_path=None, index_db=None):
-        self.store = store or getattr(engine, "store", None) or HeatStore(db_path=db_path, index_db=index_db)
+                 *, db_path=None):
+        self.store = store or getattr(engine, "store", None) or HeatStore(db_path=db_path)
         self.engine = engine
         self._owns_engine = engine is None
         self._stopping = False

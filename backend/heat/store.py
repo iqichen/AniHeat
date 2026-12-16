@@ -61,8 +61,8 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
 
 
 class HeatStore:
-    def __init__(self, db_path=None, index_db=None, *, anime_db=None):
-        self.db_path = Path(db_path or anime_db or index_db or db.ANIME_DB)
+    def __init__(self, db_path=None):
+        self.db_path = Path(db_path or db.ANIME_DB)
 
     def _targets(self, condition: str, args: tuple) -> list[AnimeTarget]:
         with read_only(self.db_path) as con:
@@ -185,8 +185,13 @@ class HeatStore:
                 for e in entries or ():
                     if e.score > 0:
                         self._write_entry(con, run, kind, e)
-            if period == "seasonal" and males is not None and females is not None:
-                self.sync_appearances_from_heat(con, males, females)
+            if period == "seasonal":
+                if males is not None and females is not None:
+                    self.sync_appearances_from_heat(con, males, females)
+                con.execute("""
+                    DELETE FROM ranking_run
+                    WHERE season=? AND period_type='seasonal' AND is_current=0 AND run_id<>?
+                """, (season, run))
             return run
 
     @staticmethod
@@ -280,7 +285,6 @@ class HeatStore:
 
     @staticmethod
     def _put_alias(con, kind, key, term, origin, verdict, mode, stamp):
-        # 与 migrate_to_v2.copy_aliases 的 term_norm 规则一致。
         text = unicodedata.normalize("NFKC", term).casefold()
         norm = "".join(c for c in text if not c.isspace() and not unicodedata.category(c).startswith("P"))
         if not norm:

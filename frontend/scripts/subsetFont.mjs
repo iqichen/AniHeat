@@ -1,16 +1,17 @@
-// 台词字体：读 data/talk.db 里全部台词用字，从完整霞鹜臻楷（scripts/fonts/LXGWZhenKaiGB-Regular.ttf）裁出
+// 台词字体：读 data/quotes.json 里全部台词用字，从完整霞鹜臻楷（scripts/fonts/LXGWZhenKaiGB-Regular.ttf）裁出
 // src/assets/ZhenKai-quotes.woff2。需要 fonttools + brotli（pip install fonttools brotli）。
 // 没装时只警告、保留现有字体文件，不挡构建。
 import { execFileSync } from "node:child_process";
 import { python, root } from "./pyenv.mjs";
 const py = `
-import sqlite3, sys, os
+import json, sys, os
 try:
     from fontTools import subset
 except ImportError:
     print("WARN 没装 fonttools，跳过裁字体（pip install fonttools brotli）"); sys.exit(0)
-rows = sqlite3.connect("file:data/talk.db?mode=ro", uri=True).execute("SELECT text, char_name, work FROM quote").fetchall()
-chars = set("".join("".join(r) for r in rows))
+with open("data/quotes.json", encoding="utf-8-sig") as f:
+    rows = json.load(f)
+chars = set("".join(row.get(k) or "" for row in rows for k in ("text", "char", "work", "lines")))
 chars |= set(chr(c) for c in range(0x20, 0x7f))           # ASCII
 chars |= set("，。！？、；：…—～·「」『』“”‘’（）《》【】")   # 常用中文标点
 text = "".join(sorted(chars))

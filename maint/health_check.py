@@ -4,13 +4,14 @@
 检查项：
   E tuning.json 视频下架/搜索词屏蔽指向不存在的番；ban_pool_groups 指向不存在的 IP
   E bili_heat_overrides.banned 的 bgm_id 不存在
-  E quote_exclude 关键词出现在 talk.db 台词
+  E quote_exclude 关键词出现在 quotes.json 台词
   W 不同番 / 不同角色之间别名或名字撞车
   W 角色 ip_id 与出场番的 ip_id 不一致；anime 缺 mal_id
 """
 from __future__ import annotations
 
 import collections
+import json
 import os
 import sys
 
@@ -18,7 +19,7 @@ from backend.db_v2.kizashi_queries import load_latest_metrics
 from backend.db_v2.v2_schema import open_v2
 from backend.lib.db import ANIME_DB, DATA_DIR
 
-TALK_DB = os.path.join(DATA_DIR, "talk.db")
+QUOTES = os.path.join(DATA_DIR, "quotes.json")
 
 
 def _norm(s: str) -> str:
@@ -61,12 +62,13 @@ def _check(con):
             E(f"bili_heat_overrides.banned {k} 不在库")
 
     # 台词禁入
-    if os.path.exists(TALK_DB):
-        with open_v2(TALK_DB, readonly=True) as tc:
-            q = " ".join(" ".join(r) for r in tc.execute("SELECT text, char_name, work FROM quote")).lower()
+    if os.path.exists(QUOTES):
+        with open(QUOTES, encoding="utf-8-sig") as f:
+            rows = json.load(f)
+        q = " ".join(row.get(k) or "" for row in rows for k in ("text", "char", "work", "lines")).lower()
         hit = [k for k in doc["quote_exclude"]["keywords"] if k.lower() in q]
         if hit:
-            E("talk.db 台词命中 quote_exclude：" + "、".join(hit))
+            E("quotes.json 台词命中 quote_exclude：" + "、".join(hit))
 
     # 别名撞车：番（按 IP 去重）
     owner = collections.defaultdict(set)

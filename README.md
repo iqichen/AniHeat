@@ -13,7 +13,7 @@
   - 基于 **EM Mixture Cure** 生存架构 + **7 参数条件时间曲线**（按跨市场客观热度与原创属性动态调节官宣时间分布）；
   - 严格剔除人工主观评级与单一社区互动偏置，采用 **15 个纯客观因果特征**（中/日/欧美跨市场去通胀热度、制作委员会结构、监督/制作公司折内先验、原作卷数储备、原创故事完结度等）；
   - 未来时间切分 `time_23 AUC = 0.871`，全量 `OOF AUC = 0.876`，新番校准误差 `ECE10 < 5%`。
-- **v2 双库解耦架构**：业务主库（自建代理主键 `anime_id`）与 44 季热度索引库分离，单进程 FastAPI + Uvicorn 即可部署。
+- **V2 单库架构**：`data/anime.db` 统一存储番剧、角色、44 季三榜与 Kizashi 2.1 预测快照，使用 FastAPI + Uvicorn 部署。
 
 ---
 
@@ -42,7 +42,7 @@ python -m venv .venv
 # 2. 构建前端
 cd frontend && npm install && npm run build && cd ..
 
-# 3. 启动服务（需自行准备 data/anime.db 与 data/heat_index.db）
+# 3. 启动服务（需自行准备 data/anime.db 和 data/quotes.json）
 python serve.py
 ```
 

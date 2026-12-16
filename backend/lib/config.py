@@ -97,7 +97,7 @@ ANIME_ALIAS_CAND_TOP = 3          # 每部番最多列几个
 
 # 名额。
 DEEP_ANIME_COUNT = 15
-RESTRICTED_TOP_N = 5              # 受限番剧（见 rank/restricted_anime.py）：初筛进当季前几才上番剧榜、角色正常排；否则名下角色只留角色榜（男女分开）前几
+RESTRICTED_TOP_N = 5              # 受限番剧：初筛进当季前几才上番剧榜、角色正常排；否则名下角色只留角色榜（男女分开）前几
 DASHBOARD_RANK_COUNT = 15
 RANK_COOLDOWN_SEC = 30 * 60     # 同一季两轮实时计算的最短间隔（每季各算各的，从这一季上一轮开跑算起，取消或被拦截也算；站长设备不受限）
 RANK_SLOW_ALERT_SEC = 20 * 60     # 一轮算了这么久还没完就提醒（每轮只提醒一次）

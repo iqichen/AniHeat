@@ -20,11 +20,10 @@ from backend.web.windows import forecast
 def client(tmp_path_factory):
     # 在副本里设置可预测的快照，不依赖后台建模进度，也不修改宿主数据库。
     target = tmp_path_factory.mktemp("web") / "anime.db"
-    with database(repo.anime_db) as source, closing(sqlite3.connect(target)) as dest:
+    with database(repo.db_path) as source, closing(sqlite3.connect(target)) as dest:
         source.backup(dest)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(repo, "anime_db", target)
-        patch.setattr(repo, "index_db", target)
+        patch.setattr(repo, "db_path", target)
         with TestClient(create_app(enable_background=False)) as connection:
             board = repo.get_board("2026-10")
             item = next(r for r in board["rows"] if r["bgm_id"] and r["ip_id"])
@@ -120,20 +119,29 @@ def test_media(client):
 
 
 def test_cold_poster(client, monkeypatch):
-    from backend import server
-    cache = {}
+    from backend.server import boards
+    from PIL import Image
 
-    def paint(label, job_id):
-        cache[label] = b"png"
-
-    boards = SimpleNamespace(poster_png=lambda label, job_id: cache.get(label),
-                             board_payload=paint)
-    monkeypatch.setattr(server, "boards", boards, raising=False)
+    board = repo.get_boards("2026-10")
+    draw = Mock(return_value=Image.new("RGB", (2, 2)))
+    monkeypatch.setattr(boards.poster, "draw_dashboard", draw)
+    boards._render.cache_clear()
     for season in ("2026-10", "2026年10月"):
         response = client.get("/api/poster", params={"season": season})
-        assert response.status_code == 200 and response.content == b"png"
+        assert response.status_code == 200 and response.content.startswith(bytes.fromhex("89504e47"))
         assert response.headers["content-type"] == "image/png"
-    assert list(cache) == ["2026年10月"]
+    draw.assert_called_once()
+    for group, rows in zip(("anime", "male", "female"), draw.call_args.args[:3]):
+        first = board[group][0]
+        assert rows[0][1]["score"] == int(first["score"])
+        if group != "anime":
+            assert rows[0][1]["anime"] == first["anime_raw"]
+    monkeypatch.setattr(repo, "get_boards", lambda key: dict(board, run_id=board["run_id"] + 1))
+    assert client.get("/api/poster?season=2026-10").status_code == 200
+    assert draw.call_count == 2
+    monkeypatch.setattr(repo, "get_boards", lambda key: None)
+    assert client.get("/api/poster?season=2026-10").status_code == 404
+    boards._render.cache_clear()
 
 
 @pytest.mark.parametrize("url", ["/api/talk/posts", "/api/nope", "/api/talk/me"])
@@ -169,7 +177,7 @@ def test_force_heat_requires_admin_and_shared_cooldown(client, monkeypatch, tmp_
     monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
     monkeypatch.setattr(db, "WEB_DB", str(tmp_path / "web.db"))
     monkeypatch.setattr(db, "_web_ready", False)
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         first, second = con.execute("""
             SELECT anime_id, bgm_id, ip_id FROM anime JOIN ip USING(ip_id)
             WHERE bgm_id > 0 GROUP BY ip_id LIMIT 2

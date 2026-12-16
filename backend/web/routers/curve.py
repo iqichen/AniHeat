@@ -32,7 +32,7 @@ def ranked(status, sort, year, q, limit, offset):
     if year:
         where.append("substr(a.start_date,1,4)=?")
         args.append(str(year))
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         source = "FROM curve_snapshot c JOIN anime a ON a.anime_id = c.anime_id"
         source += " WHERE " + " AND ".join(where)
         result["total"] = con.execute("SELECT count(*) " + source, args).fetchone()[0]
@@ -59,7 +59,7 @@ def curve_list(status: Literal["pending", "announced", "completed", "all"] = "pe
 def windows(limit: int = Query(30, ge=1, le=500)):
     rows = repo.get_golden_windows(limit)
     if rows:
-        with database(repo.anime_db) as con:
+        with database(repo.db_path) as con:
             marks = ",".join("?" for _ in rows)
             titles = {r["anime_id"]: dict(r) for r in con.execute(f"""
                 SELECT anime_id,name_cn,name_jp,studio,start_date,end_date,NULLIF(trim(cover_url),'') AS cover_url

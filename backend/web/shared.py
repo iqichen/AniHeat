@@ -68,7 +68,7 @@ def record(row):
 
 def stats():
     meta = repo.get_latest_curve_meta()
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         anime, chars = con.execute('SELECT (SELECT count(*) FROM anime), '
                                    '(SELECT count(*) FROM "character")').fetchone()
         count = con.execute("SELECT count(*) FROM curve_snapshot WHERE as_of=? AND model_version=?",

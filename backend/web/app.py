@@ -21,11 +21,11 @@ from .shared import ApiResponse, ROOT, repo
 def create_app(*, enable_background: bool = True):
     @asynccontextmanager
     async def lifespan(app):
-        init_v2_schema(repo.anime_db)
+        init_v2_schema(repo.db_path)
         scheduler = task = None
         try:
             if enable_background:
-                store = HeatStore(db_path=repo.anime_db)
+                store = HeatStore(db_path=repo.db_path)
                 scheduler = HeatScheduler(store=store)
                 await scheduler.start()
                 app.state.heat_scheduler = app.state.jobs = scheduler

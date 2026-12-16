@@ -25,6 +25,11 @@ _LATEST = """
 """
 
 
+_RUNS = """
+    SELECT run_id,season,period_type,period_key,as_of,half_days,algorithm_version,
+           baseline_json,stats_json,is_current,status,created_at
+    FROM ranking_run
+"""
 _V2_BOARDS = """
     SELECT b.run_id AS board_id, b.season, b.as_of AS captured_at, b.created_at AS indexed_at,
            count(CASE WHEN e.entity_type='anime' THEN 1 END) AS anime_count,
@@ -51,12 +56,9 @@ def _ranks(kind):
                e.entity_type, e.entity_id, e.video_count, e.up_count, e.rank_delta,
                e.score_change_pct, e.flags_json,
                CASE e.entity_type WHEN 'char_m' THEN 'M' WHEN 'char_f' THEN 'F' END AS gender,
-               coalesce(e.char_id, CASE WHEN e.entity_id GLOB 'v1_char:*'
-                        THEN CAST(substr(e.entity_id,9) AS INTEGER) END) AS char_id,
+               e.char_id,
                e.title AS char_raw, coalesce(a.name_cn,a.name_jp,'') AS anime_raw,
-               CASE WHEN b.source_board_id IS NOT NULL OR e.entity_id GLOB 'v1_*'
-                    THEN coalesce(json_extract(e.flags_json,'$[0]'),'unresolved')
-                    WHEN e.anime_id IS NULL THEN 'unresolved' ELSE 'exact' END AS match_status
+               CASE WHEN e.anime_id IS NULL THEN 'unresolved' ELSE 'exact' END AS match_status
         FROM ranking_run b JOIN ranking_entry e USING(run_id)
         LEFT JOIN anime a ON a.anime_id=e.anime_id
         WHERE b.period_type=? AND b.is_current=1 AND b.status<>'draft' AND {types}
@@ -109,25 +111,16 @@ def _history(con, kind, condition, params, period="seasonal"):
 
 class HeatIndexRepository:
     def __init__(self, db_path=None):
-        self.anime_db = Path(db_path or db.ANIME_DB)
-
-    @property
-    def index_db(self):
-        """同一数据库路径的别名，不打开第二个连接。"""
-        return self.anime_db
-
-    @index_db.setter
-    def index_db(self, path):
-        self.anime_db = path
+        self.db_path = Path(db_path or db.ANIME_DB)
 
     def list_seasons(self, period: str = "seasonal") -> list[dict]:
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             return _rows(con, _V2_BOARDS + " ORDER BY season DESC", (period,))
 
     def list_weekly_runs(self, season: str | None = None, limit: int = 20) -> list[dict]:
-        with read_only(self.anime_db) as con:
-            return [_decode(r) for r in con.execute("""
-                SELECT * FROM ranking_run WHERE period_type='weekly' AND status<>'draft' AND (? IS NULL OR season=?)
+        with read_only(self.db_path) as con:
+            return [_decode(r) for r in con.execute(_RUNS + """
+                WHERE period_type='weekly' AND status<>'draft' AND (? IS NULL OR season=?)
                 ORDER BY as_of DESC,run_id DESC LIMIT ?
             """, (season, season_key(season) if season else None, max(0, limit)))]
 
@@ -136,9 +129,9 @@ class HeatIndexRepository:
         if period not in ("seasonal", "weekly"):
             raise ValueError(period)
         key = season_key(season)
-        with read_only(self.anime_db) as con:
-            run = con.execute("""
-                SELECT * FROM ranking_run WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft'
+        with read_only(self.db_path) as con:
+            run = con.execute(_RUNS + """
+                WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft'
             """, (key, period)).fetchone()
             if not run:
                 return None
@@ -174,21 +167,21 @@ class HeatIndexRepository:
         return dict(board, board_type=board_type, rows=rows)
 
     def get_anime_history(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             return _history(con, "anime", "r.bgm_id=?", (bgm_id,), period)
 
     def get_ip_history(self, ip_id: str, period: str = "seasonal") -> list[dict]:
         """按季度、名次返回该 IP 下各番剧的榜单记录。"""
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             return _history(con, "anime", "r.ip_id=?", (ip_id,), period)
 
     def get_char_history(self, char_id: int, period: str = "seasonal") -> list[dict]:
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             return _history(con, "char", "r.char_id=?", (char_id,), period)
 
     def get_anime_characters_in_boards(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
         """最好名次对应的整行及历史最高分。未识别的行各自保留。"""
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             return _rows(con, f"""
                 WITH records AS (
                     SELECT r.*, max(score) OVER entity AS best_score,
@@ -212,7 +205,7 @@ class HeatIndexRepository:
 
     def get_anime_detail(self, bgm_id: int) -> dict | None:
         """单库详情，外部 ID 优先，未绑定 Bangumi 时允许按内部 ID 查找。"""
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             row = con.execute("SELECT * FROM anime WHERE bgm_id=?", (bgm_id,)).fetchone()
             if not row:
                 row = con.execute("SELECT * FROM anime WHERE anime_id=?", (bgm_id,)).fetchone()
@@ -223,7 +216,7 @@ class HeatIndexRepository:
             return detail
 
     def get_curve_snapshot(self, bgm_id: int) -> dict | None:
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             source = "SELECT c.*, a.bgm_id FROM curve_snapshot c JOIN anime a USING(anime_id)"
             row = con.execute(f"""
                 SELECT * FROM ({source}) WHERE (as_of,model_version)=({_LATEST}) AND bgm_id=?
@@ -238,7 +231,7 @@ class HeatIndexRepository:
         names = ", ".join(columns)
         placeholders = ", ".join("?" for _ in columns)
         updates = ", ".join(f"{name}=excluded.{name}" for name in columns)
-        with open_v2(self.anime_db) as con:
+        with open_v2(self.db_path) as con:
             def identity(row):
                 if row.get("anime_id") is not None:
                     return row["anime_id"]
@@ -258,7 +251,7 @@ class HeatIndexRepository:
         return len(rows)
 
     def get_latest_curve_meta(self) -> tuple[str, str] | None:
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             row = con.execute(_LATEST).fetchone()
             return tuple(row) if row else None
 
@@ -285,7 +278,7 @@ class HeatIndexRepository:
         """最新批次中未官宣且有窗口概率的番，附最近一次上榜信息。"""
         if limit <= 0:
             return []
-        with read_only(self.anime_db) as con:
+        with read_only(self.db_path) as con:
             source = "SELECT c.*, a.bgm_id FROM curve_snapshot c JOIN anime a USING(anime_id)"
             return _rows(con, f"""
                 WITH latest AS ({_LATEST}),

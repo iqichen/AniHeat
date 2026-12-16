@@ -25,7 +25,7 @@ def catalog(season: str = ""):
 
     context = SeasonContext.from_label(label(season or current()))
     titles = {}
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         for item in con.execute("""
             SELECT a.anime_id, a.bgm_id AS bangumi_id, a.ip_id, a.name_cn AS title_cn,
                    a.name_jp AS title_jp, a.start_date,
@@ -60,7 +60,7 @@ def chars(ids: str):
     if any(not s.isdecimal() or len(s) > 18 for s in values):
         fail(400, "invalid_ids", "番剧编号无效")
     rows = []
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         for bid in dict.fromkeys(map(int, values)):
             anime = con.execute("SELECT anime_id FROM anime WHERE bgm_id=?", (bid,)).fetchone()
             if not anime:
@@ -154,4 +154,4 @@ async def job_poster(request: Request, job_id: str):
     job = await job_detail(request, job_id)
     if job["status"] != "done":
         fail(409, "poster_pending", "本轮尚无海报")
-    return poster_response(job["season"], job_id)
+    return poster_response(job["season"])

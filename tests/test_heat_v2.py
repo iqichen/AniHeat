@@ -257,8 +257,7 @@ def test_web_v2_weekly_and_live_heat_routes(tmp_path, monkeypatch):
     store.publish_board(BoardResult("2026-07", "weekly", "2026-07-15T00:00:00+08:00", 7.0, ALGORITHM_VERSION, entries, base, {}))
     store.append_ip_heat("ip:z", 88888, quality="measured")
 
-    monkeypatch.setattr(repo, "anime_db", anime_db)
-    monkeypatch.setattr(repo, "index_db", anime_db)
+    monkeypatch.setattr(repo, "db_path", anime_db)
     with TestClient(create_app(enable_background=False)) as client:
         wk = client.get("/api/heat/weekly?season=2026-07")
         assert wk.status_code == 200, wk.text

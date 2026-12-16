@@ -20,7 +20,7 @@ from backend.lib.db import ANIME_DB
 
 
 async def run(args) -> int:
-    store = HeatStore(anime_db=ANIME_DB)
+    store = HeatStore(db_path=ANIME_DB)
     ids = {s.strip() for s in args.ids.split(",") if s.strip()} if args.ids else None
     ips = store.pending_ips(0 if args.force else args.fresh_days, ids)
     if args.limit:

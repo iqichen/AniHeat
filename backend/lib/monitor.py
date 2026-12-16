@@ -324,7 +324,7 @@ def record_stat(kind: str, headers, peer: str, **extra) -> None:
     """一条统计。访客号 vid 用来把同一次浏览器里的操作串起来；IP、设备和系统只是附注。
 
     page_view 打开网页，generate 开始生成某季热度榜，save 下载某季热度图，
-    curve_open 点开某部续作详情，curve_export 导出续作图，talk_post 发了一帖（只记帖子 id，正文在 talk.db）。
+    curve_open 点开某部续作详情，curve_export 导出续作图。
     """
     try:
         ua = (headers.get("User-Agent") or "")[:UA_MAX]

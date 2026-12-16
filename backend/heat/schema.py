@@ -8,12 +8,12 @@ from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.lib import db
 
 
-def _path(db_path, index_db):
-    return Path(db_path or index_db or db.ANIME_DB)
+def _path(db_path):
+    return Path(db_path or db.ANIME_DB)
 
 
-def init_v2_schema(db_path=None, *, index_db=None) -> None:
-    path = _path(db_path, index_db)
+def init_v2_schema(db_path=None) -> None:
+    path = _path(db_path)
     if path.is_file() and path.stat().st_size:
         with open_v2(path, readonly=True) as con:
             if not db.is_v2(con) and con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
@@ -22,8 +22,8 @@ def init_v2_schema(db_path=None, *, index_db=None) -> None:
 
 
 @contextmanager
-def read_write(db_path=None, *, index_db=None):
-    path = _path(db_path, index_db)
+def read_write(db_path=None):
+    path = _path(db_path)
     if not path.exists() or not path.stat().st_size:
         init_v2_schema(path)
     else:
@@ -35,7 +35,7 @@ def read_write(db_path=None, *, index_db=None):
 
 
 @contextmanager
-def read_only(db_path=None, *, index_db=None):
-    with open_v2(_path(db_path, index_db), readonly=True) as con:
+def read_only(db_path=None):
+    with open_v2(_path(db_path), readonly=True) as con:
         con.execute("BEGIN")
         yield con

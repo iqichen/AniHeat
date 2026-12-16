@@ -33,7 +33,7 @@ def decorate(row):
 
 
 def heat_store():
-    return HeatStore(db_path=repo.anime_db)
+    return HeatStore(db_path=repo.db_path)
 
 
 def weekly_board(key, limit=50):

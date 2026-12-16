@@ -217,7 +217,7 @@ def _ban_badge(img: Image.Image, x: int, cy: int, label: str) -> None:
 
 
 def _display_row(item) -> tuple[str, str, int]:
-    """(展示名, 番名, 热度)。番名是目录名。角色名在 rows_to_board 里已按分隔符切开。"""
+    """(展示名, 番名, 热度)。番名是目录名。角色名已按分隔符切开。"""
     name, info = item
     anime = info.get("anime")
     if anime:
@@ -263,8 +263,9 @@ def draw_dashboard(
         light = _lerp(accent, WHITE, 0.45)
         _trect(img, [x, 330, x + COL_W, 420], 24, fill=accent + (235,))
         ImageDraw.Draw(img).text((x + COL_W // 2, 375), f"{head} TOP {rank_n}", font=_font(42, True), fill=WHITE, anchor="mm")
-        items = [_display_row(item) for item in list(rows)[:rank_n]]
-        bans = [names_db.ban_label(names_db.ban_status_by_name(n)) if ci == 0 else "" for n, _, _ in items]
+        shown = list(rows)[:rank_n]
+        items = [_display_row(item) for item in shown]
+        bans = [names_db.ban_label(info.get("ban", "none")) for _, info in shown]
         scores = [score for _, _, score in items]
         base = (scores[2] if len(scores) >= 3 else max(scores, default=1)) or 1
         y = LIST_TOP

@@ -47,7 +47,7 @@ def _load() -> dict:
                 for bid, ip, order, title in con.execute("select bgm_id, ip_id, ip_order, name_cn from anime where bgm_id is not null"):
                     data["ip_of"][int(bid)] = ip
                     data["titles"][int(bid)] = str(title or "").strip()
-                    if order is None or ip in restricted_ips:   # 受限番剧，见 rank/restricted_anime.py
+                    if order is None or ip in restricted_ips:   # 受限番剧
                         data["restricted_anime"].add(int(bid))
                 for ip, n, nj in con.execute("SELECT ip_id, name_cn, name_jp FROM ip"):
                     data["ips"][ip] = {"name_cn": n, "name_jp": nj, "aliases": aliases.get(("ip", ip), [])}
@@ -71,7 +71,7 @@ def _load() -> dict:
 
 
 def is_restricted_anime(bid) -> bool:
-    """受限番剧集合查表；判定口径和规则见 rank/restricted_anime.py（外面一律走 restricted_anime.is_restricted_anime）。"""
+    """按 bgm_id 查询受限番剧集合。"""
     b = _bid(bid)
     return bool(b) and b in _load()["restricted_anime"]
 
@@ -277,15 +277,6 @@ def ban_label(status: str) -> str:
     if status == "hard":
         return config.BAN_LABEL_BLOCKED
     return ""
-
-
-def ban_status_by_name(name: str) -> str:
-    """按番名（anime.name_cn）查屏蔽档位：none / soft（视频下架）/ hard（搜索词屏蔽）。查不到当 none。"""
-    text = str(name or "").strip()
-    if not text:
-        return "none"
-    rows = db.query("select bgm_id from anime where name_cn=? limit 1", (text,), str(DB), rows=False)
-    return manual_lists.ban_status(rows[0][0]) if rows else "none"
 
 
 _NAME_SEG_RE = re.compile("[" + re.escape("".join(sorted(set(_CHAR_NAME_CUTS) | set(_MIDDLE_DOTS) | set("）)")))) + "]")

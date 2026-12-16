@@ -1,6 +1,6 @@
 """读手工名单。两份文件分开缓存，谁改了只重读谁。
 
-data/settled.json（不常改）：共用禁用池、热度人工口径、台词禁入、受限 IP（restricted_ips，见 rank/restricted_anime.py）。
+data/settled.json（不常改）：共用禁用池、热度人工口径、台词禁入、受限 IP（restricted_ips）。
 data/tuning.json（常改）：灰名单与系数（name_rules）、屏蔽词（alias_blocklist）、彩蛋角色（easter_chars）、视频下架（ban_takedown）、搜索词屏蔽（ban_blocked）。
 各段的含义见文件里每段的「说明」。
 屏蔽词 patterns 存为正则字符串列表，加载时去空白拼成一个 (a|b|…) 忽略大小写编译。

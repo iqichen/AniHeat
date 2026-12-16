@@ -1,5 +1,6 @@
 """单库集成验证。仅使用 tmp_path，关闭后台调度和网络请求。"""
 import asyncio
+import sqlite3
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -85,8 +86,7 @@ def test_alias_board_and_web(catalog, monkeypatch):
              p_remain=0.6, window_prob=0.2),
         dict(anime_id=8, announced=0, status="pending", p_total=0.3)])
     assert index.get_board("2026-07")["rows"][0]["p_remain"] == 0.6
-    monkeypatch.setattr(repo, "anime_db", catalog)
-    monkeypatch.setattr(repo, "index_db", catalog)
+    monkeypatch.setattr(repo, "db_path", catalog)
     monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
     with TestClient(create_app(enable_background=False)) as web:
         web.headers["Authorization"] = "Bearer test-token"
@@ -117,8 +117,7 @@ def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
 
     store = HeatStore(catalog)
     index = HeatIndexRepository(db_path=catalog)
-    monkeypatch.setattr(repo, "anime_db", catalog)
-    monkeypatch.setattr(repo, "index_db", catalog)
+    monkeypatch.setattr(repo, "db_path", catalog)
     runs = {}
     for period, score in (("seasonal", 90), ("weekly", 7)):
         def entry(title, cid=None):
@@ -158,3 +157,40 @@ def test_three_boards_share_run_and_rollback(catalog, monkeypatch):
     assert index.get_board("2026-07", "male")["rows"] == []
     assert index.get_board("2026-07", "female")["rows"] == []
     assert index.get_board("2026-07", "male", "weekly")["board_id"] == runs["weekly"]
+
+
+def test_seasonal_pruning_and_weekly_history(catalog):
+    store = HeatStore(catalog)
+    video = TopVideoEvidence("BV1", "星海", "UP", 1, 100, 1, 90, 1)
+    entry = ScoredEntry(7, 701, "ip:z", "星海", 90, 1, 1., 1, 5, top_videos=(video,))
+    result = BoardResult("2026-07", "seasonal", "2026-09-01", 90, HEAT_ALGO, [entry], {}, {})
+    store.publish_board(result)
+    other = store.publish_board(replace(result, season="2026-04"))
+    weekly = replace(result, period_type="weekly")
+    week1 = store.publish_board(weekly)
+    week2 = store.publish_board(replace(weekly, as_of="2026-09-08"))
+    latest = store.publish_board(result)
+
+    def snapshot(con):
+        return {table: [tuple(r) for r in con.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+                for table in ("ranking_run", "ranking_entry", "ranking_top_video", "appearance")}
+
+    with open_v2(catalog) as con:
+        before = snapshot(con)
+        assert dict(con.execute("SELECT run_id, is_current FROM ranking_run")) == {
+            other: 1, week1: 0, week2: 1, latest: 1,
+        }
+        for table in ("ranking_entry", "ranking_top_video"):
+            assert [r[0] for r in before[table]] == [other, week1, week2, latest]
+        assert not con.execute("PRAGMA foreign_key_check").fetchall()
+        con.execute("INSERT INTO character(char_id,name_cn,gender) VALUES (7,'小海','M')")
+        con.execute("""
+            CREATE TRIGGER fail_cleanup AFTER DELETE ON ranking_run BEGIN
+                SELECT RAISE(ABORT, 'cleanup failed');
+            END
+        """)
+
+    with pytest.raises(sqlite3.IntegrityError, match="cleanup failed"):
+        store.publish_board(result, males=[replace(entry, title="小海", char_id=7)], females=[])
+    with open_v2(catalog, readonly=True) as con:
+        assert snapshot(con) == before

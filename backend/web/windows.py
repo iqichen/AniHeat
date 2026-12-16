@@ -47,12 +47,12 @@ def _current_prior(row, curve, p, start, length, span):
 def _snapshots(repo, today):
     from kizashi.inference import shape as curve_io
 
-    rows = build.load_rows(repo.anime_db)
+    rows = build.load_rows(repo.db_path)
     if not rows:
         return []
     curve = curve_io.load(build.MODEL_PATH)
     seq, modifiers = build.load_seq(with_modifiers=True)
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         ips = dict(con.execute("SELECT bgm_id, ip_id FROM anime"))
     out = []
     for row in rows:

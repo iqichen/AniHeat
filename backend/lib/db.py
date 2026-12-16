@@ -16,7 +16,6 @@ DATA_DIR = os.path.join(APP_DIR, "data")
 CACHE_DIR = os.path.join(APP_DIR, "cache")
 LOG_DIR = os.path.join(CACHE_DIR, "logs")
 WEB_DB = os.environ.get("FJ_WEB_DB") or os.path.join(DATA_DIR, "web.db")  # 网站运行数据：事件、访问统计、日表
-ALIAS_LOG_DB = os.environ.get("FJ_ALIAS_LOG_DB") or os.path.join(DATA_DIR, "alias_log.db")  # 常用名增删记录
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 ANIME_DB = os.environ.get("FJ_ANIME_DB") or os.path.join(DATA_DIR, "anime.db")
 SETTLED_JSON = os.environ.get("FJ_SETTLED_JSON") or os.path.join(DATA_DIR, "settled.json")  # 不常改：热度口径、台词禁入

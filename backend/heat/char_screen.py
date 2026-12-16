@@ -16,13 +16,11 @@ import requests
 
 from backend.animedb.bgm_common import API, Bgm
 from backend.db_v2.v2_schema import season_key
-from backend.lib import db, timeutil
+from backend.lib import timeutil
 
 from .schema import read_only, read_write
 from .scoring import normalize
 from .store import HeatStore
-
-V1 = Path(db.DATA_DIR) / "archive/v1/anime.db"
 
 
 def _gender(value):
@@ -48,14 +46,16 @@ def _fields(detail):
 
 def _reference(path):
     by_id, by_name = {}, {}
-    if path and Path(path).is_file():
-        with read_only(path) as con:
-            for r in con.execute("SELECT bgm_char_id,name_cn,name_jp,gender,aliases FROM character"):
+    with read_only(path) as con:
+        for r in con.execute("""
+            SELECT bgm_char_id,ip_id,name_cn,name_jp,gender FROM character WHERE status='active'
+        """):
+            if r["bgm_char_id"] is not None:
                 by_id[r["bgm_char_id"]] = r
-                for name in (r["name_cn"], r["name_jp"]):
-                    key = normalize(name)
-                    if key:
-                        by_name[key] = r if key not in by_name or by_name[key] is r else None
+            for name in (r["name_cn"], r["name_jp"]):
+                if name and r["ip_id"]:
+                    key = (r["ip_id"], normalize(name))
+                    by_name[key] = r if key not in by_name or by_name[key] is r else None
     return by_id, by_name
 
 
@@ -87,9 +87,9 @@ def _cache(path):
 
 
 class CharacterScreener:
-    def __init__(self, db_path=None, *, v1_ref=V1, bgm_cache=None, tag_cache=None, fetch_tags=False):
+    def __init__(self, db_path=None, *, bgm_cache=None, tag_cache=None, fetch_tags=False):
         self.store = HeatStore(db_path)
-        self.by_id, self.by_name = _reference(v1_ref)
+        self.by_id, self.by_name = _reference(self.store.db_path)
         self.bgm = None if bgm_cache else Bgm()
         self.cache = _cache(bgm_cache)
         self.tags = _cache(tag_cache)
@@ -143,7 +143,9 @@ class CharacterScreener:
         fields = _fields(detail)
         jp = detail.get("name") or item.get("name") or ""
         cn = next(iter(fields["简体中文名"]), "") or detail.get("name_cn") or item.get("name_cn") or ""
-        ref = self.by_id.get(cid) or self.by_name.get(normalize(cn)) or self.by_name.get(normalize(jp))
+        ref = self.by_id.get(cid) or self.by_name.get((t.ip_id, normalize(cn)))
+        if not ref:
+            ref = self.by_name.get((t.ip_id, normalize(jp)))
         gender = _gender(detail.get("gender") or next(iter(fields["性别"]), ""))
         extra = detail.get("aliases") or []
         if isinstance(extra, str):
@@ -156,15 +158,6 @@ class CharacterScreener:
                 cn = ref["name_cn"]
             if _gender(ref["gender"]) != "U":
                 gender = _gender(ref["gender"])
-            raw = ref["aliases"] or "[]"
-            try:
-                names = json.loads(raw)
-            except ValueError:
-                names = [raw]
-            if isinstance(names, list):
-                aliases.extend((a, "v1_ref") for a in names if isinstance(a, str)
-                               and 2 <= len(normalize(a)) <= 16 and re.search(r"[一-鿿]", a)
-                               and not re.search(r"列表|动画|漫画|角色|[ぁ-ヿ]", a))
         if not (cn or jp):
             return None
         return Candidate(t.anime_id, t.ip_id, cid, cn or jp, jp, gender, tuple(aliases),
@@ -293,13 +286,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--season", required=True)
     parser.add_argument("--top-k", type=int, default=110)
-    parser.add_argument("--v1-ref", default=V1)
     parser.add_argument("--bgm-cache", help='JSON {"subjects":{"123":[...]}, "characters":{"456":{...}}}')
     parser.add_argument("--tag-cache", help='JSON {"完整中文名":123}')
     parser.add_argument("--fetch-tags", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    engine = CharacterScreener(v1_ref=args.v1_ref, bgm_cache=args.bgm_cache,
+    engine = CharacterScreener(bgm_cache=args.bgm_cache,
                                tag_cache=args.tag_cache, fetch_tags=args.fetch_tags)
     for c in engine.screen(args.season, args.top_k, apply=args.apply):
         print(c.decision, f"{c.screen_score:.6f}", c.anime_id, c.bgm_char_id, c.name_cn, c.gender)

@@ -63,11 +63,6 @@ class SeasonContext:
 
     # ---- 文件 ----
     @property
-    def deep_heat_path(self) -> str:
-        """这一季的精排榜单。只有一份，每次出榜覆盖。"""
-        return os.path.join(common.cache_dir("heat"), f"deep_heat_{self.tag}.json")
-
-    @property
     def report_path(self) -> str:
         """这一季的热度报告。每次覆盖。"""
         return os.path.join(common.cache_dir("reports"), f"热度报告_{self.stamp}.txt")

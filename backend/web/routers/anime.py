@@ -13,7 +13,7 @@ def add_covers(rows):
     ids = list({r["anime_id"] for r in rows if r.get("anime_id") is not None})
     covers = {}
     if ids:
-        with database(repo.anime_db) as con:
+        with database(repo.db_path) as con:
             for start in range(0, len(ids), 900):
                 batch = ids[start:start + 900]
                 marks = ",".join("?" for _ in batch)
@@ -72,7 +72,7 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
     anime = record(row)
     aid, bid, ip_id = anime["anime_id"], anime["bgm_id"], anime["ip_id"]
     meta = repo.get_latest_curve_meta()
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         ip = con.execute("SELECT * FROM ip WHERE ip_id=?", (ip_id,)).fetchone()
         ip = record(ip) if ip else None
         if ip:
@@ -131,7 +131,7 @@ def matches(con, table, key, term, limit):
 def search(q: str, limit: int = Query(12, ge=1, le=100)):
     if not q.strip():
         return dict(anime=[], ips=[], characters=[])
-    with database(repo.anime_db) as con:
+    with database(repo.db_path) as con:
         return dict(anime=matches(con, "anime", "bgm_id", q.strip(), limit),
                     ips=matches(con, "ip", "ip_id", q.strip(), limit),
                     characters=matches(con, "character", "char_id", q.strip(), limit))

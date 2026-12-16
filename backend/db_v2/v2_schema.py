@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS ranking_run (
     algorithm_version TEXT NOT NULL, baseline_json TEXT NOT NULL DEFAULT '{}',
     stats_json TEXT NOT NULL DEFAULT '{}', is_current INTEGER NOT NULL DEFAULT 1 CHECK(is_current IN (0,1)),
     status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('published','frozen','draft')),
-    created_at TEXT NOT NULL, source_board_id INTEGER
+    created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_ranking_run_current ON ranking_run(season, period_type) WHERE is_current = 1;
 CREATE INDEX IF NOT EXISTS ix_ranking_run_period ON ranking_run(period_type, period_key, as_of DESC);

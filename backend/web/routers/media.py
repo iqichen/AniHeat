@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from backend.server import music
 
-from ..shared import ROOT, fail, label
+from ..shared import ROOT, fail, label, repo
 
 router = APIRouter()
 QUOTES = ROOT / "data/quotes.json"
@@ -29,13 +29,9 @@ def quotes():
         return []
 
 
-def poster_response(season, job_id=""):
+def poster_response(season):
     from backend.server import boards
-    key = label(season)
-    png = boards.poster_png(key, job_id)
-    if not png:
-        boards.board_payload(key, job_id)
-        png = boards.poster_png(key, job_id)
+    png = boards.poster_png(repo, label(season))
     if not png:
         fail(404, "poster_not_found", "该季度暂无海报")
     return Response(png, media_type="image/png")

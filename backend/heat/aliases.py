@@ -29,8 +29,8 @@ def _plain(value: str) -> str:
 
 class AliasResolver:
     def __init__(self, store: HeatStore | None = None, client: BiliSearchClient | None = None,
-                 *, db_path=None, index_db=None):
-        self.store = store or HeatStore(db_path=db_path, index_db=index_db)
+                 *, db_path=None):
+        self.store = store or HeatStore(db_path=db_path)
         self.client = client or BiliSearchClient()
         self._lock = asyncio.Lock()
         self._next = 0.0

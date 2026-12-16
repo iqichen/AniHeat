@@ -1,8 +1,7 @@
-"""角色引擎仅使用临时 V2、只读 V1 样本和离线 API 响应。"""
+"""角色引擎仅使用临时 V2 和离线 API 响应。"""
 import json
 import math
-import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import pytest
@@ -47,25 +46,23 @@ def _member(cid, relation="配角", cv=True):
     return {"id": cid, "relation": relation, "actors": [{"id": 1}] if cv else []}
 
 
-def _engine(path, subjects, details, ref=None, tags=None):
+def _engine(path, subjects, details, tags=None):
     bgm, tag = path.parent / "bgm.json", path.parent / "tag.json"
     bgm.write_text(json.dumps({"subjects": {101: [], 102: [], 103: [], 104: [], **subjects},
                                "characters": details}), encoding="utf8")
     tag.write_text(json.dumps(tags or {}), encoding="utf8")
-    return CharacterScreener(path, v1_ref=ref, bgm_cache=bgm, tag_cache=tag)
+    return CharacterScreener(path, bgm_cache=bgm, tag_cache=tag)
 
 
-def test_continuous_screen_reference_and_snapshot(database, tmp_path):
-    v1 = tmp_path / "v1.db"
-    with closing(sqlite3.connect(v1)) as con:
+def test_continuous_screen_reference_and_snapshot(database):
+    with open_v2(database) as con:
         con.executescript("""
-            CREATE TABLE character(bgm_char_id INTEGER PRIMARY KEY,name_cn,name_jp,gender,aliases);
-            INSERT INTO character VALUES
-              (501,'爱丽丝·莉亚','Alice','女','["小莉","星·之旅","星之旅 第二季","角色列表"]'),
-              (999,'前代勇者','Old Hero','男','[]'),
-              (998,'无关人物','Nobody','男','[]');
+            INSERT INTO character(char_id,ip_id,bgm_char_id,name_cn,name_jp,gender) VALUES
+              (1,'a',501,'爱丽丝·莉亚','Alice','F'),
+              (2,NULL,502,'前代勇者','Old Hero','M'),
+              (3,NULL,998,'无关人物','Nobody','M');
         """)
-    original = v1.read_bytes()
+    HeatStore(database).save_alias("char", 1, "小莉", origin="v1_ref")
     subjects = {101: [_member(502, "主角")],
                 102: [_member(501), _member(503, "客串"), _member(504, "背景"),
                       _member(505, cv=False), _member(506)]}
@@ -77,7 +74,7 @@ def test_continuous_screen_reference_and_snapshot(database, tmp_path):
         504: {"name": "背景乙", "stat": {"collects": 999, "comments": 10000}},
         506: {"name": "无性角色", "gender": "other"},
     }
-    engine = _engine(database, subjects, details, v1, {"爱丽丝·莉亚": 99, "莉亚": 999999})
+    engine = _engine(database, subjects, details, {"爱丽丝·莉亚": 99, "莉亚": 999999})
     rows = engine.screen(SEASON, top_k=2)
     assert [c.bgm_char_id for c in rows] == [501, 503, 502, 506]
     assert [c.decision for c in rows] == ["keep", "keep", "drop", "drop"]
@@ -87,16 +84,17 @@ def test_continuous_screen_reference_and_snapshot(database, tmp_path):
     expected = 3115**.30 * (3125 / (3100 + 1000 + 300 + 4 * 25))**.30 * math.sqrt(math.log(100) + 2)
     assert rows[0].screen_score == pytest.approx(expected)
     with open_v2(database, readonly=True) as con:
-        assert not con.execute("SELECT 1 FROM character").fetchone()
+        assert not con.execute("SELECT 1 FROM char_screen").fetchone()
+        assert con.execute("SELECT count(*) FROM character").fetchone()[0] == 3
 
     engine.screen(SEASON, top_k=2, apply=True)
     with open_v2(database, readonly=True) as con:
         cid = con.execute("SELECT char_id FROM character WHERE bgm_char_id=501").fetchone()[0]
     HeatStore(database).save_alias("char", cid, "星之旅", verdict="deny")
     engine.screen(SEASON, top_k=2, apply=True)
-    assert v1.read_bytes() == original
     with open_v2(database, readonly=True) as con:
-        assert con.execute("SELECT count(*) FROM character").fetchone()[0] == 2
+        assert con.execute("SELECT count(*) FROM character").fetchone()[0] == 4
+        assert con.execute("SELECT origin FROM alias WHERE term='小莉'").fetchone()[0] == "v1_ref"
         assert con.execute("SELECT count(*) FROM char_screen").fetchone()[0] == 2
         row = con.execute("""
             SELECT * FROM char_screen JOIN character USING(char_id) WHERE bgm_char_id=501

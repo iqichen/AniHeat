@@ -68,8 +68,8 @@ def _window(target: AnimeTarget, start: date, eval_ts: int) -> tuple[int, int]:
 
 class HeatEngine:
     def __init__(self, store: HeatStore | None = None, client: BiliSearchClient | None = None,
-                 *, concurrency: int = 6, db_path=None, index_db=None):
-        self.store = store or HeatStore(db_path=db_path, index_db=index_db)
+                 *, concurrency: int = 6, db_path=None):
+        self.store = store or HeatStore(db_path=db_path)
         self.client = client or BiliSearchClient()
         self.concurrency = max(1, concurrency)
 
