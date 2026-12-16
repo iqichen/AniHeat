@@ -1,36 +1,203 @@
-.observatory { padding: 16px var(--gutter) 10px; background: radial-gradient(ellipse 400px 300px at 8% 2%,#79e8d10d,transparent) }
-.model-head summary { list-style: none; cursor: pointer }
-.model-head summary::-webkit-details-marker { display: none }
-.model-head .model-label, .observatory h2, .model-head h1, .model-facts, .pager { display: flex; align-items: center; justify-content: space-between }
-.model-head h1 { font-size: 28px; letter-spacing: -.04em; margin: 5px 0 }
-.model-head[open] svg { transform: rotate(180deg) }
-.model-facts { justify-content: flex-start; gap: 14px; font-size: 12px; color: var(--color-muted) }
-.model-facts span:last-child { margin-left: auto; color: var(--color-kizashi) }
-.model-head p, .result-note { color: var(--color-muted); margin: 12px 0; line-height: 1.8; font-size: 13px }
-.observatory section { margin-top: 30px }
-.observatory h2 { margin-bottom: 12px; scroll-margin-top: calc(16px + var(--head)) }
-.observatory h2 small { font-weight: 400 }
-.window-rail { display: flex; gap: 12px; overflow-x: auto; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); scroll-snap-type: x mandatory; scroll-padding-inline: var(--gutter); scrollbar-width: none }
-.window-card { flex: 0 0 min(82%, 292px); position: relative; padding: 13px; scroll-snap-align: start; border-radius: 20px; background-image: radial-gradient(ellipse at left top,#f0cd921c,transparent 90%) }
-.window-card > a, .prediction-row, .prediction-row > a { display: flex; align-items: center; gap: 10px }
-.window-card > a { align-items: start }
-.window-card .cover { width: 75px; border-radius: 11px }
-.window-card strong, .prediction-row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere }
-.window-card small, .prediction-row a div small { display: block; font-size: 11px; margin-top: 4px }
-.window-card .probability { position: absolute; bottom: 10px; left: 98px }
-.window-card .probability span { color: #f0cd92; background: #f0cd920e; box-shadow: inset 0 0 0 1px #f0cd922b }
-.prediction-row { min-height: 70px; gap: 6px }
-.prediction-row > a { min-width: 0; flex: 1 }
-.prediction-row > a > div { min-width: 0 }
-.prediction-row a div small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-.prediction-row .cover { width: 32px }
-.prediction-row .probability span { padding: 0 7px; gap: 2px }
-.prediction-row .probability svg:first-child { display: none }
-.prediction-filters { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 6px; margin: 8px 0 15px }
-.prediction-filters select { min-width: 0; padding: 0 5px; font-size: 12px }
-.pager { margin-top: 14px }
+.observatory { padding: 12px var(--gutter) 10px; --accent: var(--color-kizashi) }
+.forecast-glass {
+  background: transparent; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.forecast-top, .forecast-heading, .lead-values, .lead-meta, .forecast-period, .forecast-pager {
+  display: flex; align-items: center; gap: 8px;
+}
+.forecast-top { margin-bottom: 12px; justify-content: space-between }
+.forecast-top .icon { color: var(--color-ink); flex: none }
+.kizashi-brand {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  min-width: 0; padding: 2px 0; text-align: left;
+}
+.kizashi-title { display: inline-flex; align-items: center; gap: 7px }
+.kizashi-title svg { color: var(--color-kizashi) }
+.kizashi-title strong { font-size: 17px; font-weight: 850; letter-spacing: .08em; line-height: 1 }
+.kizashi-ver {
+  font: 700 11px/1 var(--font-mono); color: var(--color-kizashi);
+  background: rgb(121 232 209 / .12); box-shadow: inset 0 0 0 1px rgb(121 232 209 / .34);
+  padding: 3px 6px; border-radius: 6px;
+}
+.kizashi-sub {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  font: 500 11.5px/1.2 var(--font-mono); color: var(--color-muted); white-space: nowrap;
+}
+.kizashi-sub em { font-style: normal; opacity: .4 }
+.kizashi-sub b { color: var(--color-kizashi); font-weight: 650 }
+.kizashi-sub svg { opacity: .65 }
+.observatory section + section { margin-top: 32px }
+.forecast-heading { min-height: 40px; margin-bottom: 8px }
+.forecast-heading h2 { letter-spacing: -.025em }
+.forecast-heading small {
+  color: var(--accent); font-size: 12px; font-weight: 550; opacity: .85;
+}
+.forecast-all, .forecast-more {
+  display: flex; align-items: center; justify-content: center; margin-left: auto;
+  font-size: 13px; color: var(--accent);
+}
+.forecast-note { color: var(--color-muted); padding-block: 14px; font-size: 13px }
+.forecast-note button { color: var(--color-aura) }
+.observatory strong, .forecast-row strong {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; line-height: 1.4;
+}
+.forecast-track { display: block; height: 3px; background: rgb(255 255 255 / .10); border-radius: 99px }
+.forecast-track i { display: block; height: 100%; background: var(--color-kizashi); border-radius: inherit }
+
+/* Keep the poster and title linked, with a separate hit target for the curve. */
+.forecast-lead, .forecast-ticket, .forecast-mini { position: relative }
+:is(.forecast-lead, .forecast-ticket, .forecast-mini) a { display: block; min-height: 0 }
+:is(.forecast-lead, .forecast-ticket, .forecast-mini) a[href]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+}
+:is(.forecast-lead, .forecast-ticket, .forecast-mini) .probability { position: relative }
+.forecast-lead {
+  padding: 6px 0 6px 86px; min-height: 114px;
+}
+.forecast-lead .cover {
+  position: absolute; left: 0; top: 50%; translate: 0 -50%; width: 70px; border-radius: 12px;
+  box-shadow: 0 10px 24px rgb(0 0 0 / .45);
+}
+.lead-title-row { display: flex; align-items: center; gap: 7px; min-width: 0 }
+.lead-title-row b {
+  flex: none; color: #0c2624; background: var(--color-kizashi);
+  border-radius: 6px; padding: 2px 6px; font: 800 11px/1.3 var(--font-mono);
+}
+.lead-title-row strong { font-size: 16px; -webkit-line-clamp: 1; margin: 0 }
+.forecast-sub {
+  display: block; margin-top: 2px; font-size: 11px; line-height: 1.3; color: var(--color-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lead-values { flex-wrap: wrap; gap: 0 8px; margin: 2px 0 5px }
+.lead-values .probability span, .forecast-ticket .probability span,
+.forecast-mini .probability span, .forecast-ranks .forecast-row .probability span {
+  padding: 0; background: transparent; box-shadow: none; gap: 2px;
+}
+.lead-values .probability b { margin: 0; font-size: clamp(26px, 7.8vw, 34px); font-weight: 750; letter-spacing: -.045em }
+.lead-values .probability svg:first-child { order: 1; margin-left: 3px }
+.lead-values .probability svg:last-child { display: none }
+.lead-values small { font-size: 11px }
+.forecast-lead .forecast-track { height: 3.5px }
+.forecast-lead .forecast-track i { box-shadow: 0 0 10px #79e8d184 }
+
+.forecast-ranks { margin-top: 10px }
+.forecast-row, .forecast-row a { display: flex; align-items: center; gap: 10px }
+.forecast-row { padding-block: 7px }
+.forecast-row + .forecast-row { border-top: 1px solid rgb(255 255 255 / .055) }
+.forecast-row a { flex: 1; min-width: 0 }
+.forecast-row a > small { flex: none; font: 600 12px var(--font-mono) }
+.forecast-row .cover { width: 32px; box-shadow: 0 4px 12px rgb(0 0 0 / .35) }
+.forecast-row a div { flex: 1; min-width: 0 }
+.forecast-row a div small { display: block; margin-top: 3px }
+.forecast-ranks .forecast-row strong { -webkit-line-clamp: 1 }
+.forecast-row .forecast-track { margin-top: 7px; height: 2px }
+.forecast-announcement { color: var(--color-kizashi); font-size: 12px; white-space: nowrap }
+.forecast-row .probability span { gap: 1px; padding: 0 6px; height: 30px }
+.forecast-ranks .forecast-row .probability b { font-size: 14px; font-weight: 700; font-family: var(--font-mono) }
+.forecast-row .probability svg:first-child, .forecast-ticket .probability svg:first-child,
+.forecast-mini .probability svg { display: none }
+
+.forecast-recent { --accent: #f0cd92 }
+.forecast-rail {
+  display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+  margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); scroll-padding-inline: var(--gutter);
+}
+.forecast-ticket {
+  flex: 0 0 min(72%, 252px); min-width: 0; scroll-snap-align: start;
+  padding: 2px 0;
+}
+.forecast-ticket .cover {
+  position: absolute; left: 0; top: 2px; width: 58px; border-radius: 10px;
+  box-shadow: 0 8px 18px rgb(0 0 0 / .42);
+}
+.forecast-ticket a, .forecast-ticket > div, .forecast-ticket footer { padding-left: 70px }
+.forecast-ticket strong { -webkit-line-clamp: 1; font-size: 14px }
+.forecast-ticket > div { display: flex; align-items: center; gap: 4px; color: var(--accent); font-size: 12px; margin-top: 2px }
+.forecast-ticket .probability span { color: inherit; height: auto }
+.forecast-ticket .probability b { font-size: 16px; font-weight: 700; font-family: var(--font-mono) }
+.forecast-ticket footer {
+  display: flex; gap: 6px; padding-top: 4px; margin-top: 2px;
+  color: var(--color-muted); font-size: 11.5px; white-space: nowrap;
+}
+.forecast-ticket footer b { color: rgb(240 205 146 / .85); font-weight: 550; font-family: var(--font-mono) }
+
+.forecast-season { --accent: var(--color-aura) }
+.forecast-season .season-pill { margin-left: auto; flex: none }
+.forecast-season .season-pill span { margin: 0; color: var(--accent); background: #b9a5ff14 }
+.forecast-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px }
+.forecast-mini {
+  padding: 2px 0 2px 58px; min-height: 68px;
+}
+.forecast-mini .cover {
+  position: absolute; width: 46px; top: 2px; left: 0; border-radius: 9px;
+  box-shadow: 0 6px 14px rgb(0 0 0 / .38);
+}
+.forecast-mini strong { -webkit-line-clamp: 1; font-size: 13px }
+.forecast-mini .probability { justify-content: start; max-width: 100%; min-height: 24px }
+.forecast-mini .probability b { margin: 0; font-weight: 650; font-size: 13px; font-family: var(--font-mono) }
+.forecast-mini:not([data-outcome=""]) .probability span {
+  color: var(--accent); height: 22px;
+}
+.forecast-mini[data-outcome="已完结"] .probability span { color: var(--color-muted) }
+.forecast-mini:not([data-outcome=""]) b { font-size: 11.5px }
+.forecast-more { margin: 12px auto 0 }
+
+.forecast-info dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 18px }
+.forecast-info dl div { background: var(--soft); border-radius: 14px; padding: 10px 12px; overflow-wrap: anywhere }
+.forecast-info dt { color: var(--color-muted); font-size: 12px }
+.forecast-info dd { margin-top: 3px; font-weight: 650 }
+.forecast-info p { line-height: 1.8; margin-bottom: 12px; font-size: 13px }
+.forecast-info b { color: var(--color-kizashi); margin-right: 5px }
+.explorer-top { display: flex; align-items: center; gap: 4px; margin: 0 0 8px -10px }
+.explorer-top .icon { flex: none; color: var(--color-ink) }
+.explorer-search { margin: 0; min-height: 38px; height: 38px; padding-inline: 12px; gap: 8px; border-radius: 99px }
+.explorer-search input { min-height: 38px; font-size: 14px }
+:is(.forecast-season, .explorer-season-wrap) .season-dropdown {
+  top: min(var(--menu-top), calc(100dvh - 164px - var(--safe)));
+}
+.explorer-bar {
+  display: flex; align-items: center; gap: 6px; padding: 4px 0 8px;
+  border-bottom: 1px solid rgb(255 255 255 / .06); margin-bottom: 4px;
+}
+.explorer-pill {
+  display: inline-flex; align-items: center; gap: 3px; flex: none;
+  min-height: 30px; min-width: auto; padding: 0 10px; border-radius: 99px;
+  background: var(--soft); box-shadow: inset 0 0 0 1px var(--rim);
+  font-size: 12px; font-weight: 550; color: var(--color-ink); white-space: nowrap;
+}
+.explorer-pill[aria-expanded=true] {
+  background: #b9a5ff22; color: var(--color-aura); box-shadow: inset 0 0 0 1px #b9a5ff44;
+}
+.explorer-pill[aria-expanded=true] svg { transform: rotate(180deg) }
+.explorer-season-wrap { display: inline-flex; align-items: center; gap: 3px; flex: none }
+.explorer-season-wrap .season-pill { min-height: 30px; min-width: auto }
+.explorer-season-wrap .season-pill span {
+  height: 30px; margin: 0; padding: 0 8px 0 10px; font-size: 12px; gap: 3px;
+}
+.explorer-clear {
+  display: grid; place-items: center; width: 24px; height: 24px; min-width: 24px; min-height: 24px;
+  border-radius: 50%; background: var(--soft); color: var(--color-muted);
+}
+.explorer-count {
+  margin-left: auto; font: 550 11.5px/1 var(--font-mono); color: var(--color-muted); white-space: nowrap;
+}
+.forecast-chips {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 4px 0 8px;
+  background: var(--soft); box-shadow: var(--glass-edge); border-radius: 99px; padding: 3px;
+}
+.forecast-chips button { min-height: 32px; border-radius: 99px; font-size: 12.5px; color: var(--color-muted) }
+.forecast-chips button[aria-pressed=true] {
+  background: #b9a5ff24; color: #d5caff; font-weight: 650;
+}
+.forecast-chips-sort button[aria-pressed=true] { color: var(--color-kizashi); background: #79e8d11a }
+.forecast-pager { display: flex; align-items: center; justify-content: space-between; margin-top: 14px }
 @media (max-width: 370px) {
-  .window-card { flex-basis: 92% }
-  .window-card small { font-size: 10px }
-  .prediction-row > a { gap: 6px }
+  .observatory { --gutter: 14px }
+  .forecast-heading h2 { font-size: 16px }
+  .forecast-lead { padding-left: 82px }
+  .forecast-grid { gap: 14px 10px }
+  .forecast-period { gap: 4px }
+  .forecast-chips button { font-size: 12px }
 }

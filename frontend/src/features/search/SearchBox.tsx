@@ -100,7 +100,7 @@ export default function SearchBox({ close }: { close?: () => void }) {
         input.current?.focus()
       }}><X /></button>}
     </div>
-    {!q ? close && <p>输入作品名、角色名、IP 或 ID</p> :
+    {!q ? null :
       term !== q || result.isPending ? <p role="status">搜索中…</p> :
       result.error ? <button onClick={() => result.refetch()}>搜索失败，点击重试</button> :
       <Matches key={term} data={result.data} close={close} />}

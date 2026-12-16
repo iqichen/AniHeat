@@ -62,7 +62,6 @@ export default function DiscoverPage() {
   const history = recent.useItems()
   useAura(saved.find(item => item.coverUrl)?.coverUrl ?? history.find(item => item.coverUrl)?.coverUrl ?? null)
   return <div className="discover">
-    <h1>发现</h1>
     <SearchBox />
     <Shelf saved items={saved} />
     <Shelf items={history} />

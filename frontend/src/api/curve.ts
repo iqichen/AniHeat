@@ -4,8 +4,8 @@ import type { CurveStatus, CurveDetail, Predictions } from "./types"
 
 export type CurveFilters = {
   status?: CurveStatus | "all"
-  sort?: "pRemain" | "pTotal" | "pNext30" | "pNext90"
-  year?: string; q?: string; limit?: number; offset?: number
+  sort?: "pRemain" | "pTotal" | "pNext30" | "pNext90" | "announceDate" | "startDate"
+  year?: string; season?: string; q?: string; limit?: number; offset?: number
 }
 
 export function useCurveList(filters: CurveFilters = {}) {

@@ -244,6 +244,42 @@ def test_profile_and_search(client):
     assert {"ips", "characters"} <= result.keys()
 
 
+@pytest.mark.parametrize("sort, expected", [
+    ("announceDate", [3, 4, 2, 1, 5, 6]),
+    ("startDate", [1, 3, 4, 2, 6, 5]),
+])
+def test_curve_date_sort(client, tmp_path, monkeypatch, sort, expected):
+    from backend.db_v2.v2_schema import init_v2_db, open_v2
+
+    path = tmp_path / "dates.db"
+    init_v2_db(path)
+    monkeypatch.setattr(repo, "db_path", path)
+    early, late = "2026-01-01", "2026-12-10"
+    # bgm_id, start_date, announce_date, p_total
+    rows = [(1, late, early, .9), (2, early, late, .3), (3, early, late, .6),
+            (4, early, late, .6), (5, None, "", .99), (6, "", None, .99)]
+    with open_v2(path) as con:
+        con.executemany("INSERT INTO anime(bgm_id, start_date) VALUES (?, ?)", [r[:2] for r in rows])
+    repo.upsert_curve_snapshots("2026-12-15", "test", [
+        dict(bgm_id=bid, announce_date=ann, p_total=prob, announced=1, status="announced")
+        for bid, _, ann, prob in rows
+    ])
+    data = get(client, "/api/curve/list", params=dict(status="announced", sort=sort))
+    assert [r["bgmId"] for r in data["items"]] == expected
+
+
+def test_curve_season(client):
+    path = "/api/curve/list"
+    row = get(client, path)["items"][0]
+    with database(repo.db_path) as con:
+        season = con.execute("SELECT season FROM anime WHERE anime_id=?", (row["animeId"],)).fetchone()[0]
+    params = dict(q=row["bgmId"], season=season)
+    assert get(client, path, params=params)["total"] == 1
+    params["season"] = "1900-01"
+    assert get(client, path, params=params)["total"] == 0
+    assert client.get(path, params={"season": "2026-02"}).status_code == 400
+
+
 def test_curve(client):
     windows = get(client, "/api/curve/windows?limit=5")["items"]
     assert [w["windowProb"] for w in windows] == [0.2, 0.18]

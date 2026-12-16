@@ -5,8 +5,8 @@
 
 .season-pill svg { transition: transform .2s var(--ease-aura) }
 .season-wheel { scroll-behavior: smooth }
-.season-dropdown { animation: season-drop .18s var(--ease-aura) }
-.season-backdrop::backdrop { animation: shade .18s }
+.season-dropdown, .search-dropdown { animation: season-drop .18s var(--ease-aura) }
+.season-backdrop::backdrop, .search-backdrop::backdrop { animation: shade .18s }
 
 .aura > div { transition: opacity .55s ease-in-out }
 .art { transition: transform .4s var(--ease-aura), opacity .35s }

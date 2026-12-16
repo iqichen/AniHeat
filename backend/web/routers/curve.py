@@ -9,14 +9,22 @@ from kizashi.version import model_info
 from kizashi.inference.service import service
 
 from ..cover_store import localize
-from ..shared import ApiResponse, database, fail, record, repo
+from ..shared import ApiResponse, database, fail, record, repo, season_key
 
 router = APIRouter(prefix="/api/curve")
-_SORTS = {"pRemain": "p_remain", "pTotal": "p_total", "pNext90": "p_next_90",
-          "pNext30": "p_next_30"}
+_SORTS = {
+    "pRemain": "c.p_remain DESC NULLS LAST",
+    "pTotal": "c.p_total DESC NULLS LAST",
+    "pNext90": "c.p_next_90 DESC NULLS LAST",
+    "pNext30": "c.p_next_30 DESC NULLS LAST",
+    "announceDate": ("CASE WHEN c.announce_date IS NULL OR c.announce_date='' THEN 1 ELSE 0 END, "
+                     "c.announce_date DESC, c.p_total DESC"),
+    "startDate": ("CASE WHEN a.start_date IS NULL OR a.start_date='' THEN 1 ELSE 0 END, "
+                  "a.start_date DESC, c.p_total DESC"),
+}
 
 
-def ranked(status, sort, year, q, limit, offset):
+def ranked(status, sort, year, q, limit, offset, season=""):
     meta = repo.get_latest_curve_meta()
     result = dict(items=[], total=0, model=model_info(), asOf=meta[0] if meta else None)
     if not meta:
@@ -35,14 +43,17 @@ def ranked(status, sort, year, q, limit, offset):
     if year:
         where.append("substr(a.start_date,1,4)=?")
         args.append(str(year))
+    if season:
+        where.append("a.season=?")
+        args.append(season)
     with database(repo.db_path) as con:
         source = "FROM curve_snapshot c JOIN anime a ON a.anime_id = c.anime_id"
         source += " WHERE " + " AND ".join(where)
         result["total"] = con.execute("SELECT count(*) " + source, args).fetchone()[0]
         rows = con.execute(f"""
-            SELECT c.*, a.bgm_id, a.name_cn, a.name_jp, a.studio,
+            SELECT c.*, a.bgm_id, a.name_cn, a.name_jp, a.studio, a.season,
                    a.start_date, a.end_date, NULLIF(trim(a.cover_url),'') AS cover_url
-            {source} ORDER BY c.{_SORTS[sort]} DESC, a.bgm_id, c.anime_id LIMIT ? OFFSET ?
+            {source} ORDER BY {_SORTS[sort]}, a.bgm_id, c.anime_id LIMIT ? OFFSET ?
         """, [*args, limit, offset])
         result["items"] = localize([record(r) for r in rows])
     return result
@@ -50,12 +61,12 @@ def ranked(status, sort, year, q, limit, offset):
 
 @router.get("/list")
 def curve_list(status: Literal["pending", "announced", "completed", "all"] = "pending",
-               sort: Literal["pRemain", "pTotal", "pNext90", "pNext30"] = "pRemain",
+               sort: Literal["pRemain", "pTotal", "pNext90", "pNext30", "announceDate", "startDate"] = "pRemain",
                year: str = "", q: str = "", limit: int = Query(100, ge=1, le=500),
-               offset: int = Query(0, ge=0, le=2**31-1)):
+               offset: int = Query(0, ge=0, le=2**31-1), season: str = ""):
     if year and (len(year) != 4 or not year.isdecimal()):
         fail(400, "invalid_year", "年份格式无效")
-    return ranked(status, sort, year, q, limit, offset)
+    return ranked(status, sort, year, q, limit, offset, season_key(season) if season else "")
 
 
 @router.get("/windows")
