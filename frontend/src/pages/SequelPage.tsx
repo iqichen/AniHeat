@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { Activity, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Info, Search, X } from "lucide-react"
 import { useCurveList, type CurveFilters } from "../api/curve"
 import { useSeasons } from "../api/heat"
-import type { CurveRow, Predictions } from "../api/types"
+import type { CurveRow, Model, Predictions } from "../api/types"
 import { formatPercent, formatSeason, formatTitle } from "../lib/format"
 import { animeLink, back, navigate, useEntryState } from "../lib/router"
 import BottomSheet from "../ui/BottomSheet"
@@ -54,19 +54,85 @@ function closeExplorer() {
   back("#/sequel", "#/sequel")
 }
 
+const formatPct1 = (v: number) => `${(v * 100).toFixed(1)}%`
+const shortModel = (name: string) =>
+  name === "HistGradientBoosting" ? "HGB" : name === "ExtraTrees" ? "ET" : name
+
 function ModelInfo({ data, close }: { data?: Predictions; close: () => void }) {
   const model = data?.model
-  return <BottomSheet title="KIZASHI 预测说明" onClose={close} className="forecast-info">
-    <dl>
-      <div><dt>模型版本</dt><dd>{model?.version ?? "—"}</dd></div>
-      <div><dt>更新日期</dt><dd>{data?.asOf ?? "—"}</dd></div>
-      <div><dt>AUC</dt><dd>{model?.auc?.toFixed(3) ?? "—"}</dd></div>
-      <div><dt>特征数</dt><dd>{model?.features ?? "—"}</dd></div>
-    </dl>
-    <p><b>剩余概率</b> 截至预测日仍未官宣的作品，今后获得续作的可能性。</p>
-    <p><b>总概率</b> 作品获得续作的整体可能性。季度榜按此排序。</p>
-    <p><b>未来 30 天 / 未来 90 天</b> 从预测日算起，在相应时间内官宣续作的概率。</p>
-    <small>预测仅供参考，实际消息以官方发布为准。</small>
+  const m = model?.metrics
+  const h = model?.highlights
+  const s = model?.survival
+  const title = `KIZASHI${model?.version ? ` ${model.version}` : ""} 模型说明`
+  const metaParts = [
+    model?.trainedAt ? `训练 ${model.trainedAt}` : data?.asOf ? `更新 ${data.asOf}` : null,
+    m?.nTrain != null ? `${m.nTrain.toLocaleString("zh-CN")} 部历史样本` : null,
+    model?.features != null ? `${model.features} 特征` : null,
+  ].filter(Boolean)
+  const lateYears = s?.lateMeanDays != null ? (s.lateMeanDays / 365).toFixed(1) : null
+  const highPct = h?.highConfThreshold != null ? Math.round(h.highConfThreshold * 100) : 70
+  const lowPct = h?.lowConfThreshold != null ? Math.round(h.lowConfThreshold * 100) : 10
+
+  return <BottomSheet title={title} onClose={close} className="forecast-info">
+    {metaParts.length > 0 && <p className="model-meta">{metaParts.join(" · ")}</p>}
+    {h && h.top50Precision != null && h.highConfHitRate != null && h.lowConfRejectRate != null ? (
+      <div className="model-tri" aria-label="历史预测表现">
+        <div>
+          <strong>{formatPct1(h.top50Precision)}</strong>
+          <span>TOP 50 命中</span>
+          <small>{h.top50Hits ?? "—"} / 50 部</small>
+        </div>
+        <div>
+          <strong>{formatPct1(h.highConfHitRate)}</strong>
+          <span>高概率命中</span>
+          <small>≥{highPct}% · {h.highConfHits}/{h.highConfN}</small>
+        </div>
+        <div>
+          <strong>{formatPct1(h.lowConfRejectRate)}</strong>
+          <span>低概率排除</span>
+          <small>&lt;{lowPct}% · {h.lowConfCorrect}/{h.lowConfN}</small>
+        </div>
+      </div>
+    ) : (
+      <dl>
+        <div><dt>模型版本</dt><dd>{model?.version ?? "—"}</dd></div>
+        <div><dt>更新日期</dt><dd>{data?.asOf ?? "—"}</dd></div>
+        <div><dt>AUC</dt><dd>{model?.auc?.toFixed(3) ?? "—"}</dd></div>
+        <div><dt>特征数</dt><dd>{model?.features ?? "—"}</dd></div>
+      </dl>
+    )}
+    <div className="model-glossary">
+      <p><b>剩余概率</b>至今未官宣的作品，今后获得续作的可能性。</p>
+      <p><b>总概率</b>作品获得续作的整体可能性。季度榜按此排序。</p>
+      <p><b>未来 30 / 90 天</b>从预测日算起，在对应时间内官宣续作的概率。</p>
+      {s?.lateShare != null && s.lateMeanDays != null && (
+        <p><b>长尾分布</b>约 {formatPct1(s.lateShare)} 的续作属于晚官宣，平均等待 {Math.round(s.lateMeanDays)} 天（约 {lateYears} 年）。</p>
+      )}
+    </div>
+    {(m || model?.auc != null || model?.ensemble?.length) && (
+      <details className="model-tech">
+        <summary>模型与验证指标</summary>
+        <div className="model-tech-list">
+          {(m?.auc ?? model?.auc) != null && (
+            <div><span>折外整体 AUC (OOF)</span><b className="hi">{(m?.auc ?? model?.auc)!.toFixed(4)}</b></div>
+          )}
+          {m?.time23Auc != null && <div><span>跨时间验证 Time-23 AUC</span><b>{m.time23Auc.toFixed(4)}</b></div>}
+          {m?.recent25Auc != null && <div><span>近期验证 Recent-25 AUC</span><b>{m.recent25Auc.toFixed(4)}</b></div>}
+          {m?.ece10 != null && <div><span>概率校准误差 ECE₁₀</span><b>{(m.ece10 * 100).toFixed(2)}%</b></div>}
+          {m?.brier != null && m?.logloss != null && (
+            <div><span>Brier / LogLoss</span><b>{m.brier.toFixed(4)} / {m.logloss.toFixed(4)}</b></div>
+          )}
+          {m?.nTrain != null && m?.nOof != null && (
+            <div><span>训练 / 折外样本</span><b>{m.nTrain.toLocaleString("zh-CN")} / {m.nOof.toLocaleString("zh-CN")}</b></div>
+          )}
+          {model?.ensemble?.length ? (
+            <div><span>集成架构</span><b>{model.ensemble.map(shortModel).join(" + ")}</b></div>
+          ) : null}
+          {data?.asOf && <div><span>最新预测日</span><b>{data.asOf}</b></div>}
+        </div>
+      </details>
+    )}
+    <small className="model-disclaimer">历史验证基于折外回测统计，预测仅供参考，实际消息以官方发布为准。</small>
   </BottomSheet>
 }
 
@@ -159,8 +225,11 @@ function SeasonCards({ season }: { season: string }) {
   </>}</Results>
 }
 
-function Announcements() {
+function Announcements({ model, onInfo }: { model?: Model; onInfo: () => void }) {
   const result = useCurveList({ status: "announced", sort: "announceDate", limit: 6 })
+  const s = model?.survival
+  const latePct = s?.lateShare != null ? Math.round(s.lateShare * 100) : null
+  const lateYears = s?.lateMeanDays != null ? (s.lateMeanDays / 365).toFixed(1) : null
   return <section>
     <div className="forecast-heading">
       <h2>近期官宣 · 预测回顾</h2>
@@ -179,6 +248,13 @@ function Announcements() {
         </div>
         {row.pTotal != null && <b>预测 {formatPercent(row.pTotal)}</b>}
       </a>)}</Results>
+    {latePct != null && lateYears != null && (
+      <button type="button" className="forecast-tail" onClick={onInfo}>
+        <Activity size={13} aria-hidden />
+        <span>约 <b>{latePct}%</b> 的续作属于长尾晚官宣，平均等待约 <b>{lateYears} 年</b></span>
+        <ChevronRight size={14} aria-hidden />
+      </button>
+    )}
   </section>
 }
 
@@ -330,6 +406,16 @@ function Overview({ catalog, seasons }: { catalog: ReturnType<typeof useSeasons>
           {items.slice(1).map((row, i) => <Entry key={row.animeId} row={row} rank={i + 2} sort="pRemain" />)}
         </div>}
       </>}</Results>
+      {model?.highlights?.top50Hits != null && (
+        <button type="button" className="forecast-proof" onClick={() => setInfo(true)}>
+          <span className="proof-tag">历史验证</span>
+          <span>
+            TOP 50 命中 <b>{model.highlights.top50Hits}/50</b>
+            {model.highlights.highConfHitRate != null && <> · 高概率命中 <b>{formatPct1(model.highlights.highConfHitRate)}</b></>}
+          </span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      )}
     </section>
     <section className="forecast-recent">
       <div className="forecast-heading"><h2>近期有望官宣</h2><small>未来 30 天</small></div>
@@ -346,7 +432,7 @@ function Overview({ catalog, seasons }: { catalog: ReturnType<typeof useSeasons>
         <p className="forecast-note" role={catalog.error ? "alert" : "status"}>{catalog.error ? <>加载失败 <button onClick={() => catalog.refetch()}>重试</button></>
           : catalog.isPending ? "正在加载…" : "暂无可选季度"}</p>}
     </section>
-    <Announcements />
+    <Announcements model={model} onInfo={() => setInfo(true)} />
     {info && <ModelInfo data={best.data ?? recent.data} close={() => setInfo(false)} />}
   </div>
 }

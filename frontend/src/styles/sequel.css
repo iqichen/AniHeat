@@ -148,12 +148,65 @@
 .forecast-mini:not([data-outcome=""]) b { font-size: var(--size-meta) }
 .forecast-more { margin: 12px auto 0 }
 
+.forecast-proof, .forecast-tail {
+  width: 100%; display: flex; align-items: center; gap: 7px; text-align: left;
+  min-height: 36px; padding: 6px 0 2px; font-size: var(--size-meta); color: var(--color-muted);
+}
+.forecast-proof { margin-top: 6px }
+.forecast-proof .proof-tag { color: rgb(255 255 255 / .42); flex: none }
+.forecast-proof b, .forecast-tail b { font-family: var(--font-mono); font-weight: 650; color: var(--color-kizashi) }
+.forecast-proof svg, .forecast-tail svg:last-child { margin-left: auto; flex: none; opacity: .52 }
+.forecast-tail {
+  margin-top: 8px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .06);
+}
+.forecast-tail svg:first-child { flex: none; color: var(--color-kizashi); opacity: .88 }
+
+.forecast-info .model-meta {
+  margin: -4px 0 16px; font: 500 var(--size-meta)/1.4 var(--font-mono); color: var(--color-muted);
+}
+.forecast-info .model-tri {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  padding-bottom: 16px; margin-bottom: 14px; border-bottom: 1px solid rgb(255 255 255 / .07);
+}
+.forecast-info .model-tri div { display: flex; flex-direction: column; min-width: 0 }
+.forecast-info .model-tri strong {
+  font: 750 clamp(20px, 5.6vw, 24px)/1.15 var(--font-mono); letter-spacing: -.03em; color: var(--color-kizashi);
+}
+.forecast-info .model-tri span { margin-top: 4px; font-size: var(--size-meta); color: var(--color-ink); font-weight: 550 }
+.forecast-info .model-tri small {
+  margin-top: 2px; font: 500 var(--size-micro)/1.3 var(--font-mono); color: var(--color-muted);
+}
 .forecast-info dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px }
 .forecast-info dl div { background: var(--soft); border-radius: var(--radius-control); padding: 10px 12px; overflow-wrap: anywhere }
 .forecast-info dt { color: var(--color-muted); font-size: var(--size-meta) }
 .forecast-info dd { margin-top: 3px; font-weight: 650 }
-.forecast-info p { line-height: 1.8; margin-bottom: 12px; font-size: var(--size-note) }
-.forecast-info b { color: var(--color-kizashi); margin-right: 5px }
+.forecast-info .model-glossary p { line-height: 1.72; margin-bottom: 9px; font-size: var(--size-note); color: var(--color-muted) }
+.forecast-info .model-glossary b { color: var(--color-ink); font-weight: 600; margin-right: 6px }
+.forecast-info .model-tech {
+  margin: 12px 0 14px; padding-top: 12px; border-top: 1px solid rgb(255 255 255 / .07);
+}
+.forecast-info .model-tech summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+  min-height: 32px; font-size: var(--size-note); font-weight: 550; color: var(--color-ink);
+}
+.forecast-info .model-tech summary::-webkit-details-marker { display: none }
+.forecast-info .model-tech summary::after {
+  content: "展开 ▾"; font-size: var(--size-meta); font-weight: 500; color: var(--color-muted);
+}
+.forecast-info .model-tech[open] summary::after { content: "收起 ▴" }
+.forecast-info .model-tech-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px }
+.forecast-info .model-tech-list div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  font-size: var(--size-meta);
+}
+.forecast-info .model-tech-list span { color: var(--color-muted) }
+.forecast-info .model-tech-list b {
+  font: 550 var(--size-meta)/1.3 var(--font-mono); color: var(--color-ink); text-align: right;
+}
+.forecast-info .model-tech-list b.hi { color: var(--color-kizashi); font-weight: 700 }
+.forecast-info .model-disclaimer {
+  display: block; margin-top: 4px; font-size: var(--size-micro); line-height: 1.5; color: rgb(255 255 255 / .42);
+}
 .explorer-top { display: flex; align-items: center; min-height: 60px; gap: 4px; margin: 0 0 4px -10px }
 .explorer-top .icon { flex: none; color: var(--color-ink) }
 .explorer-search { flex: 1; min-width: 0; margin: 0; min-height: 38px; height: 38px; padding-inline: 12px; gap: 8px; border-radius: var(--radius-pill) }

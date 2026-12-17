@@ -54,7 +54,26 @@ export type Seasons = { seasons: Season[]; currentSeason: string; openSeasons: s
 export type Board = Season & {
   curveAsOf: string | null; curveModelVersion: string | null
 } & ({ boardType: "anime"; rows: BoardRow[] } | { boardType: "male" | "female"; rows: CharRow[] })
-type Model = { name: string; file: string; version?: string; features?: number; auc?: Num; auc2y?: Num; dateErrDays?: Num }
+export type ModelMetrics = {
+  auc?: Num; brier?: Num; logloss?: Num; ece10?: Num
+  nTrain?: Num; nOof?: Num; pos?: Num; nFeat?: Num; score?: Num
+  time23Auc?: Num; time23Logloss?: Num; time23Ece10?: Num
+  recent25Auc?: Num; recent25Ece10?: Num
+}
+export type ModelHighlights = {
+  top50Precision?: Num; top50Hits?: Num; top50Lift?: Num
+  top100Precision?: Num; top100Hits?: Num; top100Lift?: Num
+  highConfThreshold?: Num; highConfHitRate?: Num; highConfHits?: Num; highConfN?: Num
+  lowConfThreshold?: Num; lowConfRejectRate?: Num; lowConfCorrect?: Num; lowConfN?: Num
+}
+export type ModelSurvival = {
+  kind?: string; u0?: Num; lateShare?: Num; lateMeanDays?: Num; n?: Num; trainedAt?: string | null
+}
+export type Model = {
+  name: string; file: string; version?: string; arch?: string; features?: number
+  auc?: Num; auc2y?: Num; dateErrDays?: Num; trainedAt?: string | null
+  metrics?: ModelMetrics; highlights?: ModelHighlights; ensemble?: string[]; survival?: ModelSurvival
+}
 export type Predictions = { items: CurveRow[]; model: Model; asOf: string | null; total?: number }
 export type RecordRow = Partial<Omit<CurveRow, "announced"> & Ranked> & { announced?: boolean | null } & {
   bestRank?: number; bestSeason?: string; bestScore?: number; gender?: string; appearances?: number

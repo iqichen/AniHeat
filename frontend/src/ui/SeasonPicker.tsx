@@ -20,12 +20,35 @@ type WheelProps = {
 function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps) {
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
-  const initialIndex = useRef(index)
+  const n = items.length
+  const loop = n > 1
+  const copies = loop ? (n <= 4 ? 9 : 5) : 1
+  const mid = Math.floor(copies / 2)
+  const midSlot = (i: number) => mid * n + i
+  const mod = (slot: number) => ((slot % n) + n) % n
+
+  const [activeSlot, setActiveSlot] = useState(() => midSlot(index))
+  const slotRef = useRef(activeSlot)
+  const suppress = useRef(false)
   const timer = useRef<number | undefined>(undefined)
+
+  const syncSlot = (slot: number) => {
+    slotRef.current = slot
+    setActiveSlot(slot)
+  }
+
+  const jumpInstant = (slot: number) => {
+    const el = ref.current
+    if (!el || !el.firstElementChild) return
+    suppress.current = true
+    el.scrollTo({ top: slot * el.firstElementChild.clientHeight, behavior: "instant" })
+    syncSlot(slot)
+    requestAnimationFrame(() => { suppress.current = false })
+  }
 
   useLayoutEffect(() => {
     const el = ref.current!
-    const align = () => el.scrollTo({ top: initialIndex.current * el.firstElementChild!.clientHeight, behavior: "instant" })
+    const align = () => jumpInstant(midSlot(index))
     // The parent dialog calls showModal after its children mount.
     if (el.clientHeight) align()
     else {
@@ -39,14 +62,24 @@ function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps
   function settle() {
     const el = ref.current!
     const height = el.firstElementChild!.clientHeight
-    const next = Math.max(0, Math.min(items.length - 1, Math.round(el.scrollTop / height)))
+    const total = copies * n
+    const raw = Math.max(0, Math.min(total - 1, Math.round(el.scrollTop / height)))
+    const next = mod(raw)
     timer.current = undefined
     onMoving(false)
     if (disabled?.(next)) {
-      const valid = items.map((_, i) => i).filter(i => !disabled(i))
-      const nearest = valid.reduce((best, i) => Math.abs(i - next) < Math.abs(best - next) ? i : best, index)
-      move(nearest)
-    } else onChange(next)
+      let target = midSlot(index)
+      for (let d = 1; d < n; d++) {
+        if (!disabled(mod(raw + d))) { target = raw + d; break }
+        if (!disabled(mod(raw - d))) { target = raw - d; break }
+      }
+      moveToSlot(target)
+      return
+    }
+    const centered = midSlot(next)
+    if (loop && raw !== centered) jumpInstant(centered)
+    else syncSlot(raw)
+    if (next !== index) onChange(next)
   }
 
   function scrolling() {
@@ -56,31 +89,54 @@ function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps
     timer.current = window.setTimeout(settle, 100)
   }
 
-  function move(next: number) {
+  function moveToSlot(targetSlot: number) {
     const el = ref.current!
+    const total = copies * n
+    const clamped = Math.max(0, Math.min(total - 1, targetSlot))
+    syncSlot(clamped)
     scrolling()
-    el.scrollTo({ top: next * el.firstElementChild!.clientHeight })
+    el.scrollTo({ top: clamped * el.firstElementChild!.clientHeight })
   }
+
+  const slots = Array.from({ length: copies * n }, (_, slot) => ({
+    slot,
+    copy: Math.floor(slot / n),
+    real: slot % n,
+    label: items[slot % n],
+  }))
 
   return <div className="season-wheel" ref={ref} role="listbox" tabIndex={0}
     aria-label={label} aria-activedescendant={id + "-" + index}
     onScroll={e => {
+      if (suppress.current) return
       const el = e.currentTarget
-      if (timer.current !== undefined || el.scrollTop !== index * el.firstElementChild!.clientHeight) scrolling()
+      const height = el.firstElementChild!.clientHeight
+      if (timer.current !== undefined || Math.abs(el.scrollTop - slotRef.current * height) > 1) scrolling()
     }} onKeyDown={e => {
-      const targets: Record<string, number> = {
-        ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: items.length - 1
-      }
-      if (!(e.key in targets)) return
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown" && e.key !== "Home" && e.key !== "End") return
       e.preventDefault()
-      const step = e.key === "ArrowDown" || e.key === "Home" ? 1 : -1
-      let next = targets[e.key]
-      while (next >= 0 && next < items.length && disabled?.(next)) next += step
-      if (next >= 0 && next < items.length) move(next)
+      if (e.key === "Home" || e.key === "End") {
+        const step = e.key === "Home" ? 1 : -1
+        let i = e.key === "Home" ? 0 : n - 1
+        while (i >= 0 && i < n && disabled?.(i)) i += step
+        if (i >= 0 && i < n) moveToSlot(midSlot(i))
+        return
+      }
+      const step = e.key === "ArrowDown" ? 1 : -1
+      for (let d = 1; d <= n; d++) {
+        const cand = slotRef.current + step * d
+        if (!loop && (cand < 0 || cand >= n)) break
+        if (!disabled?.(mod(cand))) { moveToSlot(cand); break }
+      }
     }}>
-    {items.map((item, i) => <div key={item} role="option" id={id + "-" + i}
-      aria-selected={i === index} aria-disabled={disabled?.(i)}
-      onClick={() => { if (!disabled?.(i)) move(i) }}>{item}</div>)}
+    {slots.map(({ slot, copy, real, label: text }) => <div
+      key={slot}
+      role="option"
+      id={copy === mid ? id + "-" + real : undefined}
+      aria-hidden={copy !== mid || undefined}
+      aria-selected={slot === activeSlot}
+      aria-disabled={disabled?.(real)}
+      onClick={() => { if (!disabled?.(real)) moveToSlot(slot) }}>{text}</div>)}
   </div>
 }
 
