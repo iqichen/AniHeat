@@ -11,6 +11,7 @@
 .character-tabs button[aria-pressed=true] { color: var(--color-aura); font-weight: 650 }
 .character-tabs button:first-of-type[aria-pressed=true] { color: var(--color-gold) }
 .character-chart svg { width: 100%; display: block; cursor: crosshair; touch-action: pan-y pinch-zoom; user-select: none }
+.character-chart svg:focus:not(:focus-visible) { outline: none }
 .character-plot { position: relative }
 .character-reading {
   position: absolute; pointer-events: none; white-space: nowrap; padding: 5px 8px; border-radius: 8px;
