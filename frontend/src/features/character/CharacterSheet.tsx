@@ -1,9 +1,9 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ArrowRight, ChevronRight } from "lucide-react"
 import { useTrend } from "../../api/heat"
 import { query } from "../../api/http"
 import type { RecordRow } from "../../api/types"
-import { formatHeatScore, formatSeason, formatTitle } from "../../lib/format"
+import { formatHeat, formatHeatScore, formatSeason, formatTitle } from "../../lib/format"
 import { animeLink } from "../../lib/router"
 import BottomSheet from "../../ui/BottomSheet"
 import { Cover } from "../../ui/Cover"
@@ -13,67 +13,108 @@ import "./character.css"
 
 type Point = RecordRow & { season: string; rank: number; score: number }
 
+function trendAxis(values: number[], ranking: boolean) {
+  const min = ranking ? Math.min(...values) : 0
+  const max = Math.max(...values)
+  // Round outwards to 2–4 intervals, keeping even a flat series readable.
+  const unit = 10 ** Math.floor(Math.log10(Math.max(1, (max - min) / 4)))
+  // Rounding the lower bound down can require one extra step size.
+  for (const factor of [1, 2, 2.5, 5, 10, 20]) {
+    const step = unit * factor
+    if (!Number.isInteger(step)) continue
+    const start = Math.max(ranking ? 1 : 0, Math.floor(min / step) * step)
+    const next = Math.floor(start / step) * step + step
+    const count = Math.max(2, 1 + Math.ceil((max - next) / step))
+    if (count > 4) continue
+    const ticks = [start, ...Array.from({ length: count }, (_, i) => next + i * step)]
+    return ranking ? ticks : ticks.reverse()
+  }
+  throw new Error("Invalid trend range")
+}
+
 function Trend({ rows, season }: { rows: Point[]; season?: string }) {
   const [metric, setMetric] = useState<"rank" | "score">("rank")
   const [selected, setSelected] = useState(season)
+  const [showReading, setShowReading] = useState(false)
+  const timeout = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timeout.current), [])
+  function revealReading(held = false) {
+    window.clearTimeout(timeout.current)
+    setShowReading(true)
+    if (!held) timeout.current = window.setTimeout(() => setShowReading(false), 2200)
+  }
   const index = rows.findIndex(row => row.season === selected)
   const active = index < 0 ? rows.length - 1 : index
   const row = rows[active]
   const ranking = metric === "rank"
   const reading = ranking ? `第 ${row.rank} 名` : `热度 ${formatHeatScore(row.score)}`
-  const step = 296 / (rows.length - 1)
+  const values = rows.map(r => ranking ? r.rank : Math.round(r.score * 1000))
+  const ticks = trendAxis(values, ranking)
+  const labels = ticks.map(t => ranking ? "#" + t : formatHeat(t))
+  const leftEdge = Math.max(...labels.map(label => label.length)) * 7 + 18
+  const step = (310 - leftEdge) / (rows.length - 1)
+  const yAt = (value: number) => 12 + 92 * (value - ticks[0]) / (ticks[ticks.length - 1] - ticks[0])
   function selectAt(svg: SVGSVGElement, clientX: number) {
     const { left, width } = svg.getBoundingClientRect()
-    const nearest = Math.round(((clientX - left) * 320 / width - 12) / step)
+    const nearest = Math.round(((clientX - left) * 320 / width - leftEdge) / step)
     setSelected(rows[Math.max(0, Math.min(rows.length - 1, nearest))].season)
   }
-  const values = rows.map(r => r[metric])
-  const min = Math.min(...values), max = Math.max(...values)
-  const points = values.map((value, i) => ({
-    x: 12 + i * step,
-    y: max === min ? 45 : 15 + 60 * (ranking ? value - min : max - value) / (max - min)
-  }))
+  const points = values.map((value, i) => ({ x: leftEdge + i * step, y: yAt(value) }))
+  const selectedPoint = points[active]
   const line = points.map(p => p.x + "," + p.y).join(" ")
   const color = ranking ? "var(--color-gold)" : "var(--color-aura)"
   return <div className="character-chart">
     <div className="character-tabs">
       <strong>历季趋势</strong>
-      <button aria-pressed={ranking} onClick={() => setMetric("rank")}>排名</button>
-      <button aria-pressed={!ranking} onClick={() => setMetric("score")}>热度</button>
+      <button aria-pressed={ranking} onClick={() => { setMetric("rank"); revealReading() }}>排名</button>
+      <button aria-pressed={!ranking} onClick={() => { setMetric("score"); revealReading() }}>热度</button>
     </div>
-    <div className="character-reading">{formatSeason(row.season)} · <b style={{ color }}>{reading}</b></div>
-    <svg viewBox="0 0 320 96" role="slider" tabIndex={0}
-      aria-label={ranking ? "历季排名趋势" : "历季热度趋势"}
-      aria-valuemin={1} aria-valuemax={rows.length} aria-valuenow={active + 1}
-      aria-valuetext={formatSeason(row.season) + " · " + reading}
-      onPointerDown={e => {
-        if (!e.isPrimary || e.button !== 0) return
-        e.currentTarget.setPointerCapture(e.pointerId)
-        selectAt(e.currentTarget, e.clientX)
-      }}
-      onPointerMove={e => {
-        if (e.isPrimary && e.currentTarget.hasPointerCapture(e.pointerId)) selectAt(e.currentTarget, e.clientX)
-      }}
-      onKeyDown={e => {
-        const keys: Record<string, number> = {
-          ArrowLeft: active - 1, ArrowDown: active - 1, ArrowRight: active + 1, ArrowUp: active + 1,
-          Home: 0, End: rows.length - 1
-        }
-        if (keys[e.key] === undefined) return
-        e.preventDefault()
-        setSelected(rows[keys[e.key]]?.season ?? row.season)
-      }}>
-      <defs><linearGradient id="trend-fill" x1="0" x2="0" y1="0" y2="1">
-        <stop stopColor={color} stopOpacity=".24" /><stop offset="1" stopColor={color} stopOpacity="0" />
-      </linearGradient></defs>
-      {[15,45,75].map(y => <path key={y} d={"M12 " + y + "h296"} stroke="var(--rim)" strokeDasharray="3 5" />)}
-      <polygon points={"12,95 " + line + " 308,95"} fill="url(#trend-fill)" />
-      <path d={`M${points[active].x} 3V93`} stroke={color} opacity=".48" strokeDasharray="3 3" />
-      <polyline points={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
-      {points.map((p, i) => <circle key={rows[i].season} cx={p.x} cy={p.y} r={i === active ? 4.5 : 2.5}
-        fill={color} stroke={color} strokeOpacity=".22" strokeWidth={i === active ? 6 : 0} />)}
-    </svg>
-    <small>{formatSeason(rows[0].season)}<span>{formatSeason(rows[rows.length - 1].season)}</span></small>
+    <div className="character-plot">
+      {showReading && <div className="character-reading" style={{
+        left: `clamp(20%, ${selectedPoint.x / 320 * 100}%, 80%)`,
+        top: `${selectedPoint.y / 120 * 100}%`,
+        transform: selectedPoint.y > 58 ? "translate(-50%, calc(-100% - 10px))" : "translate(-50%, 10px)"
+      }}><b style={{ color }}>{ranking ? row.rank : formatHeatScore(row.score)}</b></div>}
+      <svg viewBox="0 0 320 120" role="slider" tabIndex={0}
+        aria-label={ranking ? "历季排名趋势" : "历季热度趋势"}
+        aria-valuemin={1} aria-valuemax={rows.length} aria-valuenow={active + 1}
+        aria-valuetext={formatSeason(row.season) + " · " + reading}
+        onPointerDown={e => {
+          if (!e.isPrimary || e.button !== 0) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          revealReading(true)
+          selectAt(e.currentTarget, e.clientX)
+        }}
+        onLostPointerCapture={() => revealReading()}
+        onPointerMove={e => {
+          if (e.isPrimary && e.currentTarget.hasPointerCapture(e.pointerId)) selectAt(e.currentTarget, e.clientX)
+        }}
+        onKeyDown={e => {
+          const keys: Record<string, number> = {
+            ArrowLeft: active - 1, ArrowDown: active - 1, ArrowRight: active + 1, ArrowUp: active + 1,
+            Home: 0, End: rows.length - 1
+          }
+          if (keys[e.key] === undefined) return
+          e.preventDefault()
+          revealReading()
+          setSelected(rows[keys[e.key]]?.season ?? row.season)
+        }}>
+        <defs><linearGradient id="trend-fill" x1="0" x2="0" y1="0" y2="1">
+          <stop stopColor={color} stopOpacity=".24" /><stop offset="1" stopColor={color} stopOpacity="0" />
+        </linearGradient></defs>
+        {ticks.map((tick, i) => <g key={tick} transform={`translate(0 ${yAt(tick)})`}>
+          <text x={leftEdge - 11} textAnchor="end" dy=".35em" fontSize="11" fill="var(--color-muted)">{labels[i]}</text>
+          <path d={`M${leftEdge} 0H310`} stroke="var(--rim)" strokeDasharray="3 5" />
+        </g>)}
+        <polygon points={`${leftEdge},115 ${line} 310,115`} fill="url(#trend-fill)" />
+        <path d={`M${selectedPoint.x} 3V113 M${leftEdge} ${selectedPoint.y}H${selectedPoint.x}`}
+          stroke={color} opacity=".62" strokeDasharray="3 3" />
+        <polyline points={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+        {points.map((p, i) => <circle key={rows[i].season} cx={p.x} cy={p.y} r={i === active ? 4.5 : 2.5}
+          fill={color} stroke={color} strokeOpacity=".22" strokeWidth={i === active ? 6 : 0} />)}
+      </svg>
+    </div>
+    <small style={{ paddingLeft: `${(leftEdge - 10) / 320 * 100}%` }}>{formatSeason(rows[0].season)}<span>{formatSeason(rows[rows.length - 1].season)}</span></small>
   </div>
 }
 
