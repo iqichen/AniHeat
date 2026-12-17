@@ -4,8 +4,6 @@ from __future__ import annotations
 
 
 # ===== app_paths：公共路径。FJ_ANIME_DB：测试用库副本，设了以后网站、跑榜、热度写回、续作曲线都读写这一份。
-import ipaddress
-import json
 import os
 
 from backend.db_v2.v2_schema import open_v2
@@ -18,7 +16,7 @@ LOG_DIR = os.path.join(CACHE_DIR, "logs")
 WEB_DB = os.environ.get("FJ_WEB_DB") or os.path.join(DATA_DIR, "web.db")  # 网站运行数据：事件、访问统计、日表
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 ANIME_DB = os.environ.get("FJ_ANIME_DB") or os.path.join(DATA_DIR, "anime.db")
-SETTLED_JSON = os.environ.get("FJ_SETTLED_JSON") or os.path.join(DATA_DIR, "settled.json")  # 不常改：热度口径、台词禁入
+SETTLED_JSON = os.environ.get("FJ_SETTLED_JSON") or os.path.join(DATA_DIR, "settled.json")  # 不常改：热度口径
 
 
 def ensure_parent(path) -> str:
@@ -28,7 +26,7 @@ def ensure_parent(path) -> str:
     return path
 
 
-TUNING_JSON = os.environ.get("FJ_TUNING_JSON") or os.path.join(DATA_DIR, "tuning.json")  # 常改：灰名单、屏蔽词、彩蛋角色
+TUNING_JSON = os.environ.get("FJ_TUNING_JSON") or os.path.join(DATA_DIR, "tuning.json")  # 常改：屏蔽词与下架标记
 
 
 # ===== db：anime.db 连接的唯一入口：只读用 read_only()。都是上下文管理器，用完自动关。
@@ -77,36 +75,9 @@ CREATE TABLE IF NOT EXISTS event (
   extra TEXT                   -- 其余字段 JSON（pid、error、trace...）
 );
 CREATE INDEX IF NOT EXISTS idx_event_time ON event(time);
-CREATE TABLE IF NOT EXISTS visitor (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  vid TEXT NOT NULL DEFAULT '',-- 浏览器访客号，没有就是空串
-  ip TEXT NOT NULL DEFAULT '', country TEXT,
-  device TEXT NOT NULL DEFAULT '', os TEXT NOT NULL DEFAULT '',
-  first_seen TEXT NOT NULL,
-  last_seen TEXT NOT NULL,
-  admin INTEGER NOT NULL DEFAULT 0, -- 1 = 站长自己（data/admins.json 里的设备号或网段）
-  UNIQUE (vid, ip, device, os) -- IP 或设备变了就新起一行
-);
-CREATE TABLE IF NOT EXISTS stat (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  time TEXT NOT NULL,
-  kind TEXT NOT NULL,          -- page_view / generate / save / curve_open / curve_export / talk_post / talk_roll / talk_reroll / talk_delete
-  visitor_id INTEGER REFERENCES visitor(id),
-  extra TEXT                   -- 其余字段 JSON（season、bgm_id、name、post_id、char_id...）
-);
-CREATE INDEX IF NOT EXISTS idx_stat_time ON stat(time);
-CREATE INDEX IF NOT EXISTS idx_stat_kind ON stat(kind, time);
-CREATE INDEX IF NOT EXISTS idx_stat_visitor ON stat(visitor_id);
-CREATE TABLE IF NOT EXISTS song (       -- 背景音乐偏好，只存累计
-  title TEXT PRIMARY KEY,      -- 歌名（文件名去掉 .mp3）
-  plays INTEGER NOT NULL DEFAULT 0,      -- 听歌次数：开始播放过的都算
-  skips INTEGER NOT NULL DEFAULT 0,      -- 切歌次数：没播完就切走（记在被切走的这首）
-  progress_sum REAL NOT NULL DEFAULT 0,  -- 每次听到的进度（0~1）之和；平均进度 = progress_sum / plays
-  last_time TEXT
-);
 CREATE TABLE IF NOT EXISTS daily (
   day TEXT NOT NULL,           -- 北京时间 YYYY-MM-DD
-  kind TEXT NOT NULL,          -- visit（PV）/ curve_export / generate / save / curve_open / talk_post / song_play / song_skip（key=歌名）
+  kind TEXT NOT NULL,          -- visit（PV）/ curve_export / generate / save / curve_open
   key TEXT NOT NULL DEFAULT '',-- 季度或 bgm_id；总数类为空串
   name TEXT,                   -- curve_open 的番名
   n INTEGER NOT NULL DEFAULT 0,
@@ -125,92 +96,9 @@ def web(timeout: float = 5) -> sqlite3.Connection:
     con.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
     if not _web_ready:
         con.executescript(WEB_SCHEMA)
-        _refresh_admin(con)
         con.execute("PRAGMA journal_mode=WAL")
         _web_ready = True
     return con
-
-
-ADMINS_FILE = os.path.join(DATA_DIR, "admins.json")
-_admins: tuple[float, frozenset, tuple] | None = None
-
-
-def _load_admins() -> tuple[frozenset, tuple]:
-    """读 data/admins.json（文件变了自动重读）。没有或坏了就当没有站长。"""
-    global _admins
-    try:
-        mtime = os.stat(ADMINS_FILE).st_mtime
-    except OSError:
-        return frozenset(), ()
-    if _admins is None or _admins[0] != mtime:
-        try:
-            with open(ADMINS_FILE, encoding="utf-8") as fh:
-                cfg = json.load(fh)
-            nets = tuple(ipaddress.ip_network(p, strict=False) for p in cfg.get("ip_prefixes") or ())
-            _admins = (mtime, frozenset(cfg.get("vids") or ()), nets)
-        except (OSError, ValueError) as err:
-            print(f"[admins] 读不了 {ADMINS_FILE}: {err}", flush=True)
-            _admins = (mtime, frozenset(), ())
-    return _admins[1], _admins[2]
-
-
-def is_admin(vid, ip) -> int:
-    vids, nets = _load_admins()
-    if vid and vid in vids:
-        return 1
-    try:
-        addr = ipaddress.ip_address(ip or "")
-    except ValueError:
-        return 0
-    return int(any(addr.version == n.version and addr in n for n in nets))
-
-
-def _refresh_admin(con: sqlite3.Connection) -> None:
-    """按当前站长名单重算全部访客的 admin 标记（名单改了重启即生效）。"""
-    rows = con.execute("SELECT id, vid, ip, admin FROM visitor").fetchall()
-    fix = [(is_admin(v, ip), i) for i, v, ip, a in rows if is_admin(v, ip) != a]
-    if fix:
-        con.execute("BEGIN")
-        con.executemany("UPDATE visitor SET admin=? WHERE id=?", fix)
-        con.execute("COMMIT")
-
-
-def _admin_visitor_id(con: sqlite3.Connection, vid: str, ip, country, device, os_name, time: str) -> int:
-    """站长设备（vid 在 admins.json）：一台设备只占一行，不按 IP 分。换了 IP 就改这一行的 ip / 设备 / last_seen。
-    同 IP、同设备、vid 为空、10 分钟内的行（第一次打开页面时 cookie 还没有访客号）并进来。"""
-    found = con.execute("SELECT id FROM visitor WHERE vid=? ORDER BY last_seen DESC, id DESC", (vid,)).fetchall()
-    if not found:
-        row = con.execute("INSERT INTO visitor(vid, ip, country, device, os, first_seen, last_seen, admin) "
-                          "VALUES (?,?,?,?,?,?,?,1) RETURNING id",
-                          (vid, ip or "", country or "", device or "", os_name or "", time, time)).fetchone()
-        keep, extra = int(row[0]), []
-    else:
-        keep = int(found[0][0])
-        extra = [int(r[0]) for r in found[1:]]   # 以前按 IP 分出来的旧行，顺手并掉
-    others = con.execute("SELECT id FROM visitor WHERE vid='' AND ip=? AND device=? AND os=? AND first_seen >= "
-                         "strftime('%Y-%m-%dT%H:%M:%S', ?, '-10 minutes') || substr(?, 20)",
-                         (ip or "", device or "", os_name or "", time[:19], time)).fetchall()
-    for old in extra + [int(r[0]) for r in others if int(r[0]) != keep]:
-        con.execute("UPDATE stat SET visitor_id=? WHERE visitor_id=?", (keep, old))
-        con.execute("UPDATE visitor SET first_seen = min(first_seen, (SELECT first_seen FROM visitor WHERE id=?)), "
-                    "last_seen = max(last_seen, (SELECT last_seen FROM visitor WHERE id=?)) WHERE id=?", (old, old, keep))
-        con.execute("DELETE FROM visitor WHERE id=?", (old,))
-    con.execute("UPDATE visitor SET ip=?, device=?, os=?, country=coalesce(nullif(?, ''), country), "
-                "last_seen=max(last_seen, ?), admin=1 WHERE id=?",
-                (ip or "", device or "", os_name or "", country or "", time, keep))
-    return keep
-
-
-def visitor_id(con: sqlite3.Connection, vid, ip, country, device, os_name, time: str) -> int:
-    """找到（或新建）这个访客那一行，顺手更新 last_seen，返回 id。站长设备按 vid 一行（_admin_visitor_id）。"""
-    if vid and vid in _load_admins()[0]:
-        return _admin_visitor_id(con, vid, ip, country, device, os_name, time)
-    key = (vid or "", ip or "", device or "", os_name or "")
-    row = con.execute("INSERT INTO visitor(vid, ip, country, device, os, first_seen, last_seen, admin) VALUES (?,?,?,?,?,?,?,?) "
-                      "ON CONFLICT(vid, ip, device, os) DO UPDATE SET last_seen = max(last_seen, excluded.last_seen), "
-                      "country = coalesce(nullif(excluded.country, ''), country), admin = excluded.admin RETURNING id",
-                      key[:2] + (country or "",) + key[2:] + (time, time, is_admin(key[0], key[1]))).fetchone()
-    return int(row[0])
 
 
 def bump_daily(con: sqlite3.Connection, day: str, kind: str, key: str = "", name: str | None = None, n: int = 1) -> None:

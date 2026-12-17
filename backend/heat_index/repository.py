@@ -72,13 +72,6 @@ def _rows(con, sql, params=()):
     return [dict(row) for row in con.execute(sql, params)]
 
 
-def _provenance(con):
-    # Read-only callers may open an older V2 file before web startup migrates it.
-    fields = {r[1] for r in con.execute("PRAGMA table_info(curve_snapshot)")}
-    return ", ".join("c." + k if k in fields else "NULL AS " + k
-                     for k in ("prediction_source", "generation_id"))
-
-
 _STAGE_KINDS = {"anime": "anime", "char_m": "male", "char_f": "female"}
 # Each branch can stop at its own LIMIT on ix_entry_rank before any joins.
 _STAGE_PICK = " UNION ALL ".join(
@@ -88,56 +81,56 @@ _STAGE_PICK = " UNION ALL ".join(
 )
 
 
-def _history(con, kind, condition, params, period="seasonal"):
-    """先在所有当前榜上算同分中位秩，再筛选目标季度或实体。"""
+def _percentile(dist, score):
+    if len(dist) <= 1:
+        return 1.0
+    return (bisect_left(dist, score) + bisect_right(dist, score) - 1) * .5 / (len(dist) - 1)
+
+
+def _history(con, scores, kind, condition, params, period):
+    """仅查询所需条目，用同一读事务的已发布分布计算同分中位秩。"""
     params = (period, *params)
     view = _ranks(kind)
-    provenance = _provenance(con)
     if kind == "all":
-        partition, ties = "PARTITION BY entity_type", "entity_type, score"
         details = """r.entity_type, r.entity_id, r.title_raw AS title, r.title_raw, r.gender,
                      r.char_id, r.char_raw, r.anime_raw, r.video_count, r.up_count,
                      r.rank_delta, r.score_change_pct, r.flags_json"""
     elif kind == "anime":
-        partition, ties = "", "score"
         details = "r.title_raw"
     else:
-        partition, ties = "PARTITION BY gender", "gender, score"
         details = "r.gender, r.char_id, r.char_raw, r.anime_raw"
     # SQL 片段仅来自本模块常量，所有查询值均用参数传入。
-    return _rows(con, f"""
-        WITH latest AS ({_LATEST}),
-        ranked AS (
-            SELECT r.*,
-                rank() OVER ({partition} ORDER BY score) - 1 AS below_count,
-                count(*) OVER (PARTITION BY {ties}) AS tie_count,
-                count(*) OVER ({partition}) AS population
-            FROM {view} r
-        )
+    rows = _rows(con, f"""
+        WITH latest AS ({_LATEST})
         SELECT r.season, r.captured_at, r.board_id, r.rank, r.anime_id, r.bgm_id, r.ip_id,
-            {details}, r.score, r.season_pct, r.match_status,
-            CASE WHEN population=1 THEN 1.0
-                 ELSE (below_count + (tie_count - 1) * 0.5) / (population - 1)
-            END AS historyPct,
-            {_CURVE_SELECT}, {provenance}
-        FROM ranked r
+            {details}, r.score, r.season_pct, r.match_status, r.entity_type AS distribution,
+            {_CURVE_SELECT}, c.prediction_source, c.generation_id
+        FROM {view} r
         LEFT JOIN latest l ON 1=1
         LEFT JOIN curve_snapshot c ON c.as_of=l.as_of AND c.model_version=l.model_version
                                    AND c.anime_id=r.anime_id
         WHERE {condition}
         ORDER BY r.season, r.rank
     """, params)
+    for row in rows:
+        row["historyPct"] = _percentile(scores[row.pop("distribution")], row["score"])
+    return rows
 
 
 class HeatIndexRepository:
     def __init__(self, db_path=None):
         self.db_path = Path(db_path or db.ANIME_DB)
-        self._score_cache = (None, None)
+        self._score_cache = {}
 
-    def _stage_scores(self, con, runs, period):
+    def _scores(self, con, period, runs=None):
         # Published runs are immutable. Replacing any season invalidates all three distributions.
-        key = (self.db_path, period, tuple(r["run_id"] for r in runs))
-        previous, scores = self._score_cache
+        if runs is None:
+            runs = con.execute("""
+                SELECT run_id FROM ranking_run
+                WHERE period_type=? AND is_current=1 AND status<>'draft'
+            """, (period,))
+        key = (self.db_path, tuple(sorted(r["run_id"] for r in runs)))
+        previous, scores = self._score_cache.get(period, (None, None))
         if previous != key:
             scores = {kind: [] for kind in _STAGE_KINDS}
             for kind, value in con.execute("""
@@ -147,7 +140,7 @@ class HeatIndexRepository:
                 scores[kind].append(value)
             for values in scores.values():
                 values.sort()
-            self._score_cache = (key, scores)
+            self._score_cache[period] = (key, scores)
         return scores
 
     def get_stage(self, season: str | None = None, period: str = "seasonal", *, limit: int = 15) -> dict | None:
@@ -184,7 +177,7 @@ class HeatIndexRepository:
 
             batch = con.execute(_LATEST).fetchone()
             day, version = batch or (None, None)
-            scores = self._stage_scores(con, weekly if period == "weekly" else seasonal, period)
+            scores = self._scores(con, period, weekly if period == "weekly" else seasonal)
             groups = {name: [] for name in counts}
             selected = {}
             rows = con.execute(f"""
@@ -196,7 +189,7 @@ class HeatIndexRepository:
                        CASE WHEN e.entity_type='anime' THEN a.cover_url ELSE ch.cover_url END AS cover_url,
                        coalesce(a.name_cn,a.name_jp,'') AS anime_raw,
                        a.airing_status, a.season, a.mal_id, a.start_date, a.end_date,
-                       l.status AS seq_status, l.s2_announce_date, {_CURVE_SELECT}, {_provenance(con)}
+                       l.status AS seq_status, l.s2_announce_date, {_CURVE_SELECT}, c.prediction_source, c.generation_id
                 FROM picked e LEFT JOIN anime a ON a.anime_id=e.anime_id
                 LEFT JOIN character ch ON ch.char_id=e.char_id
                 LEFT JOIN sequel_label l ON l.anime_id=e.anime_id
@@ -208,9 +201,7 @@ class HeatIndexRepository:
                 row = _decode(raw)
                 kind, value = row["entity_type"], row["score"]
                 dist = scores[kind]
-                # Same zero-based midrank as _history(), including ties and singleton boards.
-                row["historyPct"] = 1.0 if len(dist) == 1 else (
-                    (bisect_left(dist, value) + bisect_right(dist, value) - 1) * .5 / (len(dist) - 1))
+                row["historyPct"] = _percentile(dist, value)
                 if kind != "anime":
                     row.update(char_raw=row["title_raw"], gender="M" if kind == "char_m" else "F")
                 row["top_videos"] = []
@@ -260,7 +251,7 @@ class HeatIndexRepository:
             evidence = {}
             for video in con.execute("SELECT * FROM ranking_top_video WHERE run_id=? ORDER BY position", (rid,)):
                 evidence.setdefault((video["entity_type"], str(video["entity_id"])), []).append(dict(video))
-            for row in _history(con, "all", "r.board_id=?", (rid,), period):
+            for row in _history(con, self._scores(con, period), "all", "r.board_id=?", (rid,), period):
                 entry = _decode(row)
                 entry["run_id"] = rid
                 entry["top_videos"] = evidence.get((entry["entity_type"], entry["entity_id"]), [])
@@ -292,16 +283,16 @@ class HeatIndexRepository:
 
     def get_anime_history(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
         with read_only(self.db_path) as con:
-            return _history(con, "anime", "r.bgm_id=?", (bgm_id,), period)
+            return _history(con, self._scores(con, period), "anime", "r.bgm_id=?", (bgm_id,), period)
 
     def get_ip_history(self, ip_id: str, period: str = "seasonal") -> list[dict]:
         """按季度、名次返回该 IP 下各番剧的榜单记录。"""
         with read_only(self.db_path) as con:
-            return _history(con, "anime", "r.ip_id=?", (ip_id,), period)
+            return _history(con, self._scores(con, period), "anime", "r.ip_id=?", (ip_id,), period)
 
     def get_char_history(self, char_id: int, period: str = "seasonal") -> list[dict]:
         with read_only(self.db_path) as con:
-            rows = _history(con, "char", "r.char_id=?", (char_id,), period)
+            rows = _history(con, self._scores(con, period), "char", "r.char_id=?", (char_id,), period)
             # Keep the evidence and ranking rows on the same read transaction.
             by_run = {(r["board_id"], "char_m" if r["gender"] == "M" else "char_f"): r for r in rows}
             for row in rows:
@@ -417,14 +408,12 @@ class HeatIndexRepository:
             return []
         with read_only(self.db_path) as con:
             source = "SELECT c.*, a.bgm_id FROM curve_snapshot c JOIN anime a USING(anime_id)"
-            has_source = any(r[1] == "prediction_source" for r in con.execute("PRAGMA table_info(curve_snapshot)"))
-            model_only = "AND c.prediction_source IS NOT 'prior_only'" if has_source else ""
             return _rows(con, f"""
                 WITH latest AS ({_LATEST}),
                 windows AS (
                     SELECT c.* FROM ({source}) c JOIN latest USING(as_of, model_version)
                     WHERE c.status='pending' AND c.announced=0 AND c.window_prob BETWEEN 0 AND 1
-                      {model_only}
+                      AND c.prediction_source IS NOT 'prior_only'
                       AND date(c.window_start) > date(c.as_of)
                       AND date(c.window_end) >= date(c.window_start)
                     ORDER BY c.window_prob DESC, c.bgm_id LIMIT ?

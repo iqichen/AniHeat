@@ -73,27 +73,20 @@ def _completed(db_path, period, since, max_pkt):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='ranking_run'").fetchone():
             return done
         rows = db.execute(
-            "SELECT * FROM ranking_run WHERE is_current=1 AND period_type=? AND algorithm_version=?",
+            "SELECT season, created_at, stats_json FROM ranking_run WHERE is_current=1 AND period_type=? AND algorithm_version=?",
             (period, HEAT_ALGO))
-        columns = {c[0] for c in rows.description}
-        season = next((k for k in ("season", "season_key", "period_key", "season_id") if k in columns), None)
-        payloads = [k for k in columns if k.endswith("_json") or k == "stats"]
-        if not season or not payloads or "created_at" not in columns:
-            raise RuntimeError("无法识别 ranking_run 的季度、统计或时间字段")
         for row in rows:
             try:
                 if not _fresh(row["created_at"], since):
                     continue
             except (ValueError, TypeError):
                 continue
-            for key in payloads:
-                try:
-                    data = json.loads(row[key])
-                except (ValueError, TypeError):
-                    continue
-                if isinstance(data, dict) and _healthy(data.get("stats", data), max_pkt):
-                    done.add(row[season])
-                    break
+            try:
+                stats = json.loads(row["stats_json"])
+            except (ValueError, TypeError):
+                continue
+            if _healthy(stats, max_pkt):
+                done.add(row["season"])
     return done
 
 
@@ -105,8 +98,13 @@ class _GuardedStore(HeatStore):
         self.max_pkt = max_pkt
 
     def publish_board(self, result, **kwargs):
-        if _healthy(result.stats, self.max_pkt):
-            return super().publish_board(result, **kwargs)
+        if not _healthy(result.stats, self.max_pkt):
+            return None
+        if getattr(result, "period_type", None) == "weekly" and (
+            not result.entries or not kwargs.get("males") or not kwargs.get("females")
+        ):
+            raise SearchUnavailable("周榜缺少番剧或角色数据，保留原榜")
+        return super().publish_board(result, **kwargs)
 
 
 @contextmanager
@@ -128,7 +126,7 @@ def _network(local_pool):
 
 
 async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", concurrency=24,
-                    max_pkt=10, retries=2, since=None, force=False, local_pool=False):
+                    max_pkt=10, retries=2, since=None, force=False, local_pool=False, cutoff_ts=None):
     """显式 seasons 优先于起止季度。未指定 since 时接受任意日期的健康记录。"""
     if period not in ("seasonal", "weekly") or concurrency < 1 or min(max_pkt, retries) < 0:
         raise ValueError("请检查周期、并发、空包阈值和重试次数")
@@ -155,7 +153,8 @@ async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", co
                     engine.concurrency = speed
                     print(prefix, f"第 {attempt+1} 次，并发 {speed}", flush=True)
                     try:
-                        result = await engine.run_season(season, period_type=period)
+                        options = {} if cutoff_ts is None else {"cutoff_ts": cutoff_ts}
+                        result = await engine.run_season(season, period_type=period, **options)
                     except SearchUnavailable as exc:
                         # 无首屏时引擎只在异常消息中附带 outcomes。
                         match = re.search(r"""['"]packet['"]:\s*(\d+)""", str(exc))

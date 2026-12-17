@@ -1,0 +1,17 @@
+[Unit]
+Description=Publish the current AniHeat weekly rankings
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=aniheat
+WorkingDirectory=/home/aniheat/aniheat
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/home/aniheat/aniheat/.venv/bin/python -u -m scripts.weekly
+TimeoutStartSec=1h
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/home/aniheat/aniheat/data /home/aniheat/aniheat/cache /home/aniheat/aniheat/proxy

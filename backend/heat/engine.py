@@ -188,7 +188,8 @@ class HeatEngine:
         return dict(Counter(r.outcome.value for r in results))
 
     async def run_season(self, season: str, *, period_type: str = "seasonal", deep_count: int = 20,
-                         publish: bool = True, progress_cb=None, dump_cache: Path | None = None) -> BoardResult:
+                         publish: bool = True, progress_cb=None, dump_cache: Path | None = None,
+                         cutoff_ts: int | None = None) -> BoardResult:
         season = season_key(season)
         if period_type not in ("seasonal", "weekly") or not re.fullmatch(r"\d{4}-(01|04|07|10)", season):
             raise ValueError((season, period_type))
@@ -198,6 +199,10 @@ class HeatEngine:
         start = date.fromisoformat(season + "-01")
         next_start = date(start.year + 1, 1, 1) if start.month == 10 else start.replace(month=start.month + 3)
         now = int(timeutil.ts())
+        if cutoff_ts is not None:
+            if period_type != "weekly" or cutoff_ts > now:
+                raise ValueError("只能补跑已过去的周榜")
+            now = cutoff_ts
         history = timeutil.from_ts(now).date() >= next_start
         if now < timeutil.day_start(start).timestamp():
             raise ValueError(f"{season} 尚未开始")

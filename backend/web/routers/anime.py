@@ -43,7 +43,7 @@ def forecast_context(meta, curve):
     return dict(forecast_state=state, prediction_source=source, airing_status=airing)
 
 
-def add_covers(rows):
+def add_covers(rows, *, preview=False):
     ids = list({r["anime_id"] for r in rows if r.get("anime_id") is not None})
     covers = {}
     if ids:
@@ -62,10 +62,10 @@ def add_covers(rows):
         row["cover_url"], row["name_cn"] = meta.get("cover_url"), meta.get("name_cn")
         if "curve" in row:
             row.update(forecast_context(meta, row["curve"]))
-    localize(rows)
+    localize(rows, preview=preview)
 
 
-def add_char_covers(rows):
+def add_char_covers(rows, *, preview=False):
     ids = list({r["char_id"] for r in rows if r.get("char_id") is not None})
     covers = {}
     if ids:
@@ -77,7 +77,7 @@ def add_char_covers(rows):
                     f"SELECT char_id, cover_url FROM character WHERE char_id IN ({marks})", batch))
     for row in rows:
         row["cover_url"] = covers.get(row.get("char_id"))
-    localize(rows, character=True)
+    localize(rows, character=True, preview=preview)
 
 
 def credits(con, aid):
@@ -130,7 +130,7 @@ def cast_by_anime(con, aids):
     for people in groups.values():
         for person in people:
             person["aliases"] = names[str(person["char_id"])]
-        localize(people, character=True)
+        localize(people, character=True, preview=True)
     return groups
 
 
@@ -170,7 +170,7 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
     if board:
         videos = next((r["top_videos"] for r in board["rows"] if r["anime_id"] == aid), [])
         peers = [record(r) for r in board["rows"] if r["anime_id"] != aid][:10]
-        add_covers(peers)
+        add_covers(peers, preview=True)
     else:
         with database(repo.db_path) as con:
             peers = localize([record(r) for r in con.execute("""
@@ -220,6 +220,6 @@ def search(q: str, limit: int = Query(12, ge=1, le=100)):
     if not q.strip():
         return dict(anime=[], ips=[], characters=[])
     with database(repo.db_path) as con:
-        return dict(anime=localize(matches(con, "anime", "bgm_id", q.strip(), limit)),
+        return dict(anime=localize(matches(con, "anime", "bgm_id", q.strip(), limit), preview=True),
                     ips=matches(con, "ip", "ip_id", q.strip(), limit),
-                    characters=localize(matches(con, "character", "char_id", q.strip(), limit), character=True))
+                    characters=localize(matches(con, "character", "char_id", q.strip(), limit), character=True, preview=True))

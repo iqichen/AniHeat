@@ -14,13 +14,15 @@ from pathlib import Path
 
 import requests
 
-from backend.animedb.bgm_common import API, Bgm
 from backend.db_v2.v2_schema import season_key
 from backend.lib import timeutil
 
 from .schema import read_only, read_write
 from .scoring import normalize
 from .store import HeatStore
+
+
+BGM_API = "https://api.bgm.tv/v0"
 
 
 def _gender(value):
@@ -90,7 +92,7 @@ class CharacterScreener:
     def __init__(self, db_path=None, *, bgm_cache=None, tag_cache=None, fetch_tags=False):
         self.store = HeatStore(db_path)
         self.by_id, self.by_name = _reference(self.store.db_path)
-        self.bgm = None if bgm_cache else Bgm()
+        self.offline = bool(bgm_cache)
         self.cache = _cache(bgm_cache)
         self.tags = _cache(tag_cache)
         self.fetch_tags = fetch_tags
@@ -98,7 +100,7 @@ class CharacterScreener:
     def _get(self, kind, key):
         group = self.cache.setdefault(kind, {})
         if str(key) not in group:
-            if self.bgm is None:
+            if self.offline:
                 raise KeyError(f"Bangumi 缓存缺少 {kind}/{key}")
             self._prefetch(kind, [key])
         return group[str(key)]
@@ -164,7 +166,7 @@ class CharacterScreener:
                          collects, comments, self._tag(cn), relation, .85 if old else .90 if cameo else 1., source)
 
     def _prefetch(self, kind, keys):
-        if self.bgm is None:
+        if self.offline:
             return
         group = self.cache.setdefault(kind, {})
         missing = [k for k in dict.fromkeys(keys) if k and str(k) not in group]
@@ -174,7 +176,7 @@ class CharacterScreener:
         headers = {"User-Agent": "aniheat/2.2 (https://github.com/aniheat)", "Accept": "application/json"}
         client = httpx.Client(headers=headers, timeout=12)
         def fetch(k):
-            url = f"{API}/subjects/{k}/characters" if kind == "subjects" else f"{API}/characters/{k}"
+            url = f"{BGM_API}/subjects/{k}/characters" if kind == "subjects" else f"{BGM_API}/characters/{k}"
             for _ in range(2):
                 try:
                     r = client.get(url)

@@ -13,7 +13,7 @@ import pickle
 from typing import NamedTuple
 
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtr
 
 
 class Tail(NamedTuple):
@@ -31,9 +31,9 @@ def shape_cdf(theta, L, t):
     th = theta
     q = 1 / (1 + np.exp(-th[0])); d, sn, mu, sg = th[1], np.exp(th[2]), th[3], np.exp(th[4])
     L = np.asarray(L, np.float64); t = np.asarray(t, np.float64)
-    c = L + d; z0 = norm.cdf(-c / sn)
-    fn = np.clip((norm.cdf((t - c) / sn) - z0) / (1 - z0), 0, 1)
-    fl = norm.cdf((np.log(np.maximum(t, 1e-6)) - mu) / sg)
+    c = L + d; z0 = ndtr(-c / sn)
+    fn = np.clip((ndtr((t - c) / sn) - z0) / (1 - z0), 0, 1)
+    fl = ndtr((np.log(np.maximum(t, 1e-6)) - mu) / sg)
     return q * fn + (1 - q) * fl
 
 

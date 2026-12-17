@@ -4,7 +4,8 @@
 检查项：
   E tuning.json 视频下架/搜索词屏蔽指向不存在的番；ban_pool_groups 指向不存在的 IP
   E bili_heat_overrides.banned 的 bgm_id 不存在
-  E quote_exclude 关键词出现在 quotes.json 台词
+  E 外键错误、无对应榜单条目的视频
+  W 同榜重复日文名、缺失外部编号和指标
   W 不同番 / 不同角色之间别名或名字撞车
   W 角色 ip_id 与出场番的 ip_id 不一致；anime 缺 mal_id
 """
@@ -12,14 +13,13 @@ from __future__ import annotations
 
 import collections
 import json
-import os
 import sys
 
 from backend.db_v2.kizashi_queries import load_latest_metrics
 from backend.db_v2.v2_schema import open_v2
-from backend.lib.db import ANIME_DB, DATA_DIR
+from backend.lib.db import ANIME_DB, SETTLED_JSON
 
-QUOTES = os.path.join(DATA_DIR, "quotes.json")
+from backend.lib.manual_lists import bans
 
 
 def _norm(s: str) -> str:
@@ -32,9 +32,8 @@ def main() -> int:
 
 
 def _check(con):
-    from backend.lib.manual_lists import settled, tuning
-    doc = settled().doc
-    tun = tuning()
+    with open(SETTLED_JSON, encoding="utf-8-sig") as src:
+        doc = json.load(src)
     errs: list[str] = []
     warns: list[str] = []
     E, W = errs.append, warns.append
@@ -49,8 +48,24 @@ def _check(con):
     apps = collections.defaultdict(set)
     for cid, aid in con.execute("SELECT char_id, anime_id FROM appearance"):
         apps[cid].add(aid)
+    for table, rowid, parent, _ in con.execute("PRAGMA foreign_key_check"):
+        E(f"{table} 第 {rowid} 行缺少 {parent} 引用")
+    orphans = con.execute("""
+        SELECT count(*) FROM ranking_top_video v
+        LEFT JOIN ranking_entry e USING(run_id, entity_type, entity_id)
+        WHERE e.run_id IS NULL
+    """).fetchone()[0]
+    if orphans:
+        E(f"{orphans} 条代表视频缺少榜单条目")
+    for season, period, name, ids in con.execute("""
+        SELECT r.season, r.period_type, trim(a.name_jp), group_concat(a.anime_id)
+        FROM ranking_entry e JOIN ranking_run r USING(run_id) JOIN anime a USING(anime_id)
+        WHERE r.is_current=1 AND e.entity_type='anime' AND trim(a.name_jp)<>''
+        GROUP BY e.run_id, trim(a.name_jp) HAVING count(*)>1
+    """):
+        W(f"{season} {period} 同榜日文名重复「{name}」，anime_id={ids}")
     # IP 引用
-    for k in tun.ban_anime:
+    for k in bans():
         if k not in bgm_ids:
             E(f"tuning.json 视频下架/搜索词屏蔽 {k} 不在库")
     for g in doc["ban_pool_groups"]["groups"]:
@@ -60,15 +75,6 @@ def _check(con):
     for k in doc["bili_heat_overrides"]["banned"]:
         if int(k) not in bgm_ids:
             E(f"bili_heat_overrides.banned {k} 不在库")
-
-    # 台词禁入
-    if os.path.exists(QUOTES):
-        with open(QUOTES, encoding="utf-8-sig") as f:
-            rows = json.load(f)
-        q = " ".join(row.get(k) or "" for row in rows for k in ("text", "char", "work", "lines")).lower()
-        hit = [k for k in doc["quote_exclude"]["keywords"] if k.lower() in q]
-        if hit:
-            E("quotes.json 台词命中 quote_exclude：" + "、".join(hit))
 
     # 别名撞车：番（按 IP 去重）
     owner = collections.defaultdict(set)
@@ -101,19 +107,27 @@ def _check(con):
             bad_ip += 1
     if bad_ip:
         W(f"{bad_ip} 个角色的 ip_id 和所有出场番都不一致")
-    miss = sum(1 for r in anime.values() if r["mal_id"] is None)
-    if miss:
-        W(f"{miss} 部番缺 mal_id（续作曲线不收）")
+    for field in ("mal_id", "anilist_id"):
+        missing = sum(r[field] is None for r in anime.values())
+        if missing:
+            W(f"{missing} 部作品缺 {field}")
 
     # MAL 评分/成员数只存在 anime_metric_snapshot
     acols = {r[1] for r in con.execute("PRAGMA table_info(anime)")}
     for col in ("mal_score", "mal_members"):
         if col in acols:
             E(f"anime 表不应有 {col}（只维护在 anime_metric_snapshot）")
-    nm = sum(1 for r in load_latest_metrics(con) if anime[r["anime_id"]]["mal_id"] is not None
-             and (r["mal_score"] is None or r["mal_members"] is None))
-    if nm:
-        W(f"anime_metric_snapshot 有 {nm} 行有 mal_id 但缺 mal_score/mal_members")
+    gaps = collections.Counter()
+    for r in load_latest_metrics(con):
+        item = anime[r["anime_id"]]
+        if item["mal_id"] is None:
+            continue
+        fields = tuple(k for k in ("mal_score", "mal_members") if r[k] is None)
+        if fields:
+            gaps[bool(item["in_kizashi"]), fields] += 1
+    for (included, fields), count in sorted(gaps.items()):
+        scope = "模型样本内" if included else "模型样本外"
+        W(f"{scope} {count} 部作品有 mal_id，缺 {'、'.join(fields)}")
 
     for t, items in (("ERROR", errs), ("WARN", warns)):
         print(f"== {t} {len(items)}")

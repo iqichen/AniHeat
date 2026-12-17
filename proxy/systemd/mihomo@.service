@@ -1,12 +1,12 @@
-# 蓝绿两套：mihomo@blue / mihomo@green，配置 proxy/mihomo-<颜色>.yaml。由 gen.py --refresh 切换。见 proxy/README_proxy.md
+# 蓝绿两套：mihomo@blue / mihomo@green，配置 proxy/mihomo-<颜色>.yaml。由 gen.py --refresh 切换。见 README.md
 [Unit]
-Description=mihomo %i（fjsys B站出口节点，只监听 127.0.0.1）
+Description=mihomo %i（AniHeat B站出口节点，只监听 127.0.0.1）
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=aniheat
-ExecStart=/usr/local/bin/mihomo -d /home/aniheat/fjsys/proxy -f /home/aniheat/fjsys/proxy/mihomo-%i.yaml
+ExecStart=/usr/local/bin/mihomo -d /home/aniheat/aniheat/proxy -f /home/aniheat/aniheat/proxy/mihomo-%i.yaml
 Restart=on-failure
 RestartSec=5
 

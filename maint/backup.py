@@ -4,8 +4,8 @@
   python -m maint.backup            打包 + 清理
   python -m maint.backup --dry-run  只列出会做什么
 
-1. 打包：data/anime.db、data/web.db（sqlite 在线备份，保证一致）+ data/settled.json、data/tuning.json、data/quotes.json、data/ip_order_lists.json
-   → data/backups/snapshots/fjsys_data_YYYYMMDD_HHMMSS.tgz，只保留最新 KEEP_SNAPSHOTS 个。
+1. 打包：data/anime.db、data/web.db（sqlite 在线备份，保证一致）+ data/settled.json、data/tuning.json、data/ip_order_lists.json
+   → data/backups/snapshots/aniheat_data_YYYYMMDD_HHMMSS.tgz，只保留最新 KEEP_SNAPSHOTS 个。
 2. 清理 data/backups/ 顶层的零散备份（*.db / *.json）：保留最新 KEEP_LOOSE 个 + 今日产生的全部，其余删除。
    子目录（snapshots/ 等）不动。
 """
@@ -32,7 +32,7 @@ KEEP_LOOSE = 5
 
 def pack(dry: bool) -> Path:
     stamp = timeutil.stamp()
-    out = SNAP / f"fjsys_data_{stamp}.tgz"
+    out = SNAP / f"aniheat_data_{stamp}.tgz"
     if dry:
         return out
     SNAP.mkdir(parents=True, exist_ok=True)
@@ -49,7 +49,7 @@ def pack(dry: bool) -> Path:
         with tarfile.open(tmp, "w:gz") as tar:
             for c in copies:
                 tar.add(c, arcname=c.name)
-            for name in ("settled.json", "tuning.json", "quotes.json", "ip_order_lists.json"):
+            for name in ("settled.json", "tuning.json", "ip_order_lists.json"):
                 tar.add(DATA / name, arcname=name)
         os.replace(tmp, out)
     return out
@@ -60,8 +60,10 @@ def _by_mtime(paths):
 
 
 def prune(dry: bool) -> list[Path]:
+    if not BACKUPS.exists():
+        return []
     gone: list[Path] = []
-    snaps = _by_mtime(SNAP.glob("fjsys_data_*.tgz")) if SNAP.exists() else []
+    snaps = _by_mtime(SNAP.glob("aniheat_data_*.tgz")) if SNAP.exists() else []
     gone += snaps[KEEP_SNAPSHOTS:]
     today = timeutil.today()
     loose = _by_mtime(p for p in BACKUPS.iterdir() if p.is_file() and p.suffix in (".db", ".json"))

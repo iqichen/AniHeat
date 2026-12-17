@@ -2,6 +2,12 @@
 docs/
 
 # 机密与凭据：绝不进 git
+/secrets/
+/secretes/
+*.pem
+*.key
+.env.*
+!.env.example
 *.env
 bili_cred.env
 alert.env
@@ -15,42 +21,38 @@ proxy/nodes.json
 proxy/*.local.json
 proxy/identities.json
 proxy/identities.json.lock
-proxy/cache.db
+proxy/cache.db*
 
 # Python / Node / 构建与测试缓存
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+.pytest-tmp/
 frontend/node_modules/
 frontend/dist/
 logs/
 *.log
 
 # 原始数据库、运行态、归档与缓存：绝不公开
-data/*.db
-data/covers.db*
-data/*.db-journal
-data/*.db-wal
-data/*.db-shm
-data/admins.json
-data/archive/
-data/backups/
-data/tuning.json
-data/settled.json
-data/ip_order_lists.json
-data/quotes.json
+/data/
+*.db
+*.db-*
+*.db.bak*
+*.sqlite*
 cache/
 
 # 模型大体积调试包（仅允许 kizashi/weights/ 下轻量线上权重入库）
-kizashi/weights/*_models.pkl
+kizashi/weights/*.pkl
+!kizashi/weights/shape.pkl
+!kizashi/weights/2.4kizashi_v24_final15_cat_f15_904_2026-12-16.pkl
 
 # 大体积字体与音频文件
 *.ttc
 *.ttf
-music/*
-!music/*.py
-!music/songs.json
+*.mp3
+*.flac
+*.wav
 
 # 生成的临时报告
 热度评估报告_*.txt

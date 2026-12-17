@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS cover_asset(
     anime_id INTEGER PRIMARY KEY, content_type TEXT NOT NULL, data BLOB NOT NULL,
     sha256 TEXT NOT NULL, source_url TEXT, width INTEGER, height INTEGER, fetched_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cover_preview(
+    anime_id INTEGER PRIMARY KEY, source_sha TEXT NOT NULL, content_type TEXT NOT NULL,
+    data BLOB NOT NULL, sha256 TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cover_miss(
     anime_id INTEGER PRIMARY KEY, failed_at INTEGER NOT NULL, reason TEXT
 );
@@ -50,12 +54,13 @@ def _cover_url(value):
     return "" if "no_icon_subject.png" in url.lower() else url
 
 
-def localize(rows, *, character=False):
+def localize(rows, *, character=False, preview=False):
     """Map DB cover_url to same-origin /api/cover/... endpoints."""
     key, prefix = ("char_id", "/api/cover/character/") if character else ("anime_id", "/api/cover/")
+    suffix = "?preview=1" if preview else ""
     for row in rows:
         ident = row.get(key)
-        row["cover_url"] = f"{prefix}{ident}" if ident and _cover_url(row.get("cover_url")) else None
+        row["cover_url"] = f"{prefix}{ident}{suffix}" if ident and _cover_url(row.get("cover_url")) else None
     return rows
 
 
@@ -82,7 +87,27 @@ def _download(url):
         return Image.MIME[img.format], bytes(data), img.width, img.height
 
 
-def get_asset(aid, *, character=False):
+def _preview(con, aid, asset):
+    mime, data, digest = asset
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.width * image.height > 16_000_000:
+                return asset
+            image.thumbnail((320, 480), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            image.save(buf, "WEBP", quality=84, method=3)
+            encoded = buf.getvalue()
+    except (OSError, ValueError, KeyError, Image.DecompressionBombError):
+        return asset
+    if len(encoded) < len(data):
+        asset = ("image/webp", encoded, hashlib.sha256(encoded).hexdigest())
+    with con:
+        con.execute("INSERT OR REPLACE INTO cover_preview VALUES (?,?,?,?,?)",
+                    (aid, digest, *asset))
+    return asset
+
+
+def get_asset(aid, *, character=False, preview=False):
     with database(repo.db_path) as con:
         sql = "SELECT cover_url FROM character WHERE char_id=?" if character else "SELECT cover_url FROM anime WHERE anime_id=?"
         row = con.execute(sql, (aid,)).fetchone()
@@ -94,14 +119,24 @@ def get_asset(aid, *, character=False):
     if not store_path().exists():
         initialize()
     with _LOCKS[aid % len(_LOCKS)], closing(sqlite3.connect(store_path())) as con:
+        if preview:
+            # 命中时只读小图。原图地址或内容变动后自动失效。
+            cached = con.execute("""
+                SELECT p.content_type, p.data, p.sha256
+                FROM cover_preview p JOIN cover_asset a USING(anime_id)
+                WHERE p.anime_id=? AND p.source_sha=a.sha256 AND (?='' OR a.source_url=?)
+            """, (aid, url, url)).fetchone()
+            if cached:
+                return cached
         hit = con.execute("SELECT content_type,data,sha256,source_url FROM cover_asset WHERE anime_id=?", (aid,)).fetchone()
-        if hit and (not url or hit[3] == url):
-            return hit[:3]
-        if not url or con.execute(
+        asset = hit[:3] if hit else None
+        if url and (not hit or hit[3] != url) and not con.execute(
             "SELECT 1 FROM cover_miss WHERE anime_id=? AND failed_at>?", (aid, int(time.time()) - 600)
         ).fetchone():
-            return hit[:3] if hit else None
-        return _store(con, aid, url) or (hit[:3] if hit else None)
+            asset = _store(con, aid, url) or asset
+        if preview and asset:
+            return _preview(con, aid, asset)
+        return asset
 
 
 def _store(con, aid, url):
@@ -239,10 +274,25 @@ def main():
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--season")
     scope.add_argument("--all", action="store_true")
+    scope.add_argument("--previews", action="store_true", help="预生成本地小图，不联网")
     parser.add_argument("--sync-anilist", action="store_true")
     parser.add_argument("--force", action="store_true", help="Download matching URLs again")
     parser.add_argument("--top", action="store_true", help="Only the three Top 15 boards")
     args = parser.parse_args()
+    if args.previews:
+        initialize()
+        with closing(sqlite3.connect(store_path())) as con:
+            ids = con.execute("""
+                SELECT a.anime_id FROM cover_asset a LEFT JOIN cover_preview p USING(anime_id)
+                WHERE p.source_sha IS NOT a.sha256
+            """).fetchall()
+            for (aid,) in ids:
+                asset = con.execute("SELECT content_type,data,sha256 FROM cover_asset WHERE anime_id=?",
+                                    (aid,)).fetchone()
+                if asset:
+                    _preview(con, aid, asset)
+        print(f"处理 {len(ids)} 张封面")
+        return
     if args.sync_anilist:
         if args.top or not (args.all or args.season):
             parser.error("--sync-anilist requires --all or --season YYYY-MM")

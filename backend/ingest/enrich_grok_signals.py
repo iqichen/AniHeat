@@ -10,8 +10,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
-import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -21,39 +19,10 @@ from backend.db_v2.v2_schema import open_v2
 from backend.lib.db import ANIME_DB
 from kizashi.training import cure
 
+from backend.ingest.grok_cli import _call_grok, _extract_json
+
 ROOT = Path(__file__).resolve().parents[2]
 CACHE_DIR = ROOT / "cache" / "ingest" / "grok_signals"
-NODE_EXE = r"D:\Agents\cursor-cli\versions\2026.12.14-b001b4d\node.exe"
-INDEX_JS = r"D:\Agents\cursor-cli\versions\2026.12.14-b001b4d\index.js"
-
-
-def _extract_json(text: str) -> list[dict]:
-    # Strip markdown code fences if present
-    cleaned = re.sub(r"```(?:json)?", "", text).strip()
-    m = re.search(r"\[[\s\S]*\]", cleaned)
-    if not m:
-        raise ValueError(f"No JSON array found in Grok output: {text[:240]!r}")
-    data = json.loads(m.group(0))
-    if not isinstance(data, list):
-        raise ValueError("Parsed JSON is not a list")
-    return data
-
-
-def _call_grok(prompt: str, model: str, timeout: int = 180) -> str:
-    cmd = [
-        NODE_EXE, INDEX_JS,
-        "-p", "--mode", "ask", "--force", "--trust",
-        "--model", model,
-        "--output-format", "text",
-        "IMPORTANT: Do NOT call any tools, do NOT search the web, do NOT read files. Think briefly and answer from memory ONLY.\n" + prompt,
-    ]
-    res = subprocess.run(
-        cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=timeout,
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"Cursor CLI failed ({res.returncode}): {res.stderr[:300]}")
-    return res.stdout
 
 
 def _build_prompt(batch: list[dict], mode: str) -> str:

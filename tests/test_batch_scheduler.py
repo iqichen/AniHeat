@@ -99,9 +99,8 @@ def test_all_probes_failed_preserves_table():
 
 def test_resume_requires_current_fresh_healthy_record():
     rows = MagicMock()
-    rows.description = [("season_key",), ("created_at",), ("stats_json",)]
     rows.__iter__.return_value = [
-        dict(season_key=season, created_at=created, stats_json=json.dumps(stats))
+        dict(season=season, created_at=created, stats_json=json.dumps(stats))
         for season, created, stats in [
             ("2020-01", "2026-01-01", _stats(10)),
             ("2020-04", "2025-12-31", _stats(0)),

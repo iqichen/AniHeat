@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Literal
 
 from fastapi import APIRouter, Query
@@ -55,7 +54,7 @@ def ranked(status, sort, year, q, limit, offset, season=""):
                    a.start_date, a.end_date, NULLIF(trim(a.cover_url),'') AS cover_url
             {source} ORDER BY {_SORTS[sort]}, a.bgm_id, c.anime_id LIMIT ? OFFSET ?
         """, [*args, limit, offset])
-        result["items"] = localize([record(r) for r in rows])
+        result["items"] = localize([record(r) for r in rows], preview=True)
     return result
 
 
@@ -82,7 +81,7 @@ def windows(limit: int = Query(30, ge=1, le=500)):
         for row in rows:
             row.update(titles.get(row["anime_id"], {"cover_url": None}))
     meta = (rows[0]["as_of"], rows[0]["model_version"]) if rows else repo.get_latest_curve_meta()
-    return dict(items=localize([record(r) for r in rows]), asOf=meta[0] if meta else None, model=model_info())
+    return dict(items=localize([record(r) for r in rows], preview=True), asOf=meta[0] if meta else None, model=model_info())
 
 
 @router.get("/model")
@@ -97,7 +96,7 @@ def detail(bgm_id: int):
         if pending["status"] == "error":
             fail(503, "curve_unavailable", pending["message"])
         return ApiResponse(pending, status_code=202)
-    body = service.detail_body(bgm_id)
+    body = service.detail_payload(bgm_id)
     if not body:
         fail(404, "curve_not_found", "没有这部番的曲线")
-    return json.loads(body)
+    return body

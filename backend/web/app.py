@@ -59,10 +59,11 @@ def create_app(*, enable_background: bool = True):
                 root = (ROOT / "frontend/dist").resolve()
                 asset = (root / path).resolve()
                 if asset.is_relative_to(root) and asset.is_file():
-                    return FileResponse(asset)
+                    policy = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+                    return FileResponse(asset, headers={"Cache-Control": policy})
                 index = root / "index.html"
                 if index.is_file() and "/" not in path and not asset.suffix:
-                    return FileResponse(index)
+                    return FileResponse(index, headers={"Cache-Control": "no-cache"})
             data = dict(code="not_found", message="资源不存在")
         else:
             data = dict(code="http_error", message=str(exc.detail))

@@ -1,0 +1,7 @@
+-r requirements.txt
+pytest>=8
+scikit-learn>=1.6
+catboost>=1.2
+lightgbm>=4
+joblib
+threadpoolctl

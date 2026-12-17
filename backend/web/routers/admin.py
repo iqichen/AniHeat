@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, Request
 
 from kizashi.version import MODEL_NAME
 from backend.lib import common, manual_lists
-from backend.rank import names_db
 from backend.version import APP_VERSION, DB_SCHEMA_VERSION, HEAT_ALGO
 
 from ..auth import require_admin
@@ -22,9 +21,8 @@ def session():
 
 @router.get("/catalog")
 def catalog(season: str = ""):
-    from backend.rank.season import SeasonContext
-
-    context = SeasonContext.from_label(label(season or current()))
+    now = current()
+    key = season_key(season or now)
     titles = {}
     with database(repo.db_path) as con:
         for item in con.execute("""
@@ -36,7 +34,7 @@ def catalog(season: str = ""):
                    (SELECT bgm_score FROM anime_metric_snapshot WHERE anime_id=a.anime_id
                     AND bgm_score IS NOT NULL ORDER BY captured_at DESC, source LIMIT 1) AS bangumi_rating
             FROM anime a WHERE a.season=? ORDER BY a.start_date, a.bgm_id
-        """, (context.db_key,)):
+        """, (key,)):
             row = dict(item)
             title = common.row_title(row)
             if title and title not in titles:
@@ -44,17 +42,18 @@ def catalog(season: str = ""):
         names = aliases_by_id(con, "ip", (row["ip_id"] for row in titles.values()))
         for row in titles.values():
             row["aliases"] = names.get(row["ip_id"], [])
-    checks = common.default_anime_checks(list(titles.values()), current=not context.history)
+    checks = common.default_anime_checks(list(titles.values()), current=key == now)
     rows = []
+    bans = manual_lists.bans()
     for (title, row), checked in zip(titles.items(), checks):
         bid = int(row["bangumi_id"]) if row.get("bangumi_id") else None
-        status = manual_lists.ban_status(bid) if bid else "none"
+        status = bans.get(bid, "none")
         rows.append(dict(id=str(bid) if bid else title, bgmId=bid, title=title,
                          commonName=", ".join(row["aliases"]), kind=row.get("kind") or "tv",
                          ratingCount=common.bangumi_rating_total(row), compute=checked,
-                         banStatus=status, banLabel=names_db.ban_label(status)))
+                         banStatus=status, banLabel=manual_lists.ban_label(status)))
     rows.sort(key=lambda r: (not r["compute"], -r["ratingCount"], r["title"]))
-    return dict(season=context.label, rows=rows)
+    return dict(season=label(key), rows=rows)
 
 
 @router.get("/catalog/chars")

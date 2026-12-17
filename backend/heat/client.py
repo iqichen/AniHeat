@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 
 import aiohttp
 
@@ -36,12 +35,7 @@ class BiliSearchClient:
             from backend.lib import bili
 
             # 搜索走共享传输层，只在 CLI / 服务退出、请求已回收后释放。
-            for owner in (bili, node_pool):
-                close = getattr(owner, "close_sessions", None) or getattr(owner, "close_session", None)
-                if callable(close):
-                    result = close()
-                    if inspect.isawaitable(result):
-                        await result
+            await bili.close_sessions()
 
     async def search_videos(self, keyword: str, *, page: int = 1, order: str = "click",
                             begin_s: int, end_s: int, priority: int = node_pool.PRIO_OTHER) -> SearchResult:

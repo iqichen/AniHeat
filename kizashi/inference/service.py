@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 from backend.lib import manual_lists
-from backend.rank.names_db import ban_label
 import datetime
 import hashlib
 import json
@@ -25,7 +24,7 @@ from pathlib import Path
 
 from backend.lib import timeutil
 
-from kizashi.version import MODEL_NAME, model_info
+from kizashi.version import MODEL_NAME
 from .build import ANIME_DB, SEQ_PATH, ENGINE_VERSION, MODEL_PATH
 from .build import rows_digest
 
@@ -35,7 +34,6 @@ CHECK_SEC = 60   # 每分钟看一次修改时间和大小。库指纹、模型�
 RETRY_SEC = 300          # 算失败后多久再试（文件变了会立刻再试）
 BUILD_TIMEOUT_SEC = 600
 KEEP_CACHES = 3
-SPARK_POINTS = 16  # 列表小曲线的采样点数，60px 宽够看形状
 DETAIL_DAILY_MAX = 1500  # 超过这么多天，完结一周后按周取点
 
 
@@ -49,15 +47,6 @@ def _sha(path: str) -> str:
 
 def _r(x, nd=5):
     return None if x is None else round(float(x), nd)
-
-
-def _spark(p) -> list:
-    n = len(p)
-    if n <= SPARK_POINTS:
-        idx = range(n)
-    else:
-        idx = sorted({round(i * (n - 1) / (SPARK_POINTS - 1)) for i in range(SPARK_POINTS)})
-    return [_r(p[i], 4) for i in idx]
 
 
 def _detail_days(item: dict, n: int) -> list:
@@ -180,11 +169,8 @@ def _public_item(it: dict, extra: dict) -> dict:
         "source_type": extra.get("source_type"),
         "pixiv_illusts": extra.get("pixiv_illusts"),  # 所属 IP 的 Pixiv 作品数（按 IP 日文名搜）
         "ban_status": (status := manual_lists.ban_status(it["bgm_id"])),
-        "ban_label": ban_label(status),   # 页面文案，字在 config.BAN_LABEL_TAKEDOWN / BAN_LABEL_BLOCKED
+        "ban_label": manual_lists.ban_label(status),   # 页面文案，字在 config.BAN_LABEL_TAKEDOWN / BAN_LABEL_BLOCKED
     }
-
-
-_LIST_FIELDS = ("bgm_id", "name_cn", "name_jp", "year", "start_date", "announced", "announce_date", "completed", "seq_status", "ban_status", "ban_label")
 
 
 class CurveService:
@@ -196,8 +182,6 @@ class CurveService:
         self.publication = None
         self.result: dict | None = None
         self.by_id: dict[int, int] = {}
-        self.list_body: bytes = b""
-        self.detail_body_cache: dict[int, bytes] = {}
         self.key = ""
         self.building = False
         self.error = ""
@@ -255,7 +239,7 @@ class CurveService:
         key = f"{self._digest[0]}_{today.isoformat()}_{self._model_sha}_{ENGINE_VERSION}"
         self._stamp = stamp
         if key == self.key and self.result is not None:
-            self._publish(self.result, key, persist=force)   # 库改了名字/日期/宣布日：不重算曲线，只刷新列表
+            self._publish(self.result, key, persist=force)   # 库改了名字/日期/宣布日：不重算曲线，只刷新详情
             return
         path = os.path.join(CACHE_DIR, f"curve_{key}.pkl")
         if os.path.isfile(path) and self._load(path, key):
@@ -309,25 +293,10 @@ class CurveService:
         by_bgm = _load_by_bgm()
         if len(result["items"]) != len(result["series"]):
             raise ValueError("不完整的曲线批次")
-        items = []
         index = {}
-        for i, (it, p) in enumerate(zip(result["items"], result["series"])):
-            extra = by_bgm.get(int(it["bgm_id"]), dict(_EXTRA_EMPTY))
-            row = _public_item(it, extra)
-            if not row["bgm_id"] or row["bgm_id"] in index:
-                continue
-            brief = {k: row.get(k) for k in _LIST_FIELDS}
-            if row["completed"]:
-                brief.update(p_total=None, p_remain=None, spark=[])
-            else:
-                pr = None if row.get("announced") or it["p_remain"] is None else _r(it["p_remain"])
-                brief.update(p_total=_r(it["p_total"]), p_remain=pr, spark=_spark(p))
-            index[row["bgm_id"]] = i
-            items.append(brief)
-        body = json.dumps({"status": "ok", "today": result["today"], "computed_at": result.get("computed_at"),
-                           "model": model_info(),
-                           "count": len(items), "total": len(items), "items": items},
-                          ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        for i, item in enumerate(result["items"]):
+            if item["bgm_id"]:
+                index.setdefault(int(item["bgm_id"]), i)
         with self.mu:
             if persist:
                 from backend.heat_index.repository import HeatIndexRepository
@@ -336,8 +305,6 @@ class CurveService:
             self._extras = by_bgm
             self.result = result
             self.by_id = index
-            self.list_body = body
-            self.detail_body_cache = {}
             self.key = key
             self.error = ""
 
@@ -360,27 +327,6 @@ class CurveService:
             if self.error and not self.building:
                 return {"status": "error", "message": "续作曲线计算失败，稍后自动重试"}
         return {"status": "computing"}
-
-    def list_payload(self) -> bytes:
-        with self.mu:
-            return self.list_body
-
-    def detail_body(self, bgm_id: int) -> bytes | None:
-        """详情 JSON。同一部番在曲线重算前只拼一次。"""
-        bgm_id = int(bgm_id)
-        with self.mu:
-            generation = self.key
-            hit = self.detail_body_cache.get(bgm_id)
-        if hit is not None:
-            return hit
-        payload = self.detail_payload(bgm_id)
-        if payload is None:
-            return None
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        with self.mu:
-            if self.key == generation and self.result is not None and bgm_id in self.by_id:
-                self.detail_body_cache[bgm_id] = body
-        return body
 
     def detail_payload(self, bgm_id: int) -> dict | None:
         with self.mu:

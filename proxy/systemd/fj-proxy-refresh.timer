@@ -1,6 +1,6 @@
-# 每 6 小时刷新一次订阅。安装见 proxy/README_proxy.md
+# 每 6 小时刷新一次订阅。安装见 README.md
 [Unit]
-Description=fjsys 代理订阅定时刷新
+Description=AniHeat 代理订阅定时刷新
 
 [Timer]
 OnBootSec=10min

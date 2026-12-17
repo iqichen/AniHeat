@@ -44,6 +44,43 @@ def catalog(tmp_path):
     return path
 
 
+def test_incomplete_schema_is_rejected(catalog):
+    with open_v2(catalog) as con:
+        con.execute("ALTER TABLE curve_snapshot DROP COLUMN generation_id")
+    with pytest.raises(ValueError, match="generation_id"):
+        init_v2_db(catalog)
+    with open_v2(catalog, readonly=True) as con:
+        assert "generation_id" not in {r[1] for r in con.execute("PRAGMA table_info(curve_snapshot)")}
+
+
+def test_health_check_groups_gaps_and_checks_board_links(catalog, monkeypatch, capsys):
+    from maint import health_check
+
+    config = catalog.with_suffix(".json")
+    config.write_text('{"ban_pool_groups":{"groups":[]},"bili_heat_overrides":{"banned":[]}}')
+    monkeypatch.setattr(health_check, "SETTLED_JSON", config)
+    monkeypatch.setattr(health_check, "bans", lambda: {})
+    with open_v2(catalog) as con:
+        con.executescript("""
+            UPDATE anime SET name_jp='星海JP', mal_id=101, in_kizashi=0 WHERE anime_id=8;
+            INSERT INTO anime_metric_snapshot(anime_id,captured_at,source,mal_members,quality)
+            VALUES (8,'2026-09-01','mal',10,'observed'),(8,'2026-09-02','mal',12,'observed');
+            INSERT INTO ranking_run(run_id,season,period_type,period_key,as_of,half_days,algorithm_version,created_at)
+            VALUES (1,'2026-07','seasonal','2026-07','2026-09-01',7,'test','2026-09-01');
+            INSERT INTO ranking_entry(run_id,entity_id,anime_id,title,rank,score,season_pct)
+            VALUES (1,'7',7,'星海',1,10,1),(1,'8',8,'另一译名',2,8,0);
+            INSERT INTO ranking_top_video(run_id,entity_id,position,bvid,title,contribution,contrib_pct)
+            VALUES (1,7,1,'BV1','片段',1,1),(1,9,1,'BV2','片段',1,1);
+        """)
+        assert health_check._check(con) == 1
+        output = capsys.readouterr().out
+        assert "1 条代表视频缺少榜单条目" in output
+        assert "同榜日文名重复「星海JP」" in output
+        assert "模型样本外 1 部作品有 mal_id，缺 mal_score" in output
+        con.execute("DELETE FROM ranking_top_video WHERE entity_id=9")
+        assert health_check._check(con) == 0
+
+
 def test_kizashi_single_db(catalog, monkeypatch):
     with db.read_only(catalog) as con:
         assert db.is_v2(con)
@@ -95,7 +132,7 @@ def test_alias_board_and_web(catalog, monkeypatch):
         assert health["stats"]["modelCount"] == 2
         assert web.get("/api/admin/catalog?season=2026-07").json()["rows"][0]["bgmId"] == 701
         assert web.get("/api/admin/catalog/chars?ids=701").json()["rows"][0]["charId"] == 4
-        assert web.get("/api/heat/board?season=2026-07").json()["rows"][0]["coverUrl"] == "/api/cover/7"
+        assert web.get("/api/heat/board?season=2026-07").json()["rows"][0]["coverUrl"] == "/api/cover/7?preview=1"
         assert web.get("/api/heat?anime_id=7").json()["heat"] == 321
         assert web.get("/api/search", params={"q": "星海动画"}).json()["anime"][0]["animeId"] == 7
         assert not web.get("/api/search", params={"q": "禁用词"}).json()["ips"]

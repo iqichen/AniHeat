@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from functools import lru_cache, wraps
 from pathlib import Path
 
 from fastapi import HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from backend.heat_index.repository import HeatIndexRepository
-from backend.lib import common, db
+from backend.lib import common, db, timeutil
 
 ROOT = Path(common.app_dir())
 repo = HeatIndexRepository(db_path=db.ANIME_DB)
@@ -26,6 +28,31 @@ def camel(value):
 class ApiResponse(JSONResponse):
     def render(self, content):
         return super().render(camel(content))
+
+
+def _stamp(path):
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+def published_board(view):
+    """仅缓存公开榜单的不可变 JSON。发布、WAL 提交和名单修改都会换键。"""
+    @lru_cache(maxsize=16)
+    def render(version, args, kwargs):
+        return ApiResponse(view(*args, **dict(kwargs))).body
+
+    @wraps(view)
+    def serve(*args, **kwargs):
+        path = repo.db_path
+        version = (path, _stamp(path), _stamp(f"{path}-wal"), _stamp(db.TUNING_JSON),
+                   timeutil.today_str())
+        body = render(version, args, tuple(sorted(kwargs.items())))
+        return Response(body, media_type="application/json")
+
+    return serve
 
 
 def fail(status, code, message, headers=None):

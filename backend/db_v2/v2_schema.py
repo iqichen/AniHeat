@@ -68,7 +68,6 @@ CREATE TABLE IF NOT EXISTS alias (
     match_mode TEXT NOT NULL DEFAULT 'exact' CHECK(match_mode IN ('exact','bare_ok','persona')),
     updated_at TEXT, UNIQUE(entity_type, entity_id, term_norm, verdict)
 );
-DROP INDEX IF EXISTS ix_alias_entity;
 CREATE INDEX IF NOT EXISTS ix_alias_norm ON alias(term_norm);
 CREATE TABLE IF NOT EXISTS producer (
     producer_id INTEGER PRIMARY KEY AUTOINCREMENT, mal_producer_id INTEGER UNIQUE,
@@ -153,7 +152,6 @@ CREATE TABLE IF NOT EXISTS anime_metric_snapshot (
     anilist_favourites INTEGER, quality TEXT NOT NULL, batch_id TEXT,
     PRIMARY KEY(anime_id, captured_at, source)
 );
-DROP INDEX IF EXISTS ix_metric_time;
 CREATE TABLE IF NOT EXISTS ip_metric_snapshot (
     ip_id TEXT NOT NULL REFERENCES ip(ip_id), captured_at TEXT NOT NULL,
     source TEXT NOT NULL, bili_heat INTEGER, pixiv_illusts INTEGER, pixiv_query TEXT,
@@ -197,12 +195,12 @@ def init_v2_db(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open_v2(path) as db:
         db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
-        if "cover_url" not in {r[1] for r in db.execute("PRAGMA table_info(character)")}:
-            db.execute("ALTER TABLE character ADD COLUMN cover_url TEXT")
-        existing = {r[1] for r in db.execute("PRAGMA table_info(curve_snapshot)")}
-        for name in ("prediction_source", "generation_id"):
-            if name not in existing:
-                db.execute(f"ALTER TABLE curve_snapshot ADD COLUMN {name} TEXT")
+        # 只接受当前结构，避免启动时静默修改不完整的数据库。
+        for table, required in (("character", {"cover_url"}),
+                                ("curve_snapshot", {"prediction_source", "generation_id"})):
+            missing = required - {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+            if missing:
+                raise ValueError(f"{table} 缺少字段 {sorted(missing)}")
         db.execute("INSERT OR IGNORE INTO schema_meta VALUES ('schema_version', ?)",
                    (str(SCHEMA_VERSION),))
         version = db.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]

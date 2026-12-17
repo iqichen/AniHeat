@@ -75,19 +75,28 @@ def frame(rows, today=None):
     return df.reset_index(drop=True)
 
 
+def _survival_row(curve, length, horizon, z=None):
+    """完结前恒为 1，只有完结后两年内需要计算分布函数。"""
+    end = length + SEQ_WIN
+    first = max(0, int(length) + 1)
+    stop = min(horizon + 1, int(end) + 1)
+    row = np.ones(horizon + 1, dtype=np.float64)
+    if first < stop:
+        fl, fe = curve.cdf_at([length], [length, end], z=z)[0]
+        ft = curve.cdf_at([length], np.arange(first, stop), z=z)[0]
+        ratio = np.clip((fe - ft) / max(fe - fl, 1e-9), 0.0, 1.0)
+        row[first:stop] = curve.late_share + (1.0 - curve.late_share) * ratio
+    if stop <= horizon:
+        late = np.arange(stop, horizon + 1) - end
+        row[stop:] = curve.late_share * np.exp(-late / curve.late_mean_days)
+    return row
+
+
 def remain_share(curve, L, horizon, z=None):
-    """S(t)，t = 0..horizon，每行一部番。"""
-    ts = np.arange(0, horizon + 1, dtype=np.float64)
+    """批量计算接口，训练和一致性测试使用。"""
     out = np.empty((len(L), horizon + 1))
-    for i in range(len(L)):
-        zi = None if z is None else z[i]
-        Fl, Fe = curve.cdf_at(L[i:i + 1], [L[i], L[i] + SEQ_WIN], z=zi)[0]
-        Ft = curve.cdf_at(L[i:i + 1], ts, z=zi)[0]
-        s = curve.late_share + (1.0 - curve.late_share) * np.clip((Fe - Ft) / max(Fe - Fl, 1e-9), 0.0, 1.0)
-        late = ts > L[i] + SEQ_WIN
-        s[late] = curve.late_share * np.exp(-(ts[late] - L[i] - SEQ_WIN) / curve.late_mean_days)
-        s[ts <= L[i]] = 1.0
-        out[i] = s
+    for i, length in enumerate(L):
+        out[i] = _survival_row(curve, length, horizon, None if z is None else z[i])
     return out
 
 
@@ -125,10 +134,8 @@ def compute(today, model_path=MODEL_PATH, workers=None, seq_path=SEQ_PATH, db_pa
     df = frame(rows)
     L = df["L"].to_numpy(np.float64)
     spans = np.maximum((today - df["sd"]).dt.days.to_numpy(np.int64), 0)
-    horizon = int(max(MIN_HORIZON, int(spans.max()) + YEAR_DAYS + 1))
     ids = df["mal_id"].to_numpy(np.int64)
     seq, modifiers = load_seq(seq_path, with_modifiers=True)
-    surv = remain_share(curve, L, horizon, z=[modifiers.get(int(m)) for m in ids])
     p_total = np.array([seq.get(int(m), curve.u0) for m in ids], np.float64)
     ef = np.full(len(ids), np.log(curve.u0 / (1 - curve.u0)))
     u_end = np.clip(p_total, P_MIN, P_LOGIT_MAX)
@@ -145,7 +152,9 @@ def compute(today, model_path=MODEL_PATH, workers=None, seq_path=SEQ_PATH, db_pa
         k = min(air[i].size, span + 1)
         w[:k] = air[i][:k]
         u = _sigmoid(ef[i] + w * ea[i])
-        s = surv[i, : span + 1]
+        # 只保留本番的历史与未来一年，逐行释放，避免按最早开播日扩展全库矩阵。
+        survival = _survival_row(curve, L[i], span + YEAR_DAYS, modifiers.get(int(ids[i])))
+        s = survival[:span + 1]
         p = u * s / np.clip(1.0 - u + u * s, 1e-12, None)
         start = df["sd"].iloc[i]
         ad = df["ad"].iloc[i]
@@ -154,7 +163,7 @@ def compute(today, model_path=MODEL_PATH, workers=None, seq_path=SEQ_PATH, db_pa
         future = {}
         if not announced and not completed:
             days = np.maximum(0, np.arange(366) + (today - start).days)
-            future = forecast(today.date(), surv[i, days], float(p[-1]))
+            future = forecast(today.date(), survival[days], float(p[-1]))
         items.append({
             "completed": completed,
             "prediction_source": "model" if int(ids[i]) in seq else "prior_only",

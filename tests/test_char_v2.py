@@ -125,7 +125,7 @@ def test_filtered_current_member_can_return_from_previous_cast(database):
 def test_failed_prefetch_preserves_snapshot_and_retries_next_screen(database):
     engine = _engine(database, {102: [_member(501)]}, {501: {"name": "前代勇者"}})
     engine.screen(SEASON, apply=True)
-    engine.bgm = Mock()
+    engine.offline = False
     del engine.cache["subjects"]["103"]
     engine.cache["subjects"]["102"] = [_member(502)]
     engine.cache["characters"]["502"] = {"name": "新勇者"}
@@ -353,4 +353,3 @@ def test_char_name_substring_of_anime_title(database):
     _, females = CharacterHeatEngine(database).score_season(SEASON, pool, eval_ts=NOW)
     assert [e.char_id for e in females] == [201]
     assert {v.bvid for v in females[0].top_videos} == {"char_title", "char_tag"}
-

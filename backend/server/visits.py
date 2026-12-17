@@ -39,14 +39,6 @@ class VisitStore:
             finally:
                 con.close()
 
-    def record_export(self, anime_id: int) -> None:
-        with self.mu:
-            con = db.web()
-            try:
-                db.bump_daily(con, self._today(), "curve_export", str(anime_id))
-            finally:
-                con.close()
-
     def today_payload(self) -> dict:
         day = self._today()
         con = db.web()

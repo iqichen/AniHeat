@@ -7,11 +7,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.heat import HeatScheduler, HeatStore
 from backend.lib import common, config, db, manual_lists, timeutil
-from backend.rank.names_db import ban_label
 
 from ..auth import require_admin
 from ..cover_store import localize
-from ..shared import current, database, fail, record, repo, season_key
+from ..shared import current, database, fail, published_board, record, repo, season_key
 from .anime import add_char_covers, add_covers
 
 router = APIRouter(prefix="/api/heat")
@@ -56,7 +55,7 @@ def hall():
                      s.score DESC, s.season DESC, s.anime_id
         """)]
     champions, hall = [], []
-    for row in localize(rows):
+    for row in localize(rows, preview=True):
         if row["rank"] is None:
             del row["rank"]
             champions.append(row)
@@ -66,10 +65,14 @@ def hall():
     return dict(champions=champions, hall=hall)
 
 
-def decorate(row):
+def decorate(row, bans=None):
     item = record(row)
     bid = item.get("bgm_id")
-    item["banLabel"] = ban_label(manual_lists.ban_status(bid)) if bid else ""
+    if bid:
+        status = manual_lists.ban_status(bid) if bans is None else bans.get(int(bid))
+        item["banLabel"] = manual_lists.ban_label(status)
+    else:
+        item["banLabel"] = ""
     return item
 
 
@@ -81,7 +84,8 @@ def weekly_board(key, limit=50):
     data = repo.get_board(key, period="weekly")
     if not data:
         fail(404, "weekly_board_not_found", "该季度暂无周榜")
-    rows = [decorate(entry) for entry in data["rows"][:limit]]
+    bans = manual_lists.bans()
+    rows = [decorate(entry, bans) for entry in data["rows"][:limit]]
     add_covers(rows)
     return dict(data, entries=rows, rows=rows)
 
@@ -98,6 +102,7 @@ def weekly_runs(season: str = "", limit: int = Query(20, ge=1, le=100)):
 
 
 @router.get("/board")
+@published_board
 def board(season: str, type: Literal["anime", "male", "female"] = "anime",
           period: Literal["seasonal", "weekly"] = "seasonal"):
     key = season_key(season)
@@ -106,11 +111,12 @@ def board(season: str, type: Literal["anime", "male", "female"] = "anime",
         if period == "weekly":
             fail(404, "weekly_board_not_found", "该季度暂无周榜")
         fail(404, "board_not_found", "该季度暂无榜单")
-    data["rows"] = [decorate(r) for r in data["rows"]]
+    bans = manual_lists.bans()
+    data["rows"] = [decorate(r, bans) for r in data["rows"]]
     if type in ("male", "female"):
-        add_char_covers(data["rows"])
+        add_char_covers(data["rows"], preview=True)
     else:
-        add_covers(data["rows"])
+        add_covers(data["rows"], preview=True)
     if period == "weekly" and type == "anime":
         data["entries"] = data["rows"]
     return data
