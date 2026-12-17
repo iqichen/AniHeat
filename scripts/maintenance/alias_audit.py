@@ -1,7 +1,7 @@
 """别名体检：跑一季，列出从没贡献过有效视频的别名（角色与 IP 的 alias），供人工删减。
 
-用法（项目目录）：python -m maint.alias_audit 2026年4月
-只报告不改库。输出：cache/maint/别名体检_{季}.txt。
+用法（项目目录）：python -m scripts.maintenance.alias_audit 2026年4月
+只报告不改库。输出：cache/reports/alias_audit_{季}.txt。
 "有效视频" = 进了这一轮精排（角色 / 番剧精排视频）、标题或 tag 里带这个别名的视频。
 """
 from __future__ import annotations
@@ -9,7 +9,8 @@ from __future__ import annotations
 import os
 import sys
 
-from maint._run import OUT_DIR, run_season
+from backend.db_v2.v2_schema import season_key
+from scripts.maintenance.season_analysis import OUT_DIR, run_season
 
 
 def audit(label: str) -> list[str]:
@@ -30,7 +31,7 @@ def main(argv: list[str]) -> None:
         return
     lines = audit(argv[0])
     os.makedirs(OUT_DIR, exist_ok=True)
-    path = os.path.join(OUT_DIR, f"别名体检_{argv[0]}.txt")
+    path = os.path.join(OUT_DIR, f"alias_audit_{season_key(argv[0])}.txt")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))

@@ -1,1 +1,1 @@
-"""番剧数研所后端：server（HTTP）、rank（算榜）、curve（续作曲线）、animedb（番剧库）、lib（公共）。"""
+"""AniHeat 后端，提供网站 API、热度计算与数据访问。"""

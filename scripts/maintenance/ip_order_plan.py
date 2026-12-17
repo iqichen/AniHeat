@@ -9,8 +9,8 @@
 新进库的总集篇、短篇要上 null 表，看明细里的建议加。
 
 用法（项目目录）：
-  python -m backend.animedb.ip_order_plan            # dry-run：打印统计，明细写 cache/maint/ip_order_plan.txt
-  python -m backend.animedb.ip_order_plan --apply    # 写库（先自己备份 anime.db）
+  python -m scripts.maintenance.ip_order_plan            # dry-run：打印统计，明细写 cache/reports/ip_order_plan.txt
+  python -m scripts.maintenance.ip_order_plan --apply    # 写库（先自己备份 anime.db）
   --db PATH 换库文件。ip_order 只影响往季时间窗，网站每轮开跑时重读，不用重启。
 """
 from __future__ import annotations
@@ -165,7 +165,7 @@ def main(argv: list[str]) -> None:
         rows, dec, new, unsure = plan(conn)
     info = {r[0]: r for r in rows}
     changed = [b for b in new if new[b] != info[b][6]]
-    out_dir = os.path.join(common.cache_dir(), "maint")
+    out_dir = os.path.join(common.cache_dir(), "reports")
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, "ip_order_plan.txt")
     line = lambda b, extra="": f"{info[b][2]} | {info[b][3]} | {info[b][4]}集 | {info[b][5]} | {info[b][6]}→{new[b]} | {dec[b][1]}{extra}"

@@ -2,6 +2,13 @@
 
 AniHeat 2.6.5 以 FastAPI 同时提供网站和 API，前端使用 React、TypeScript 和 Vite。热度榜按季度和周榜展示番剧与角色，Kizashi 2.4 提供续作概率和时间曲线。应用版本见 `backend/version.py`，模型版本见 `kizashi/version.py`。
 
+## 目录与命名
+
+- `frontend/public/aniheat.svg` 是热度页的正式标志，渐变直接定义在文件中。前端组件使用 PascalCase，静态资源使用小写英文文件名。
+- `backend/` 负责 API、榜单计算和数据读写，`kizashi/` 负责续作模型，`proxy/` 管理代理。
+- `scripts/` 放部署和周榜入口，`scripts/maintenance/` 放手动维护工具。Python 模块使用 snake_case。
+- `data/` 保存业务数据与备份，`cache/` 保存测试缓存、报告和临时构建产物，`secrets/` 仅存本地凭据。
+
 ## 本地运行
 
 使用 Python 3.12 和支持 Vite 8 的 Node.js。仓库只含代码和两份轻量模型参数。启动前需要在本地准备 V2 业务库、封面库和私有配置。
@@ -22,7 +29,7 @@ python -m venv .venv
 .venv\Scripts\python serve.py
 ```
 
-默认监听 `127.0.0.1:8765`。管理入口是 `/#/admin`，通过环境变量 `ANIHEAT_ADMIN_TOKEN` 配置随机口令。未配置且无本地口令文件时，管理接口关闭。集成测试依赖已有的 2026 年 10 月季榜。测试使用独立的 `.pytest-tmp/`，不要在其中放其他文件。
+默认监听 `127.0.0.1:8765`。管理入口是 `/#/admin`，通过环境变量 `ANIHEAT_ADMIN_TOKEN` 配置随机口令。未配置且无本地口令文件时，管理接口关闭。集成测试依赖已有的 2026 年 10 月季榜。测试使用独立的 `tests/.tmp/`，不要在其中放其他文件。
 
 ## 运维
 
@@ -32,7 +39,7 @@ python -m venv .venv
 | --- | --- |
 | `python -m scripts.pack` | 执行 npm ci、类型检查和前端构建，生成 `cache/aniheat.tar.gz`。不打包数据库、配置凭据或采集缓存 |
 | `python -m scripts.snapshot` | 在线备份主库和封面库，验证完整性、外键、模型和模拟榜标志，附上三份配置。输出目录属于私有数据 |
-| `python -m maint.health_check` | 检查名单和基础数据。重名或外站字段缺失会列为警告 |
+| `python -m scripts.maintenance.health_check` | 检查名单和基础数据。重名或外站字段缺失会列为警告 |
 | `python -m backend.web.cover_store --previews` | 从本地原图补齐列表小图，不请求外站 |
 | `python -m scripts.weekly --day 2026-12-16` | 按北京时间当天 04:00 截止投稿，用采集时的累计互动量补跑。成功后会切换当前榜，请在隔离副本按日期从早到晚运行，验收后发布 |
 | `python -m scripts.weekly --check` | 只检查北京时间当季的可用目标 |

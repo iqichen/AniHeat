@@ -27,8 +27,6 @@ proxy/cache.db*
 .venv/
 __pycache__/
 *.pyc
-.pytest_cache/
-.pytest-tmp/
 frontend/node_modules/
 frontend/dist/
 logs/
@@ -57,3 +55,4 @@ kizashi/weights/*.pkl
 # 生成的临时报告
 热度评估报告_*.txt
 风控系统检测拦截报告_*.txt
+/tests/.tmp/

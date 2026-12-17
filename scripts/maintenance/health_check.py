@@ -1,6 +1,6 @@
 """数据体检：settled.json、tuning.json + data/anime.db 交叉检查，只读，不改任何东西。
 
-用法：python -m maint.health_check          # 打印问题清单，有 ERROR 时退出码 1
+用法：python -m scripts.maintenance.health_check          # 打印问题清单，有 ERROR 时退出码 1
 检查项：
   E tuning.json 视频下架/搜索词屏蔽指向不存在的番；ban_pool_groups 指向不存在的 IP
   E bili_heat_overrides.banned 的 bgm_id 不存在

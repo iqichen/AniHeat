@@ -1,8 +1,8 @@
 """数据备份轮转。
 
 用法:
-  python -m maint.backup            打包 + 清理
-  python -m maint.backup --dry-run  只列出会做什么
+  python -m scripts.maintenance.backup            打包 + 清理
+  python -m scripts.maintenance.backup --dry-run  只列出会做什么
 
 1. 打包：data/anime.db、data/web.db（sqlite 在线备份，保证一致）+ data/settled.json、data/tuning.json、data/ip_order_lists.json
    → data/backups/snapshots/aniheat_data_YYYYMMDD_HHMMSS.tgz，只保留最新 KEEP_SNAPSHOTS 个。
@@ -18,11 +18,11 @@ import tempfile
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from backend.db_v2.v2_schema import open_v2  # noqa: E402
 from backend.lib import timeutil  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 BACKUPS = DATA / "backups"
 SNAP = BACKUPS / "snapshots"

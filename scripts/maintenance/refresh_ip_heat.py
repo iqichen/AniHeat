@@ -83,7 +83,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="最多计算的 IP 数，0 为不限")
     parser.add_argument("--workers", type=int, default=1, help="并发 IP 数")
     parser.add_argument("--gap", type=float, default=0.6, help="单并发时相邻 IP 间隔秒数")
-    parser.add_argument("--progress", type=Path, default=ROOT / "cache/logs/heat_all_progress.json")
+    parser.add_argument("--progress", type=Path, default=ROOT / "cache/logs/refresh_ip_heat_progress.json")
     args = parser.parse_args()
     if args.workers < 1 or not math.isfinite(args.gap) or min(args.limit, args.fresh_days, args.gap) < 0:
         parser.error("workers 必须为正数，limit、fresh-days 和 gap 不能为负数")

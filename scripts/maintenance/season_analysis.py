@@ -10,7 +10,7 @@ from backend.heat.scoring import normalize, score_season_pool
 from backend.heat.store import HeatStore
 from backend.lib.db import CACHE_DIR
 
-OUT_DIR = Path(CACHE_DIR) / "maint"
+OUT_DIR = Path(CACHE_DIR) / "reports"
 
 
 def run_season(label):

@@ -16,7 +16,7 @@ done
 chmod 600 admin.env
 "$python" -m pip check
 "$python" -m scripts.weekly --check
-"$python" -m maint.health_check
+"$python" -m scripts.maintenance.health_check
 sudo -n systemd-analyze verify scripts/systemd/*.service scripts/systemd/*.timer
 if systemctl is-active --quiet aniheat.service; then
     "$python" -m scripts.check --admin

@@ -54,7 +54,7 @@ def test_incomplete_schema_is_rejected(catalog):
 
 
 def test_health_check_groups_gaps_and_checks_board_links(catalog, monkeypatch, capsys):
-    from maint import health_check
+    from scripts.maintenance import health_check
 
     config = catalog.with_suffix(".json")
     config.write_text('{"ban_pool_groups":{"groups":[]},"bili_heat_overrides":{"banned":[]}}')

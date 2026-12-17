@@ -14,7 +14,7 @@ def files():
     paths = ["serve.py", "scripts/deploy.sh", "requirements.txt", "requirements.lock.txt",
              "proxy/scheduler.json", "proxy/gen.py", "proxy/local_pool.py", "kizashi/weights/shape.pkl",
              f"kizashi/weights/{MODEL_NAME}.pkl"]
-    for folder in ("backend", "kizashi/inference", "maint", "scripts"):
+    for folder in ("backend", "kizashi/inference", "scripts"):
         for path in (ROOT / folder).rglob("*.py"):
             if path.parent.name == "ingest" and path.name.startswith("enrich"):
                 continue
@@ -22,7 +22,7 @@ def files():
     paths.extend(["kizashi/__init__.py", "kizashi/version.py", "frontend/dist/index.html"])
     for folder in ("proxy/systemd", "scripts/systemd", "frontend/dist"):
         for path in (ROOT / folder).rglob("*"):
-            if path.is_file() and path.suffix in {".timer", ".service", ".sh", ".js", ".css", ".png", ".txt"}:
+            if path.is_file() and path.suffix in {".timer", ".service", ".sh", ".js", ".css", ".png", ".svg", ".txt"}:
                 paths.append(path.relative_to(ROOT).as_posix())
     for name in sorted(set(paths)):
         path = ROOT / name

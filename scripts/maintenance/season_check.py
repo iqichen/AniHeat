@@ -1,7 +1,7 @@
 """季度体检：季度结束后跑一遍番剧 + 角色热度，列出要人工看的条目，不改库、不改榜。
 
-用法（项目目录）：python -m maint.season_check 2026年4月
-输出：cache/maint/体检_{季}.txt，同时打印。三类：
+用法（项目目录）：python -m scripts.maintenance.season_check 2026年4月
+输出：cache/reports/season_check_{季}.txt，同时打印。三类：
   1. 别名占比高：某个别名（非官名）贡献了 ≥ SHARE_RISK 的热度，可能是撞名污染；
   2. 热度可疑：角色热度比自己番的热度还高，或冷番（评分人数少）的角色热度很高；
   3. 漏了人气角色：本季热度前列的番，Bangumi 主角没挂出场 / 没性别 / 不在库里。
@@ -15,7 +15,8 @@ import urllib.request
 
 from backend.db_v2.v2_schema import open_v2
 from backend.lib.db import ANIME_DB
-from maint._run import OUT_DIR, run_season
+from backend.db_v2.v2_schema import season_key
+from scripts.maintenance.season_analysis import OUT_DIR, run_season
 
 SHARE_RISK = 0.3            # 别名热度占比达到这个就列出来（低于 30% 的不列）
 COLD_VOTES = 2000           # 评分人数低于这个算冷番
@@ -90,7 +91,7 @@ def main(argv: list[str]) -> None:
     label = argv[0]
     lines = check(label)
     os.makedirs(OUT_DIR, exist_ok=True)
-    path = os.path.join(OUT_DIR, f"体检_{label}.txt")
+    path = os.path.join(OUT_DIR, f"season_check_{season_key(label)}.txt")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))

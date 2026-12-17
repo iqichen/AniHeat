@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react"
-import { Activity, AudioLines, ChartNoAxesColumn, Compass, Search } from "lucide-react"
+import { Activity, ChartNoAxesColumn, Compass, Search } from "lucide-react"
 import { query } from "../api/http"
 import SeasonMenu, { type SeasonMenuProps } from "../ui/SeasonMenu"
 import { AuraBackdrop, AuraContext } from "../features/stage/AuraBackdrop"
@@ -26,7 +26,7 @@ function HomeTopbar({ menu }: Pick<Props, "menu">) {
   }, [])
   return <>
     <header className={"topbar" + (scrolled ? " scrolled" : "")}>
-      <a className="brand" href="#/"><AudioLines size={22} strokeWidth={2.6} />ANIHEAT</a>
+      <a className="brand" href="#/"><img src="/aniheat.svg" alt="AniHeat" width="1602" height="352" /></a>
       <SeasonMenu {...menu} />
       <button className="icon" onClick={() => setSearch(true)} aria-label="全局搜索"><Search /></button>
     </header>
