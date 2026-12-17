@@ -20,7 +20,7 @@ type BoardSectionProps = {
   rows: StageRow[]
   totalCount: number
   sourceNote?: string
-  capturedAt?: string
+  indexedAt?: string
   primary?: boolean
   activeIdx: number
   onActiveChange: (index: number) => void
@@ -28,7 +28,7 @@ type BoardSectionProps = {
 }
 
 function BoardSection({
-  title, unit, kind, season, period, rows, totalCount, sourceNote, capturedAt, primary = false, activeIdx, onActiveChange, sectionRef
+  title, unit, kind, season, period, rows, totalCount, sourceNote, indexedAt, primary = false, activeIdx, onActiveChange, sectionRef
 }: BoardSectionProps) {
   if (!rows.length) return null
   const top3 = rows.slice(0, 3)
@@ -46,10 +46,10 @@ function BoardSection({
           全部 {totalCount} {unit}<ChevronRight size={14} />
         </a>
       </div>
-      {sourceNote && capturedAt && <p className="podium-source">
+      {sourceNote && indexedAt && <p className="podium-source">
         <span>{sourceNote}</span>
-        <time dateTime={capturedAt} title={capturedAt.slice(0, 10) + " 更新"}>
-          {period === "weekly" ? "每日 04:00 更新" : capturedAt.slice(0, 10) + " 更新"}
+        <time dateTime={indexedAt} title={indexedAt.slice(0, 10) + " 更新"}>
+          {period === "weekly" ? "每日 04:00 更新" : indexedAt.slice(0, 10) + " 更新"}
         </time>
       </p>}
     </header>
@@ -150,7 +150,7 @@ export default function StagePage({ stage }: Props) {
           rows={animeRows}
           totalCount={data.counts.anime}
           sourceNote={data.sourceNote}
-          capturedAt={data.capturedAt}
+          indexedAt={data.indexedAt}
           primary
           activeIdx={animeIdx}
           onActiveChange={idx => { setAnimeIdx(idx); setFocusedKind("anime") }}

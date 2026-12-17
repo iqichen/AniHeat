@@ -3,7 +3,7 @@ import { ArrowRight, ChevronRight } from "lucide-react"
 import { useTrend } from "../../api/heat"
 import { query } from "../../api/http"
 import type { RecordRow } from "../../api/types"
-import { formatHeatScore, formatNumber, formatSeason, formatTitle } from "../../lib/format"
+import { formatHeatScore, formatSeason, formatTitle } from "../../lib/format"
 import { animeLink } from "../../lib/router"
 import BottomSheet from "../../ui/BottomSheet"
 import { Cover } from "../../ui/Cover"
@@ -13,13 +13,24 @@ import "./character.css"
 
 type Point = RecordRow & { season: string; rank: number; score: number }
 
-function Trend({ rows }: { rows: Point[] }) {
-  const [metric, setMetric] = useState<"score" | "rank">("score")
+function Trend({ rows, season }: { rows: Point[]; season?: string }) {
+  const [metric, setMetric] = useState<"rank" | "score">("rank")
+  const [selected, setSelected] = useState(season)
+  const index = rows.findIndex(row => row.season === selected)
+  const active = index < 0 ? rows.length - 1 : index
+  const row = rows[active]
   const ranking = metric === "rank"
+  const reading = ranking ? `第 ${row.rank} 名` : `热度 ${formatHeatScore(row.score)}`
+  const step = 296 / (rows.length - 1)
+  function selectAt(svg: SVGSVGElement, clientX: number) {
+    const { left, width } = svg.getBoundingClientRect()
+    const nearest = Math.round(((clientX - left) * 320 / width - 12) / step)
+    setSelected(rows[Math.max(0, Math.min(rows.length - 1, nearest))].season)
+  }
   const values = rows.map(r => r[metric])
   const min = Math.min(...values), max = Math.max(...values)
   const points = values.map((value, i) => ({
-    x: 12 + i * 296 / (rows.length - 1),
+    x: 12 + i * step,
     y: max === min ? 45 : 15 + 60 * (ranking ? value - min : max - value) / (max - min)
   }))
   const line = points.map(p => p.x + "," + p.y).join(" ")
@@ -27,18 +38,40 @@ function Trend({ rows }: { rows: Point[] }) {
   return <div className="character-chart">
     <div className="character-tabs">
       <strong>历季趋势</strong>
-      <button aria-pressed={!ranking} onClick={() => setMetric("score")}>热度</button>
       <button aria-pressed={ranking} onClick={() => setMetric("rank")}>排名</button>
+      <button aria-pressed={!ranking} onClick={() => setMetric("score")}>热度</button>
     </div>
-    <svg viewBox="0 0 320 96" role="img" aria-label={ranking ? "排名趋势，越靠上排名越高" : "历季热度趋势"}>
+    <div className="character-reading">{formatSeason(row.season)} · <b style={{ color }}>{reading}</b></div>
+    <svg viewBox="0 0 320 96" role="slider" tabIndex={0}
+      aria-label={ranking ? "历季排名趋势" : "历季热度趋势"}
+      aria-valuemin={1} aria-valuemax={rows.length} aria-valuenow={active + 1}
+      aria-valuetext={formatSeason(row.season) + " · " + reading}
+      onPointerDown={e => {
+        if (!e.isPrimary || e.button !== 0) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        selectAt(e.currentTarget, e.clientX)
+      }}
+      onPointerMove={e => {
+        if (e.isPrimary && e.currentTarget.hasPointerCapture(e.pointerId)) selectAt(e.currentTarget, e.clientX)
+      }}
+      onKeyDown={e => {
+        const keys: Record<string, number> = {
+          ArrowLeft: active - 1, ArrowDown: active - 1, ArrowRight: active + 1, ArrowUp: active + 1,
+          Home: 0, End: rows.length - 1
+        }
+        if (keys[e.key] === undefined) return
+        e.preventDefault()
+        setSelected(rows[keys[e.key]]?.season ?? row.season)
+      }}>
       <defs><linearGradient id="trend-fill" x1="0" x2="0" y1="0" y2="1">
         <stop stopColor={color} stopOpacity=".24" /><stop offset="1" stopColor={color} stopOpacity="0" />
       </linearGradient></defs>
       {[15,45,75].map(y => <path key={y} d={"M12 " + y + "h296"} stroke="var(--rim)" strokeDasharray="3 5" />)}
       <polygon points={"12,95 " + line + " 308,95"} fill="url(#trend-fill)" />
+      <path d={`M${points[active].x} 3V93`} stroke={color} opacity=".48" strokeDasharray="3 3" />
       <polyline points={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
-      {points.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r={i === points.length - 1 ? 4 : 2.5}
-        fill={color}><title>{formatSeason(rows[i].season) + " · " + (ranking ? "#" : "") + formatNumber(values[i])}</title></circle>)}
+      {points.map((p, i) => <circle key={rows[i].season} cx={p.x} cy={p.y} r={i === active ? 4.5 : 2.5}
+        fill={color} stroke={color} strokeOpacity=".22" strokeWidth={i === active ? 6 : 0} />)}
     </svg>
     <small>{formatSeason(rows[0].season)}<span>{formatSeason(rows[rows.length - 1].season)}</span></small>
   </div>
@@ -74,7 +107,7 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
     {trend.isPending ? <p className="empty" role="status">正在加载…</p> :
       trend.error ? <p role="alert">加载失败 <button className="action-quiet" onClick={() => trend.refetch()}>重试</button></p> :
       !rows.length ? <p className="empty">暂无季度上榜记录</p> :
-      rows.length > 1 ? <Trend rows={rows} /> : <small>仅上榜 1 季，暂无趋势</small>}
+      rows.length > 1 ? <Trend key={charId + ":" + season} rows={rows} season={current?.season} /> : <small>仅上榜 1 季，暂无趋势</small>}
     {Array.isArray(videos) && !!videos.length && <div className="character-videos">
       <small>{weekly ? "近 7 天 · B 站投稿" : formatSeason(season ?? current?.season ?? "") + " · B 站热度明细"}</small>
       <VideoEvidence videos={videos} />

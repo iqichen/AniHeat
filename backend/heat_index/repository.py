@@ -8,7 +8,7 @@ from pathlib import Path
 from backend.db_v2.kizashi_queries import load_latest_metrics
 from backend.db_v2.v2_schema import open_v2, season_key
 from backend.heat.schema import read_only
-from backend.lib import db
+from backend.lib import db, timeutil
 
 _TYPES = {
     "anime": "anime", "animes": "anime",
@@ -66,6 +66,12 @@ def _ranks(kind):
         LEFT JOIN anime a ON a.anime_id=e.anime_id
         WHERE b.period_type=? AND b.is_current=1 AND b.status<>'draft' AND {types}
     )"""
+
+
+def _indexed_at(run):
+    # 历史季榜的 as_of 是计分截止时间，created_at 才是本次跑榜的发布时间。
+    stamp = timeutil.parse(run["created_at"])
+    return timeutil.iso(stamp) if stamp else run["created_at"]
 
 
 def _rows(con, sql, params=()):
@@ -151,7 +157,7 @@ class HeatIndexRepository:
             raise ValueError("舞台每榜仅支持 1 至 15 条")
         with read_only(self.db_path) as con:
             runs = con.execute("""
-                SELECT b.run_id, b.season, b.as_of, b.period_type FROM ranking_run b
+                SELECT b.run_id, b.season, b.as_of, b.created_at, b.period_type FROM ranking_run b
                 WHERE b.is_current=1 AND b.status<>'draft'
                   AND EXISTS (SELECT 1 FROM ranking_entry e WHERE e.run_id=b.run_id)
                 ORDER BY b.season DESC
@@ -221,7 +227,8 @@ class HeatIndexRepository:
                     evidence.append(dict(video))
             return dict(season=run["season"], seasons=[r["season"] for r in seasonal], board_id=rid,
                         period=period, has_weekly=bool(weekly),
-                        captured_at=run["as_of"], curve_as_of=day, curve_model_version=version,
+                        captured_at=run["as_of"], indexed_at=_indexed_at(run),
+                        curve_as_of=day, curve_model_version=version,
                         counts=counts, **groups)
 
     def list_seasons(self, period: str = "seasonal") -> list[dict]:
@@ -266,7 +273,7 @@ class HeatIndexRepository:
             batch = con.execute(_LATEST).fetchone()
             return dict(_decode(run), curve_as_of=batch[0] if batch else None,
                         curve_model_version=batch[1] if batch else None,
-                        board_id=rid, captured_at=run["as_of"], indexed_at=run["created_at"],
+                        board_id=rid, captured_at=run["as_of"], indexed_at=_indexed_at(run),
                         **groups, **{f"{k}_count": len(v) for k, v in groups.items()})
 
     def get_board(self, season: str, board_type: str = "anime", period: str = "seasonal") -> dict | None:

@@ -33,7 +33,7 @@ export function useBoard(season: string, type: Kind, period: Period = "seasonal"
     queryKey: ["heat", "board", season, type, period],
     queryFn: async ({ signal }) => {
       const board = await request<Board>(query("/heat/board", { season, type, period }), { signal })
-      if (!Array.isArray(board.rows) || typeof board.capturedAt !== "string") throw new Error("榜单数据格式异常")
+      if (!Array.isArray(board.rows) || typeof board.indexedAt !== "string") throw new Error("榜单数据格式异常")
       return board
     },
     enabled: !!season

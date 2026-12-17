@@ -9,8 +9,9 @@
 .character-tabs strong { flex: 1; font-size: var(--size-body) }
 .character-tabs button { min-width: 48px; min-height: 44px; font-size: var(--size-note); color: var(--color-muted) }
 .character-tabs button[aria-pressed=true] { color: var(--color-aura); font-weight: 650 }
-.character-tabs button:last-child[aria-pressed=true] { color: var(--color-gold) }
-.character-chart svg { width: 100%; display: block }
+.character-tabs button:first-of-type[aria-pressed=true] { color: var(--color-gold) }
+.character-chart svg { width: 100%; display: block; cursor: crosshair; touch-action: pan-y pinch-zoom; user-select: none }
+.character-reading { text-align: center; font-size: var(--size-note); color: var(--color-muted); font-variant-numeric: tabular-nums; margin-bottom: 6px }
 .character-chart small { display: flex; justify-content: space-between; font-size: var(--size-micro) }
 .character-videos { margin-block: var(--space-content) }
 .character-videos .evidence { margin: 5px 0; padding: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none }

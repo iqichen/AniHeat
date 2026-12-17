@@ -41,7 +41,7 @@ export type StageAnime = Ranked & ForecastContext & {
 export type StageCharacter = Ranked & { charId: Num; charRaw: string; animeRaw: string; gender: string }
 export type Stage = {
   period: Period; hasWeekly: boolean
-  season: string; seasons: string[]; boardId: number; capturedAt: string
+  season: string; seasons: string[]; boardId: number; capturedAt: string; indexedAt: string
   asOf: string | null; modelVersion: string | null; sourceNote: string
   counts: Record<Kind, number>
   top15: { anime: StageAnime[]; male: StageCharacter[]; female: StageCharacter[] }

@@ -104,7 +104,7 @@ def test_stage(client):
               "seasonPct", "historyPct", "videoCount", "upCount", "topVideos"}
     for kind in ("anime", "male", "female"):
         board = get(client, "/api/heat/board", params={"season": data["season"], "type": kind})
-        for key in ("boardId", "capturedAt"):
+        for key in ("boardId", "capturedAt", "indexedAt"):
             assert data[key] == board[key]
         rows = data["top15"][kind]
         assert data["counts"][kind] == len(board["rows"])
@@ -166,7 +166,12 @@ def test_weekly_stage_and_boards(client, tmp_path, monkeypatch):
             """, [(rid, kind, kind, rid) for kind in ("anime", "char_m", "char_f")])
 
     publish(1, "2026-10", "seasonal", "2026-12-01")
+    with open_v2(path) as con:
+        con.execute("UPDATE ranking_run SET created_at='2026-12-15T21:05:43Z' WHERE run_id=1")
     fallback = get(client, "/api/aura/stage?period=weekly")
+    board = get(client, "/api/heat/board?season=2026-10")
+    assert fallback["indexedAt"] == board["indexedAt"] == "2026-12-16T05:05:43+08:00"
+    assert fallback["capturedAt"] == board["capturedAt"] == "2026-12-01"
     assert fallback == get(client, "/api/aura/stage")
     assert fallback["period"] == "seasonal" and fallback["hasWeekly"] is False
 

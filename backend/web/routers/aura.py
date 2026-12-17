@@ -43,7 +43,8 @@ def stage(season: str = "", period: Literal["seasonal", "weekly"] = "seasonal"):
     localize(top["anime"], preview=True)
     localize(top["male"] + top["female"], character=True, preview=True)
     return dict(season=key, seasons=board["seasons"], boardId=board["board_id"],
-                capturedAt=board["captured_at"], asOf=board["curve_as_of"],
+                capturedAt=board["captured_at"], indexedAt=board["indexed_at"],
+                asOf=board["curve_as_of"],
                 modelVersion=board["curve_model_version"],
                 period=board["period"], hasWeekly=board["has_weekly"],
                 sourceNote=("基于近 7 天 B 站投稿视频统计" if board["period"] == "weekly"
