@@ -56,7 +56,15 @@ body:has(.traffic){background:radial-gradient(ellipse 90% 480px at 25% 0,#142034
 .traffic .distribution:nth-child(2) progress::-webkit-progress-value{background:#bc9bfb}
 .traffic .distribution:nth-child(3) progress::-webkit-progress-value{background:var(--mint)}
 .traffic .recent header{margin-bottom:12px}
-.traffic .recent>div{border-top:1px solid var(--line);padding:12px 0}
+.traffic .recent details{border-top:1px solid var(--line)}
+.traffic .recent :is(summary,details>div),.traffic .exclusion{display:flex;align-items:center;gap:8px;padding:12px 0;flex-wrap:wrap}
+.traffic .recent summary{cursor:pointer;list-style:none}
+.traffic .recent summary::before{content:"›";color:var(--mint);font-size:18px}
+.traffic .recent details[open] summary::before{transform:rotate(90deg)}
+.traffic .recent details>div{padding:8px 0 8px 16px;color:var(--dim);overflow-wrap:anywhere}
+.traffic .recent details>div span{flex:1}
+.traffic .exclusion{justify-content:space-between;color:var(--dim);font-size:13px}
+.traffic .exclusion button,.traffic .recent details button{color:var(--mint);min-height:36px}
 .traffic .recent time{min-width:96px}
 .traffic .recent small{margin-left:auto;flex:none}
 .traffic footer{margin-top:20px;line-height:1.85}

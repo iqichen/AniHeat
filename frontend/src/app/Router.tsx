@@ -4,6 +4,7 @@ import { query } from "../api/http"
 import { useStage } from "../api/stage"
 import type { Kind } from "../api/types"
 import { usePageView } from "../lib/traffic"
+import { useActiveCharacter } from "../features/character/CharacterProvider"
 import MobileShell from "./MobileShell"
 import StagePage from "../pages/StagePage"
 import { Skeleton, LoadError } from "../ui/Skeleton"
@@ -48,7 +49,9 @@ export default function Router() {
 
   const page = home ? "home" : board ? kind : id ? "detail" :
     path === "/discover" || path === "/sequel" ? path.slice(1) : ""
-  usePageView(page, home || board ? stage.data?.season : undefined, id, weekly)
+  const charId = useActiveCharacter()
+  usePageView(charId ? "character" : page, !charId && (home || board) ? stage.data?.season : undefined,
+    charId ? undefined : id, !charId && weekly, charId)
   if (path === "/admin") return <Suspense fallback={<Skeleton variant="list" />}><Admin /></Suspense>
 
   return <MobileShell path={path} menu={menu} restored={route.restored}>

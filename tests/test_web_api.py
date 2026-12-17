@@ -429,10 +429,40 @@ def test_traffic(client, monkeypatch, tmp_path):
     assert data["total"] == dict(views=4, sessions=3, visitors=2)
     assert len(data["trend"]) == 7 and data["active"] == 1
     assert data["seasons"][0]["views"] == 3 and data["anime"][0]["bgmId"] == 513345
-    assert len(data["recent"]) == 4 and "visitor" not in data["recent"][0]
+    assert len(data["recent"]) == 2 and "visitor" not in data["recent"][0]
+    assert data["recent"][0]["actions"] == 3
+    for page in ("home", "male", "female", "anime"):
+        assert post(page=page).status_code == 204
+    assert post(page="character", season=None).status_code == 400
+    for _ in range(2):
+        assert post(page="character", season=None, charId=7592).status_code == 204
+    data = get(client, url, headers=headers)
+    assert data["total"] == dict(views=5, sessions=3, visitors=2)
+    group = data["recent"][0]
+    assert group["actions"] == 9 and group["views"] == 4
+    log = f"/api/admin/activity?anchor={group['id']}&start={data['start']}&end={data['end']}"
+    assert client.get(log).status_code in (401,403)
+    items = get(client, log, headers=headers)["items"]
+    assert len(items) == 9 and items[0]["title"] and not items[0]["counted"]
+    assert items[1]["counted"] and items[-2]["title"]
+    assert get(client, log+"&before="+str(items[1]["id"]), headers=headers)["items"] == items[2:]
     assert get(client, url+"?period=yesterday", headers=headers)["total"]["views"] == 1
     assert get(client, url+"?period=all", headers=headers)["start"] == "2026-12-16"
     assert client.get(url+"?period=custom&start=2026-12-17&end=2026-12-16", headers=headers).status_code == 400
+
+
+def test_traffic_migration(monkeypatch, tmp_path):
+    monkeypatch.setattr(db, "TRAFFIC_DB", str(tmp_path / "old.db"))
+    with closing(sqlite3.connect(db.TRAFFIC_DB)) as con:
+        con.executescript(db.TRAFFIC_SCHEMA + "PRAGMA user_version=1;")
+        con.executemany("""INSERT INTO page_view(at,day,visitor,session,page,season,source,device)
+                        VALUES(?,'2026-12-17',?,'s',?,'2026-10','direct','mobile')""",
+                        [(0,'a','home'), (1,'b','home'), (1799,'a','male'), (1800,'a','female')])
+        con.commit()
+    for _ in range(2):
+        with closing(db.traffic()) as con:
+            assert con.execute("SELECT visitor,counted FROM page_view ORDER BY id").fetchall() == [
+                ('a',1), ('b',1), ('a',0), ('a',1)]
 
 
 def test_cover_store(client, monkeypatch):

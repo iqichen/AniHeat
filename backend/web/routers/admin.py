@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Request, Response
 
 from backend.lib import db, timeutil
-from backend.server.traffic import report
+from backend.server.traffic import activity, report
 from ..auth import require_admin
 from ..shared import fail, repo
 
@@ -15,6 +15,14 @@ router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 @router.get("/session")
 def session():
     return {"admin": True, "ok": True}
+
+
+@router.get("/activity")
+def visitor_activity(response: Response, anchor: int, start: date, end: date, before: int | None = None):
+    response.headers["Cache-Control"] = "private, no-store"
+    if not 0 < anchor < 2**53 or not start <= end <= timeutil.today() or (before is not None and not 0 < before <= anchor):
+        fail(400, "invalid_activity", "请检查访问记录范围")
+    return activity(anchor, start, end, before, repo.db_path)
 
 
 @router.get("/traffic")

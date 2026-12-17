@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react"
 import { Activity, ArrowUpRight, Eye, LogOut, RefreshCw, Users, Waves } from "lucide-react"
-import { traffic, type Counts, type Row, type Traffic } from "../api/admin"
+import { activity, traffic, type Counts, type Row, type Traffic, type Visit } from "../api/admin"
+import { excludeBrowser, isExcluded } from "../lib/traffic"
 import { ApiError } from "../api/http"
 import "../styles/admin.css"
 
 const names: Record<string,string> = {
   home: "热榜首页", anime: "番剧榜", male: "男角色榜", female: "女角色榜",
-  detail: "番剧详情", discover: "发现", sequel: "续作预测",
+  detail: "番剧详情", character: "角色详情", discover: "发现", sequel: "续作预测",
   mobile: "手机", tablet: "平板", desktop: "电脑", direct: "直接访问 / 未知"
 }
 const periods = { today: "今天", yesterday: "昨天", week: "近 7 天", month: "近 30 天", all: "全部", custom: "自定义" }
-const metrics = { views: "浏览量", visitors: "访客数", sessions: "会话数" }
+const metrics = { views: "有效浏览量", visitors: "访客数", sessions: "会话数" }
 const icons = { views: Eye, visitors: Users, sessions: Waves }
 const fmt = (n:number) => n.toLocaleString("zh-CN")
 const day = () => new Date(Date.now()+28800000).toISOString().slice(0,10)
@@ -70,7 +71,52 @@ function Distribution({title,rows}: {title:string; rows:Row[]}) {
   </section>
 }
 
-function Dashboard({data:d}:{data:Traffic}) {
+function VisitorLog({group,token,start,end}:{
+  group:Traffic["recent"][number]; token:string; start:string; end:string
+}) {
+  const [items,setItems] = useState<Visit[]>([])
+  const [more,setMore] = useState(true)
+  const [busy,setBusy] = useState(false)
+  const [failed,setFailed] = useState(false)
+  async function load(){
+    if(busy || !more) return
+    setBusy(true)
+    setFailed(false)
+    try {
+      const result = await activity(token,group.id,start,end,items.at(-1)?.id)
+      setItems(old=>old.concat(result.items))
+      setMore(result.more)
+    } catch { setFailed(true) }
+    finally { setBusy(false) }
+  }
+  return <details onToggle={e=>{if(e.currentTarget.open && !items.length) void load()}}>
+    <summary><time>{group.time}</time><span>{names[group.device]}访客</span>
+      <small>{group.actions} 次操作 · {group.views} 次有效</small></summary>
+    {items.map(r=><div key={r.id}><time>{r.time}</time>
+      <span>{r.title || names[r.page]}{r.season && " · "+quarter(r.season)}</span>
+      {!r.counted && <small>重复</small>}</div>)}
+    {more && <button disabled={busy} onClick={load}>{busy?"正在读取…":failed?"读取失败，重试":"加载更多"}</button>}
+  </details>
+}
+
+function BrowserExclusion(){
+  const [excluded,setExcluded] = useState(isExcluded)
+  const [failed,setFailed] = useState(false)
+  useEffect(()=>{
+    const sync = ()=>setExcluded(isExcluded())
+    window.addEventListener("storage",sync)
+    return ()=>window.removeEventListener("storage",sync)
+  },[])
+  return <div className="exclusion">
+    <span>{failed?"无法保存，请允许网站存储":excluded?"此浏览器已排除":"此浏览器的访问会计入统计"}</span>
+    <button onClick={()=>{
+      try { excludeBrowser(!excluded); setExcluded(!excluded); setFailed(false) }
+      catch { setFailed(true) }
+    }}>{excluded?"恢复统计":"排除此浏览器"}</button>
+  </div>
+}
+
+function Dashboard({data:d,token}:{data:Traffic;token:string}) {
   const [sort,setSort] = useState<"views"|"visitors">("views")
   const [metric,setMetric] = useState<keyof Counts>("views")
   return <>
@@ -98,11 +144,11 @@ function Dashboard({data:d}:{data:Traffic}) {
       <Distribution title="设备分布" rows={d.devices}/>
       <Distribution title="页面分布" rows={d.pages}/>
     </div>
-    <section className="panel recent"><header><h2>最近访问</h2><span>所选时段 · 最近 15 条</span></header>
-      {d.recent.length?d.recent.map((r,i)=><div key={i}><time>{r.time}</time>
-        <span>{r.title || names[r.page]}{r.season && " · "+quarter(r.season)}</span>
-        <small>{names[r.device]}</small></div>):empty}
+    <section className="panel recent"><header><h2>最近访问</h2><span>所选时段 · 最近 15 位访客</span></header>
+      {d.recent.length?d.recent.map(group=><VisitorLog key={group.id+"-"+d.start+"-"+d.end}
+        group={group} token={token} start={d.start} end={d.end}/>):empty}
     </section>
+    <footer>页面在前台打开即记录。每位访客 30 分钟内浏览同一季度的各榜单、同一番剧或同一角色各计一次。重复操作可在最近访问中查看。</footer>
     <footer>访客按匿名浏览器标识去重，30 分钟无浏览后重新计会话。在线估算为近 5 分钟有浏览的访客，与日期筛选无关。来源按会话入口统计，季度排行包含首页与各榜单。{d.first ? "首条记录于 "+d.first+"。":"等待首次访问。"}每分钟刷新。</footer>
   </>
 }
@@ -158,7 +204,8 @@ export default function AdminPage(){
     {period==="custom" && <div className="dates"><input aria-label="开始日期" type="date" value={start} max={day()} onChange={e=>{setData(undefined);setStart(e.target.value)}}/>
       至<input aria-label="结束日期" type="date" value={end} max={day()} onChange={e=>{setData(undefined);setEnd(e.target.value)}}/></div>}
     {(invalid||error) && <p role="alert">{invalid?"请选择有效的日期范围":error}</p>}
-    {!invalid && data && <Dashboard data={data}/>}
+    {data && <BrowserExclusion/>}
+    {!invalid && data && <Dashboard data={data} token={token}/>}
     {busy && !data && <p>正在读取统计…</p>}
   </main>
 }

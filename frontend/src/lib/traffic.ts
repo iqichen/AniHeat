@@ -1,5 +1,15 @@
 import { useEffect } from "react"
 
+const exclusion = "aniheat.exclude"
+export function isExcluded() {
+  try { return localStorage.getItem(exclusion) === "1" } catch { return false }
+}
+
+export function excludeBrowser(value: boolean) {
+  if (value) localStorage.setItem(exclusion, "1")
+  else localStorage.removeItem(exclusion)
+}
+
 let visitor = ""
 let entry = true
 
@@ -23,19 +33,24 @@ function referrer() {
   return "direct"
 }
 
-export function usePageView(page: string, season?: string, id?: string, weekly?: boolean) {
+export function usePageView(page: string, season?: string, id?: string, weekly?: boolean, charId?: number) {
   useEffect(() => {
+    if (isExcluded()) return
     if (!page || (!season && ["home", "anime", "male", "female"].includes(page))) return
-    // Defer until the navigation commits, including React StrictMode remounts.
-    const timer = setTimeout(() => {
+    function send() {
+      if (document.hidden) return
+      document.removeEventListener("visibilitychange", send)
+      if (isExcluded()) return
       const ua = navigator.userAgent
       const device = /iPad|Tablet|Android(?!.*Mobile)/i.test(ua) ? "tablet" :
         /Mobile|iPhone|Android/i.test(ua) ? "mobile" : "desktop"
-      const body = { visitor: identify(), page, season, bgmId: id ? Number(id) : undefined, source: referrer(), device }
+      const body = { visitor: identify(), page, season, charId, bgmId: id ? Number(id) : undefined, source: referrer(), device }
       entry = false
       void fetch("/api/views", { method: "POST", keepalive: true, referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {})
-    }, 0)
-    return () => clearTimeout(timer)
-  }, [page, season, id, weekly])
+    }
+    if (document.hidden) document.addEventListener("visibilitychange", send)
+    else send()
+    return () => document.removeEventListener("visibilitychange", send)
+  }, [page, season, id, weekly, charId])
 }

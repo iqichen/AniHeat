@@ -42,7 +42,8 @@ def event(body: dict):
 
 class PageView(BaseModel):
     visitor: str = Field(pattern=r"^[a-f0-9]{32}$")
-    page: Literal["home", "anime", "male", "female", "discover", "sequel", "detail"]
+    page: Literal["home", "anime", "male", "female", "discover", "sequel", "detail", "character"]
+    charId: int | None = Field(None, gt=0, lt=2**53)
     season: str | None = Field(None, pattern=r"^20[0-9]{2}-(01|04|07|10)$")
     bgmId: int | None = Field(None, gt=0, lt=2**53)
     source: str = Field("direct", max_length=120, pattern=r"^[a-z0-9.-]+$")
@@ -53,6 +54,8 @@ class PageView(BaseModel):
 def page_view(view: PageView, request: Request):
     if request.headers.get("sec-fetch-site") == "cross-site":
         fail(403, "cross_site", "仅接受本站访问")
+    if (view.page == "character") != (view.charId is not None):
+        fail(400, "invalid_character", "角色编号无效")
     if (view.page == "detail") != (view.bgmId is not None):
         fail(400, "invalid_detail", "详情编号无效")
     if view.page in ("home", "anime", "male", "female"):
@@ -60,4 +63,4 @@ def page_view(view: PageView, request: Request):
             fail(400, "invalid_season", "缺少季度")
     elif view.season:
         fail(400, "invalid_season", "不支持的季度")
-    record(view.visitor, view.page, view.season, view.bgmId, view.source, view.device)
+    record(view.visitor, view.page, view.season, view.bgmId, view.source, view.device, view.charId)

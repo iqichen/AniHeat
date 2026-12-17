@@ -81,9 +81,28 @@ def traffic():
     os.makedirs(os.path.dirname(TRAFFIC_DB), exist_ok=True)
     con = sqlite3.connect(TRAFFIC_DB, isolation_level=None)
     try:
-        if not con.execute("PRAGMA user_version").fetchone()[0]:
+        if con.execute("PRAGMA user_version").fetchone()[0] < 2:
             con.execute("PRAGMA journal_mode=WAL")
-            con.executescript("BEGIN IMMEDIATE;\n" + TRAFFIC_SCHEMA + "PRAGMA user_version=1; COMMIT;")
+            con.executescript("BEGIN IMMEDIATE;\n" + TRAFFIC_SCHEMA)
+            if con.execute("PRAGMA user_version").fetchone()[0] < 2:
+                con.execute("ALTER TABLE page_view ADD COLUMN char_id INTEGER")
+                con.execute("ALTER TABLE page_view ADD COLUMN counted INTEGER NOT NULL DEFAULT 1")
+                # Replay in visitor/time order. Repeats do not extend the 30-minute window.
+                last = {}
+                previous = None
+                for rid, visitor, stamp, season, page, bid in con.execute(
+                    "SELECT id,visitor,at,season,page,bgm_id FROM page_view ORDER BY visitor,at,id"
+                ):
+                    if visitor != previous:
+                        last.clear()
+                        previous = visitor
+                    key = (season, None if season else page, bid)
+                    if key in last and stamp - last[key] < 1800:
+                        con.execute("UPDATE page_view SET counted=0 WHERE id=?", (rid,))
+                    else:
+                        last[key] = stamp
+                con.execute("PRAGMA user_version=2")
+            con.commit()
         return con
     except Exception:
         con.close()
