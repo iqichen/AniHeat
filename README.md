@@ -1,68 +1,70 @@
 <p align="center">
-  <a href="https://aniheat.dev"><img src="frontend/public/aniheat.svg" width="360" alt="AniHeat"></a>
+  <a href="https://aniheat.dev"><img src="frontend/public/aniheat.svg" width="320" alt="AniHeat"></a>
 </p>
 
-# AniHeat · 番剧热度榜与续作预测
+<p align="center">
+  <strong>B 站番剧与角色热度榜 + 动画续作概率预测</strong>
+</p>
 
-[在线体验](https://aniheat.dev) · [续作预测](https://aniheat.dev/#/sequel) · [本地运行](#本地运行) · [运维指南](OPERATIONS.md) · [源码许可 Apache-2.0](LICENSE)
+<p align="center">
+  <a href="https://aniheat.dev"><strong>打开 aniheat.dev 在线体验</strong></a> ·
+  <a href="https://aniheat.dev/#/sequel"><strong>查看续作预测</strong></a> ·
+  <a href="OPERATIONS.md">运维与部署</a> ·
+  <a href="LICENSE">Apache-2.0</a>
+</p>
 
-AniHeat 从 B 站视频中追踪番剧和角色的讨论热度，用历史动画数据估计一部作品推出续作的可能性。网站由 FastAPI、React 和 TypeScript 构建。
+<p align="center">
+  <a href="https://aniheat.dev"><img src="assets/readme-stage.png" width="300" alt="AniHeat 番剧与角色热度榜"></a>
+  &nbsp;&nbsp;
+  <a href="https://aniheat.dev/#/sequel"><img src="assets/readme-sequel.png" width="300" alt="Kizashi 2.4 续作预测"></a>
+</p>
 
-## Heat Engine · 热度引擎
+---
 
-引擎用作品名和别名检索视频，去重并匹配番剧与角色。每条视频的得分由播放量、互动质量和投稿时间共同决定。
+## 在这里能看什么？
+
+- **B 站番剧与角色热度榜**：收录 **2016 年至今共 44 季**的番剧、男角色、女角色三榜，既有每日更新的**近 7 天周榜**，也有沉淀整季口碑的**季度榜**。每一条上榜记录都可以点开查看真实的 B 站热门视频依据，不做黑箱打分。
+- **Kizashi 2.4 续作预测**：基于十余年日本动画续作历史与多平台热度，估算你喜欢的完结番**推出下一季的概率**以及**大概率在什么时候官宣**。
+- **番剧与角色档案**：按作品、角色或 IP 一键搜索，查看跨季热度起伏与各平台评价。
+
+---
+
+## 热度榜是怎么算出来的？
+
+AniHeat 直接统计 B 站上的二创、解说与讨论投稿，尽量还原观众真实的讨论热度，而不是单纯比拼总播放量：
+
+- **不只看播放量**：每条视频会综合播放量以及点赞、收藏、弹幕、评论的互动表现，过滤掉纯靠标题党“水播放”的视频。
+- **防止单个 UP 主刷屏**：同一位 UP 主连续发很多条视频会被合并折算，榜单更看重**有多少不同的创作者在自发讨论**。
+- **周榜看当下，季榜看长尾**：周榜每天北京时间 **04:00** 更新，侧重最近 7 天正在发酵的热度；季榜回看整季 90 天内的讨论，持续有人观看的优质老视频依然能贡献热度。
+
+<details>
+<summary>想看具体算法公式与对应源码？点这里展开</summary>
 
 ```text
 单条视频得分 = √播放量 × 互动质量 ÷ (1 + (投稿天数 / 衰减天数)²)
 ```
 
-互动质量参考同批视频的点赞、收藏、弹幕和评论基准。引擎先将同一 UP 主的视频得分平方求和再开方，最后汇总各 UP 主的贡献，减轻集中投稿对排名的影响。
+- 互动质量参考同批视频的点赞、收藏、弹幕与评论基准；同一 UP 主名下的多条视频采用 L2 合并（平方求和再开方），再汇总全部 UP 主贡献。
+- 周榜衰减天数为 7 天（发布 7 天保留 50% 权重，14 天保留 20%），季榜为 90 天。
+- 对应源码：[采集与匹配](backend/heat/engine.py) · [热度计算](backend/heat/scoring.py) · [角色归属](backend/heat/character.py)
 
-周榜每天北京时间 04:00 更新，采用 7 天衰减，季榜采用 90 天衰减。以周榜为例，其他条件相同时，发布 7 天的视频保留一半权重，14 天后仍保留 20%。持续有人观看的老视频也能贡献热度。
+</details>
 
-[采集与匹配](backend/heat/engine.py) · [热度计算](backend/heat/scoring.py) · [角色归属](backend/heat/character.py)
+---
 
-## Kizashi 2.4 · 续作预测
+## Kizashi 2.4 续作预测怎么看？
 
-Kizashi 结合历史续作记录、作品属性和多平台热度指标，估计一部动画最终推出续作的概率。时间曲线再结合距完结的时间，估计续作可能在哪个阶段公布。
+很多观众追完一部喜欢的动画，最关心的就是“还会不会有下一季？大概还要等多久？”。
 
-作品完结后迟迟没有官宣，曲线会随等待时间更新，同时保留多年后才公布续作的可能性。预测窗口表示模型估计的官宣时段，实际制作与播出安排以官方消息为准。
+- **预测看什么**：模型结合了过去十几年动画的续作记录、B 站 / Bangumi / MAL / AniList 等多平台人气以及原作连载与体量，估算作品的**最终续作概率**。
+- **等待曲线会随时间动态更新**：刚完结没官宣很正常；随着完结天数增加，如果一直没有消息，剩余概率会平滑回落，同时保留多年后“文艺复兴”的远期可能。页面中的「未来 30 天 / 90 天」代表模型估计的近期官宣窗口。
+- **实测参考**：在历史验证集中，高概率预测整体表现稳定（详见页面内的历史验证记录）。所有预测均基于公开数据估算，**仅供参考，实际制作与播出安排请以官方消息为准**。
 
-[训练代码](kizashi/training/) · [推理与曲线](kizashi/inference/) · [模型权重](kizashi/weights/)
+> 对应源码：[训练代码](kizashi/training/) · [推理与曲线](kizashi/inference/) · [模型权重](kizashi/weights/)
 
-## 目录与命名
+---
 
-- `frontend/public/aniheat.svg` 是热度页的正式标志，渐变直接定义在文件中。前端组件使用 PascalCase，静态资源使用小写英文文件名。
-- `backend/` 负责 API、榜单计算和数据读写，`kizashi/` 负责续作模型，`proxy/` 管理代理。
-- `scripts/` 放部署和周榜入口，`scripts/maintenance/` 放手动维护工具。Python 模块使用 snake_case。
-- `data/` 保存业务数据与备份，`cache/` 保存测试缓存、报告和临时构建产物，`secrets/` 仅存本地凭据。
+## 开源与许可
 
-## 本地运行
-
-使用 Python 3.12 和支持 Vite 8 的 Node.js。仓库包含训练与推理代码和两份模型权重，未附原始训练数据或业务数据库。启动前需要在本地准备 V2 业务库、封面库和私有配置。
-
-| 文件 | 用途 |
-| --- | --- |
-| `data/anime.db` | 番剧、角色、排名、视频证据和预测快照 |
-| `data/covers.db` | 封面、头像和可重建的小图，须与主库 ID 一致 |
-| `data/tuning.json` | 下架与屏蔽标记 |
-| `data/settled.json`、`data/ip_order_lists.json` | 维护检查和 IP 排序 |
-| `data/web.db` | 服务按需建立的统计、事件和强制刷新冷却记录 |
-
-```powershell
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python -m scripts.pack
-.venv\Scripts\python -m pytest -q
-.venv\Scripts\python serve.py
-```
-
-默认监听 `127.0.0.1:8765`。管理入口是 `/#/admin`，通过环境变量 `ANIHEAT_ADMIN_TOKEN` 配置随机口令。未配置且无本地口令文件时，管理接口关闭。集成测试依赖已有的 2026 年 10 月季榜。测试使用独立的 `tests/.tmp/`，不要在其中放其他文件。
-
-## 许可证
-
-AniHeat 的原创源代码采用 [Apache License 2.0](LICENSE)，包括热度引擎、Kizashi 训练与推理代码、前后端和维护脚本。使用和分发时请遵守许可证中的声明保留和修改标注要求。
-
-- [Kizashi 模型权重](kizashi/weights/README.md) 单独管理，未随源码授予 Apache-2.0 许可。
-- AniHeat 的标志与图标不在源码许可范围内。源码许可不授予以 AniHeat 品牌推广衍生产品的权利。
-- 第三方依赖和素材遵循各自的许可条款。
+- 本仓库的原创源代码采用 [Apache License 2.0](LICENSE) 开源（涵盖热度引擎、Kizashi 训练与推理代码及前后端），开发者可直接查阅源码或参考 [运维指南](OPERATIONS.md)。
+- [Kizashi 模型权重](kizashi/weights/README.md) 单独管理，未随源码授予 Apache-2.0 许可；AniHeat 标志与图标不在源码许可范围内。
