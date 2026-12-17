@@ -114,10 +114,3 @@ export type Search = {
 }
 
 export type Period = "seasonal" | "weekly"
-export type RunBoard = { season: string; period: Period; deepCount: number }
-export type Job = {
-  jobId: string; season: string; periodType: Period | null; kind: "board" | "alias_sync"
-  status: string; progress: number; stage: string; message: string
-  createdAt: string; finishedAt: string | null
-}
-export type Jobs = { running: boolean; current?: Job | null; queue: Job[]; items: Job[] }

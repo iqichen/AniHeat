@@ -1,3 +1,4 @@
+import { formatTitle } from "../lib/format"
 import { useEffect } from "react"
 import { Activity, BookOpen, Building2, Flame, Star, type LucideIcon } from "lucide-react"
 import type { Detail } from "../api/types"
@@ -51,7 +52,9 @@ export default function AnimePage({ id, back }: { id: string; back: () => void }
   const data = profile.data
   useAura(data?.anime.coverUrl ?? null)
   useEffect(() => {
-    if (data?.anime) recent.add(data.anime)
+    if (!data?.anime) return
+    document.title = `${formatTitle(data.anime)} · AniHeat`
+    recent.add(data.anime)
   }, [data?.anime])
   if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return <p className="empty">无效的作品编号</p>
   if (!data) return profile.error ? <LoadError error={profile.error} retry={profile.refetch} /> : <Skeleton variant="profile" />

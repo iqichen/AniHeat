@@ -62,11 +62,35 @@ def query(sql: str, args: tuple = (), path: str = ANIME_DB, rows: bool = True) -
         return []
 
 
-# ===== web.db：网站运行数据（监控事件、访问统计原始行、按北京时间的日计数）
-WEB_SCHEMA = """
-CREATE TABLE IF NOT EXISTS heat_force_cooldown (
-  ip_id TEXT PRIMARY KEY, next_allowed INTEGER NOT NULL
+# 独立的匿名流量库，部署时保留。
+TRAFFIC_DB = os.environ.get("FJ_TRAFFIC_DB") or os.path.join(DATA_DIR, "traffic.db")
+TRAFFIC_SCHEMA = """
+CREATE TABLE IF NOT EXISTS page_view (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL, day TEXT NOT NULL, visitor TEXT NOT NULL, session TEXT NOT NULL,
+  page TEXT NOT NULL, season TEXT, bgm_id INTEGER, source TEXT NOT NULL, device TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ix_view_visitor ON page_view(visitor, at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS ix_view_day ON page_view(day);
+CREATE INDEX IF NOT EXISTS ix_view_at ON page_view(at);
+"""
+
+
+def traffic():
+    """Independent persistent analytics database. Never shipped in application snapshots."""
+    os.makedirs(os.path.dirname(TRAFFIC_DB), exist_ok=True)
+    con = sqlite3.connect(TRAFFIC_DB, isolation_level=None)
+    try:
+        if not con.execute("PRAGMA user_version").fetchone()[0]:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.executescript("BEGIN IMMEDIATE;\n" + TRAFFIC_SCHEMA + "PRAGMA user_version=1; COMMIT;")
+        return con
+    except Exception:
+        con.close()
+        raise
+
+
+WEB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS event (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   time TEXT NOT NULL,          -- 北京时间 ISO

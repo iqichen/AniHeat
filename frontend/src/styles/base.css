@@ -88,7 +88,7 @@
 
 /* Keep long lists transparent and reserve backdrop filtering for panels. */
 :where(.audio-note, .segments, .searchbox, .evidence:not(.profile .evidence),
-  form.admin-box, .sheet) {
+  .sheet) {
   background-color: var(--glass);
   box-shadow: var(--glass-edge);
   -webkit-backdrop-filter: var(--glass-filter);

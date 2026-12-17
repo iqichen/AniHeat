@@ -25,15 +25,15 @@
   :where(main:not([data-restored])) :where(
     .stage-board, .board-title, .board-page > .segments, .board-page > .searchbox,
     .observatory > section, .explorer-top, .explorer-bar, .discover > section,
-    .profile-hero, .profile-metrics, .profile > section, .admin > .admin-box
+    .profile-hero, .profile-metrics, .profile > section
   ) {
     animation: enter-section 220ms var(--ease-aura) backwards;
   }
-  :is(.stage-stack, .observatory, .discover, .profile, .admin) > section:nth-of-type(2),
+  :is(.stage-stack, .observatory, .discover, .profile) > section:nth-of-type(2),
   .board-page > .segments, .profile-metrics, .explorer-bar {
     animation-delay: 35ms;
   }
-  :is(.stage-stack, .observatory, .discover, .profile, .admin) > section:nth-of-type(n+3),
+  :is(.stage-stack, .observatory, .discover, .profile) > section:nth-of-type(n+3),
   .board-page > .searchbox { animation-delay: 70ms }
 
   .meter-fill { transition: transform 420ms var(--ease-aura) }
@@ -51,11 +51,11 @@
 
   /* Scale the cover itself so absolute links and carousel positioning stay intact. */
   :where(.podium-col, .focus-cover, .probability, .season-pill, button.explorer-pill,
-      .forecast-chips button, .dock a, .sheet-link, .admin-submit, .portrait-strip button, a[href] .cover, .rank-target .cover) {
+      .forecast-chips button, .dock a, .sheet-link, .portrait-strip button, a[href] .cover, .rank-target .cover) {
     transition: scale 200ms var(--ease-aura);
   }
   :is(button:enabled, a[href]):is(.podium-col, .focus-cover, .probability, .season-pill, .explorer-pill,
-      .forecast-chips button, .dock a, .sheet-link, .admin-submit, .portrait-strip button):active,
+      .forecast-chips button, .dock a, .sheet-link, .portrait-strip button):active,
   :is(a[href]:not(.podium-col, .focus-cover), button.rank-target):active .cover {
     scale: .97; transition-duration: 85ms;
   }

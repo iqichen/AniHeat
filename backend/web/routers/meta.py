@@ -1,9 +1,12 @@
 from contextlib import closing
+from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
 
 from kizashi.version import MODEL_NAME, model_info
 from backend.lib import db, timeutil
+from backend.server.traffic import record
 from backend.server.visits import visits
 
 from ..shared import current, fail, repo, stats
@@ -35,3 +38,26 @@ def event(body: dict):
     with visits.mu, closing(db.web()) as con:
         db.bump_daily(con, timeutil.today_str(), kind, key)
     return {"ok": True}
+
+
+class PageView(BaseModel):
+    visitor: str = Field(pattern=r"^[a-f0-9]{32}$")
+    page: Literal["home", "anime", "male", "female", "discover", "sequel", "detail"]
+    season: str | None = Field(None, pattern=r"^20[0-9]{2}-(01|04|07|10)$")
+    bgmId: int | None = Field(None, gt=0, lt=2**53)
+    source: str = Field("direct", max_length=120, pattern=r"^[a-z0-9.-]+$")
+    device: Literal["mobile", "desktop", "tablet"]
+
+
+@router.post("/views", status_code=204)
+def page_view(view: PageView, request: Request):
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        fail(403, "cross_site", "仅接受本站访问")
+    if (view.page == "detail") != (view.bgmId is not None):
+        fail(400, "invalid_detail", "详情编号无效")
+    if view.page in ("home", "anime", "male", "female"):
+        if not view.season:
+            fail(400, "invalid_season", "缺少季度")
+    elif view.season:
+        fail(400, "invalid_season", "不支持的季度")
+    record(view.visitor, view.page, view.season, view.bgmId, view.source, view.device)

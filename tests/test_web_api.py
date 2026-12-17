@@ -1,8 +1,7 @@
 """Integration tests against the installed AniHeat V2 database."""
 from contextlib import closing
 from datetime import date
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 import sqlite3
 
 import numpy as np
@@ -388,66 +387,47 @@ def test_auth(client, monkeypatch, tmp_path):
     assert get(client, "/api/admin/session", headers=local)["admin"]
     monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
     assert client.get("/api/admin/session", headers=local).status_code == 401
-    for path in ("session", "health", "catalog?season=2026-10", "jobs"):
+    monkeypatch.setattr(db, "TRAFFIC_DB", str(tmp_path / "traffic.db"))
+    for path in ("session", "traffic"):
         url = "/api/admin/" + path
         assert client.get(url).status_code == 401
         assert client.get(url, headers={"Authorization": "Bearer wrong"}).status_code == 401
         assert get(client, url, headers={"Authorization": "Bearer test-token"})
     assert client.get("/api/admin/session?token=test-token").status_code == 401
-    assert client.post("/api/admin/index/rebuild").status_code == 401
-
-
-def test_force_heat_requires_admin_and_shared_cooldown(client, monkeypatch, tmp_path):
-    monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
-    monkeypatch.setattr(db, "WEB_DB", str(tmp_path / "web.db"))
-    monkeypatch.setattr(db, "_web_ready", False)
-    with database(repo.db_path) as con:
-        first, second = con.execute("""
-            SELECT anime_id, bgm_id, ip_id FROM anime JOIN ip USING(ip_id)
-            WHERE bgm_id > 0 GROUP BY ip_id LIMIT 2
-        """).fetchall()
-    now = 1_800_000_000
-    monkeypatch.setattr(timeutil, "ts", lambda: now)
-    lookup = AsyncMock(return_value={"heat": 123})
-    monkeypatch.setattr(client.app.state, "heat_scheduler", SimpleNamespace(lookup_ip_heat=lookup))
     headers = {"Authorization": "Bearer test-token"}
-    url = "/api/heat"
-    params = dict(anime_id=first["anime_id"], force=1)
-    assert client.get(url, params=params).status_code == 401
-    assert client.get(url, params=params, headers={"Authorization": "Bearer wrong"}).status_code == 401
-    lookup.assert_not_awaited()
-    assert get(client, url, params=params, headers=headers)["heat"] == 123
-    assert lookup.await_args.kwargs["force"] is True
-    now += 599
-    for key in ("bgm_id", "ip_id"):
-        assert client.get(url, params={key: first[key], "force": 1}, headers=headers).status_code == 429
-    assert lookup.await_count == 1
-    assert get(client, url, params=dict(ip_id=second["ip_id"], force=1), headers=headers)["heat"] == 123
-    assert get(client, url, params=dict(anime_id=first["anime_id"]))["heat"] == 123
-    now += 1
-    assert get(client, url, params=params, headers=headers)["heat"] == 123
+    for method, path in (("POST","index/rebuild"), ("POST","jobs"), ("DELETE","jobs/42"),
+                         ("POST","aliases/sync"), ("GET","catalog"), ("GET","health")):
+        assert client.request(method, "/api/admin/" + path, headers=headers).status_code in (404, 405)
+    assert client.get("/api/heat?force=1&anime_id=1", headers=headers).status_code == 403
 
 
-def test_admin_default_deep_count(client, monkeypatch):
+def test_traffic(client, monkeypatch, tmp_path):
     monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
-    submit = Mock(return_value={"status": "queued"})
-    monkeypatch.setattr(client.app.state, "heat_scheduler", SimpleNamespace(submit_board=submit), raising=False)
-    response = client.post("/api/admin/jobs", json={"season": "2026-10"},
-                           headers={"Authorization": "Bearer test-token"})
-    assert response.status_code == 202
-    submit.assert_called_once_with("2026-10", period_type="seasonal", deep_count=20)
-
-
-def test_admin_run_contract(client, monkeypatch):
-    monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
-    submit = Mock(return_value={"jobId": "demo", "status": "queued"})
-    monkeypatch.setattr(client.app.state, "heat_scheduler", SimpleNamespace(submit_board=submit), raising=False)
+    monkeypatch.setattr(db, "TRAFFIC_DB", str(tmp_path / "traffic.db"))
     headers = {"Authorization": "Bearer test-token"}
-    payload = {"season": "2026-10", "period": "weekly", "deepCount": 0}
-    assert client.post("/api/admin/jobs", json=payload, headers=headers).status_code == 202
-    for bad in (dict(items=[]), dict(deepCount=-1), dict(deepCount=True)):
-        assert client.post("/api/admin/jobs", json={**payload, **bad}, headers=headers).status_code == 400
-    submit.assert_called_once_with("2026-10", period_type="weekly", deep_count=0)
+    now = timeutil.parse("2026-12-16T23:57:00+08:00")
+    monkeypatch.setattr(timeutil, "now", lambda: now)
+    monkeypatch.setattr(timeutil, "ts", lambda: now.timestamp())
+    def post(**values):
+        payload = dict(visitor="a"*32, device="mobile", page="home", season="2026-10")
+        return client.post("/api/views", json=payload | values)
+    assert post(source="example.com").status_code == 204
+    assert post(page="admin").status_code in (400,422)
+    assert post(source="a.com/secret").status_code in (400,422)
+    now = timeutil.parse("2026-12-17T00:02:00+08:00")
+    assert post(page="detail", bgmId=513345, season=None).status_code == 204
+    assert post(visitor="b"*32).status_code == 204
+    now = timeutil.parse("2026-12-17T00:32:00+08:00")
+    assert post().status_code == 204
+    url = "/api/admin/traffic"
+    data = get(client, url, headers=headers)
+    assert data["total"] == dict(views=4, sessions=3, visitors=2)
+    assert len(data["trend"]) == 7 and data["active"] == 1
+    assert data["seasons"][0]["views"] == 3 and data["anime"][0]["bgmId"] == 513345
+    assert len(data["recent"]) == 4 and "visitor" not in data["recent"][0]
+    assert get(client, url+"?period=yesterday", headers=headers)["total"]["views"] == 1
+    assert get(client, url+"?period=all", headers=headers)["start"] == "2026-12-16"
+    assert client.get(url+"?period=custom&start=2026-12-17&end=2026-12-16", headers=headers).status_code == 400
 
 
 def test_cover_store(client, monkeypatch):

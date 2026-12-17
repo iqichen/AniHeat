@@ -43,7 +43,6 @@ export async function request<T>(path: string, options: Options = {}): Promise<T
     const message = typeof detail === "string" ? detail : detail?.message
     throw new ApiError(status, detail?.code ?? "http_error", message || "请求失败 · " + status)
   }
-  // Admin 的 202 是任务回执，曲线的 202 需要稍后重试。
   if (status === 202 && (!method || data?.status === "computing")) {
     throw new ApiError(status, "computing", "曲线计算中")
   }

@@ -22,7 +22,7 @@ def files():
     paths.extend(["kizashi/__init__.py", "kizashi/version.py", "frontend/dist/index.html"])
     for folder in ("proxy/systemd", "scripts/systemd", "frontend/dist"):
         for path in (ROOT / folder).rglob("*"):
-            if path.is_file() and path.suffix in {".timer", ".service", ".sh", ".js", ".css", ".png", ".svg", ".txt"}:
+            if path.is_file() and path.suffix in {".timer", ".service", ".sh", ".js", ".css", ".png", ".svg", ".ico", ".webmanifest", ".txt"}:
                 paths.append(path.relative_to(ROOT).as_posix())
     for name in sorted(set(paths)):
         path = ROOT / name

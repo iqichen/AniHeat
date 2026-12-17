@@ -58,6 +58,8 @@ def check(base, *, admin=False):
         token = Path("admin.env").read_text().strip().split("=", 1)[1]
         if not fetch("/api/admin/session", token=token).get("admin"):
             raise RuntimeError("管理口令无效")
+        if "visitors" not in fetch("/api/admin/traffic", token=token)["total"]:
+            raise RuntimeError("访问统计不可用")
     print(base, meta["stats"], stage["season"], stage["period"], stage["capturedAt"])
 
 

@@ -1,149 +1,164 @@
 import { useEffect, useState } from "react"
-import { useAdminAction, useHealth, useJobs, useSession, unauthorized, type AdminSession } from "../api/admin"
-import { useSeasons } from "../api/heat"
-import type { Job, Period } from "../api/types"
-import { formatSeason } from "../lib/format"
-import { useAura } from "../features/stage/AuraBackdrop"
+import { Activity, ArrowUpRight, Eye, LogOut, RefreshCw, Users, Waves } from "lucide-react"
+import { traffic, type Counts, type Row, type Traffic } from "../api/admin"
+import { ApiError } from "../api/http"
 import "../styles/admin.css"
 
-const states: Record<string, string> = {
-  running: "运行中", queued: "排队中", done: "已完成", failed: "失败", cancelled: "已取消"
+const names: Record<string,string> = {
+  home: "热榜首页", anime: "番剧榜", male: "男角色榜", female: "女角色榜",
+  detail: "番剧详情", discover: "发现", sequel: "续作预测",
+  mobile: "手机", tablet: "平板", desktop: "电脑", direct: "直接访问 / 未知"
+}
+const periods = { today: "今天", yesterday: "昨天", week: "近 7 天", month: "近 30 天", all: "全部", custom: "自定义" }
+const metrics = { views: "浏览量", visitors: "访客数", sessions: "会话数" }
+const icons = { views: Eye, visitors: Users, sessions: Waves }
+const fmt = (n:number) => n.toLocaleString("zh-CN")
+const day = () => new Date(Date.now()+28800000).toISOString().slice(0,10)
+const quarter = (s:string) => s.slice(0,4)+" 年 "+Number(s.slice(5))+" 月"
+const empty = <p className="no-data">这段时间还没有记录</p>
+
+function Trend({rows, metric}: {rows: Row[]; metric: keyof Counts}) {
+  const [focus, setFocus] = useState<number>()
+  const max = Math.max(1,...rows.map(r=>r[metric]))
+  const x = (i:number) => rows.length === 1 ? 400 : i*800/(rows.length-1)
+  const y = (r:Row) => 134-126*r[metric]/max
+  const line = rows.map((r,i)=>x(i)+","+y(r)).join(" ")
+  const i = Math.min(focus ?? rows.length-1,rows.length-1)
+  return <section className="panel trend">
+    <header><h2>{metrics[metric]}趋势</h2><span>{rows[i].label}　<b>{fmt(rows[i][metric])}</b></span></header>
+    <svg viewBox="0 0 800 144" preserveAspectRatio="none" role="img" aria-label={metrics[metric]+"趋势"}
+      onPointerLeave={()=>setFocus(undefined)} onPointerMove={e=>{
+        const box = e.currentTarget.getBoundingClientRect()
+        setFocus(Math.max(0,Math.round((e.clientX-box.left)/box.width*(rows.length-1))))
+      }}>
+      <defs><linearGradient id="wash" x2="0" y2="1"><stop stopColor="#6ddbd1" stopOpacity=".32"/><stop offset="1" stopColor="#6ddbd1" stopOpacity="0"/></linearGradient></defs>
+      {[8,50,92,134].map(v=><path key={v} d={"M0 "+v+"h800"} stroke="#ffffff18" strokeDasharray="4 5"/>)}
+      <polygon points={"0,134 "+line+" 800,134"} fill="url(#wash)"/>
+      <polyline points={line} fill="none" stroke="#73e3d3" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
+      <path d={"M"+x(i)+" 0v134"} stroke="#96ffef99" vectorEffect="non-scaling-stroke"/>
+    </svg>
+    <div className="ticks">{rows.map((r,j)=> (j===0 || j===rows.length-1 || (j%Math.ceil(rows.length/6)===0 && rows.length-1-j>=Math.ceil(rows.length/6))) ?
+      <span key={r.label}>{r.label.length === 5 ? r.label : r.label.slice(5).replace("-","/")}</span>:null)}</div>
+  </section>
 }
 
-const stages: Record<string, string> = {
-  board: "生成榜单", screen: "初筛", deep: "深度采集", alias_sync: "同步别名"
+function Ranking({title,rows,sort}: {title:string;rows:Row[];sort:"views"|"visitors"}) {
+  const [more,setMore] = useState(false)
+  const list = [...rows].sort((a,b)=>b[sort]-a[sort])
+  return <section className="panel ranks">
+    <header><h2>{title}</h2><span>{rows.length} 项</span></header>
+    {!rows.length ? empty : <>
+      <div className="rankrow legend"><span>名称</span><span>浏览量</span><span>访客数</span></div>
+      {list.slice(0,more?undefined:8).map((r,i)=><div className="rankrow" key={r.bgmId ?? r.label}>
+        <div><i>{i+1}</i>{r.bgmId ? <a href={"#/anime/"+r.bgmId} title={r.label} target="_blank" rel="noopener">{r.label}</a>:quarter(r.label)}</div>
+        <span className={sort==="views"?"accent":""}>{fmt(r.views)}</span>
+        <span className={sort==="visitors"?"accent":""}>{fmt(r.visitors)}</span>
+        <em style={{width:100*r[sort]/list[0][sort]+"%"}}/>
+      </div>)}
+      {rows.length>8 && <button onClick={()=>setMore(!more)}>{more?"收起":"展开全部"}</button>}
+    </>}
+  </section>
 }
 
-const key = "aniheat.admin"
-function readToken() {
-  try { return sessionStorage.getItem(key) } catch { return null }
+function Distribution({title,rows}: {title:string; rows:Row[]}) {
+  const total = rows.reduce((n,r)=>n+r.views,0)
+  return <section className="panel distribution"><header><h2>{title}</h2><span>浏览量</span></header>
+    {rows.length ? rows.map(r=><div key={r.label}>
+      <div><span>{names[r.label] ?? r.label}</span><b>{fmt(r.views)}</b><small>{Math.round(100*r.views/total)}%</small></div>
+      <progress value={r.views} max={total}/>
+    </div>):empty}
+  </section>
 }
-function storeToken(token?: string) {
-  try {
-    if (token) sessionStorage.setItem(key, token)
-    else sessionStorage.removeItem(key)
-  } catch { /* Storage disabled: keep this session in memory only. */ }
-}
-let nextId = 0
-const login = (token: string) => ({ token, id: ++nextId })
 
-function JobRow({ job, cancel, busy }: { job: Job; cancel?: () => void; busy?: boolean }) {
-  return <div className="admin-job">
-    <div>
-      <strong>{formatSeason(job.season)} · {job.kind === "alias_sync" ? "别名同步" : job.periodType === "weekly" ? "周榜" : "季榜"}</strong>
-      <small data-state={job.status}>{states[job.status] || job.status}
-        {job.status === "running" && " · " + (stages[job.stage] ?? job.stage) + " " + job.progress + "%"}
-        {job.message && " · " + job.message}
-      </small>
-      {job.status === "running" && <progress aria-label="任务进度" value={job.progress} max={100} />}
-      <small>{(job.finishedAt || job.createdAt).replace("T", " ").slice(0, 19)} · {job.jobId}</small>
+function Dashboard({data:d}:{data:Traffic}) {
+  const [sort,setSort] = useState<"views"|"visitors">("views")
+  const [metric,setMetric] = useState<keyof Counts>("views")
+  return <>
+    <div className="range">{d.start} 至 {d.end} · 北京时间</div>
+    <div className="totals">
+      {(Object.keys(metrics) as (keyof Counts)[]).map(k=>{
+        const Icon = icons[k]
+        return <button key={k} aria-pressed={metric===k} onClick={()=>setMetric(k)}>
+          <span><Icon size={17}/>{metrics[k]}</span><strong>{fmt(d.total[k])}</strong>
+        </button>
+      })}
+      <div><span><Activity size={17}/>在线估算</span><strong>{fmt(d.active)}</strong><small>近 5 分钟</small></div>
     </div>
-    {cancel && <button disabled={busy} onClick={cancel}>取消</button>}
-  </div>
+    <Trend rows={d.trend} metric={metric}/>
+    <header className="ranktools"><h2>热门内容</h2><div>
+      <button aria-pressed={sort==="views"} onClick={()=>setSort("views")}>按浏览量</button>
+      <button aria-pressed={sort==="visitors"} onClick={()=>setSort("visitors")}>按访客数</button>
+    </div></header>
+    <div className="columns">
+      <Ranking title="季度排行" rows={d.seasons} sort={sort}/>
+      <Ranking title="番剧详情排行" rows={d.anime} sort={sort}/>
+    </div>
+    <div className="columns breakdown">
+      <Distribution title="访问来源" rows={d.sources}/>
+      <Distribution title="设备分布" rows={d.devices}/>
+      <Distribution title="页面分布" rows={d.pages}/>
+    </div>
+    <section className="panel recent"><header><h2>最近访问</h2><span>所选时段 · 最近 15 条</span></header>
+      {d.recent.length?d.recent.map((r,i)=><div key={i}><time>{r.time}</time>
+        <span>{r.title || names[r.page]}{r.season && " · "+quarter(r.season)}</span>
+        <small>{names[r.device]}</small></div>):empty}
+    </section>
+    <footer>访客按匿名浏览器标识去重，30 分钟无浏览后重新计会话。在线估算为近 5 分钟有浏览的访客，与日期筛选无关。来源按会话入口统计，季度排行包含首页与各榜单。{d.first ? "首条记录于 "+d.first+"。":"等待首次访问。"}每分钟刷新。</footer>
+  </>
 }
 
-type SessionProps = { session: AdminSession; logout: (expired?: boolean) => void }
+export default function AdminPage(){
+  const [token,setToken] = useState("")
+  useEffect(()=>{ sessionStorage.removeItem("aniheat.admin") },[])
+  const [period,setPeriod] = useState("week")
+  const [start,setStart] = useState(day)
+  const [end,setEnd] = useState(day)
+  const [data,setData] = useState<Traffic>()
+  const [error,setError] = useState("")
+  const [busy,setBusy] = useState(false)
+  const [refresh,setRefresh] = useState(0)
+  const invalid = period==="custom" && (!start || !end || start>end || end>day())
+  useEffect(()=>{
+    if(!token || invalid) return
+    const controller = new AbortController()
+    setBusy(true)
+    setError("")
+    traffic(token,period,start,end,controller.signal).then(d=>{
+      if(!controller.signal.aborted) setData(d)
+    }).catch(e=>{
+      if(controller.signal.aborted) return
+      if(e instanceof ApiError && [401,503].includes(e.status)){setToken("");setData(undefined)}
+      setError(e.message)
+    }).finally(()=>{if(!controller.signal.aborted)setBusy(false)})
+    const t=setTimeout(()=>setRefresh(n=>n+1),60000)
+    return ()=>{clearTimeout(t);controller.abort()}
+  },[token,period,start,end,refresh,invalid])
 
-function Console({ session, logout }: SessionProps) {
-  const health = useHealth(session)
-  const jobs = useJobs(session)
-  const seasons = useSeasons()
-  const action = useAdminAction(session)
-  const expired = [health.error, jobs.error, action.error].some(unauthorized)
-  useEffect(() => { if (expired) logout(true) }, [expired, logout])
-  const [choice, choose] = useState("")
-  const [period, setPeriod] = useState<Period>("seasonal")
-  const [count, setCount] = useState("20")
-  const season = choice || seasons.data?.currentSeason || ""
-  const options = [...new Set([
-    season, ...(seasons.data?.openSeasons ?? []), ...(seasons.data?.seasons.map(s => s.season) ?? [])
-  ].filter(Boolean))].sort().reverse()
-  const active = jobs.data ? [...(jobs.data.current ? [jobs.data.current] : []), ...jobs.data.queue] : []
-  const ids = new Set(active.map(job => job.jobId))
-  const history = jobs.data?.items.filter(job => !ids.has(job.jobId)) ?? []
-  const busy = action.isPending
-  return <>
-    <form className="admin-box" onSubmit={e => {
-      e.preventDefault()
-      action.mutate({ type: "run", body: { season, period, deepCount: Number(count) } })
-    }}>
-      <h2>新建榜单任务</h2>
-      <div className="admin-fields">
-        <label>季度<select value={season} onChange={e => choose(e.target.value)}>
-          {options.map(s => <option key={s} value={s}>{formatSeason(s)}</option>)}
-        </select></label>
-        <label>周期<select value={period} onChange={e => setPeriod(e.target.value as Period)}>
-          <option value="seasonal">季榜</option><option value="weekly">周榜</option>
-        </select></label>
-      </div>
-      <label>深度采集作品数 <input type="number" required min="0" step="1" value={count}
-        onChange={e => setCount(e.target.value)}/></label>
-      <button className="admin-submit" disabled={!season || busy}>提交任务</button>
+  if(!token) return <main className="traffic login">
+    <form className="panel" onSubmit={e=>{e.preventDefault();setToken(String(new FormData(e.currentTarget).get("password")))}}>
+      <img src="/aniheat.svg" alt="AniHeat" width="165"/>
+      <h1>站点访问统计</h1>
+      <input required name="password" aria-label="站长口令" type="password" autoComplete="current-password" placeholder="站长口令"/>
+      {error && <p role="alert">{error}</p>}
+      <button type="submit">查看统计 <ArrowUpRight size={18}/></button>
+      <a href="#/">返回热榜</a>
     </form>
-    {[seasons, health, jobs].map((request, i) => request.error &&
-      <p role="alert" key={i}>{["季度", "系统状态", "任务列表"][i]}加载失败
-        <button type="button" onClick={() => request.refetch()}>重试</button>
-      </p>)}
-    {action.error && <p role="alert">操作失败 · {action.error.message}</p>}
-    {(busy || action.data) && <p role="status">{busy ? "正在提交…" : action.data}</p>}
-    <section className="admin-box">
-      <div className="admin-head"><h2>任务队列</h2><small>{jobs.data?.running || jobs.data?.queue.length ? "每 4 秒更新" : "每 30 秒更新"}</small></div>
-      {jobs.isPending && <p role="status">正在加载…</p>}
-      {jobs.data && !active.length && <p>暂无进行中的任务</p>}
-      {active.map(job => <JobRow key={job.jobId} job={job} busy={busy}
-        cancel={() => action.mutate({ type: "cancel", jobId: job.jobId })}/>)}
-    </section>
-    <section className="admin-box">
-      <h2>历史任务</h2>
-      {history.map(job => <JobRow key={job.jobId} job={job}/>)}
-      {jobs.data && !history.length && <p>暂无历史任务</p>}
-    </section>
-    <section className="admin-box">
-      <div className="admin-head"><h2>系统状态</h2>
-        <button disabled={busy} onClick={() => action.mutate({ type: "rebuild" })}>重建索引与快照</button>
-      </div>
-      {health.isPending && <p role="status">正在加载…</p>}
-      {health.data && <details>
-        <summary>查看运行信息与版本</summary>
-        <pre>{JSON.stringify(health.data, null, 2)}</pre>
-      </details>}
-    </section>
-  </>
-}
-
-function Gate({ session, logout }: SessionProps) {
-  const auth = useSession(session)
-  useEffect(() => {
-    if (unauthorized(auth.error)) logout(true)
-    else if (auth.data?.admin) storeToken(session.token)
-  }, [auth.data, auth.error, session, logout])
-  return <>
-    <div className="admin-head"><h1>站长控制台</h1><button onClick={() => logout()}>退出登录</button></div>
-    {auth.error ? <p role="alert">加载失败 · {auth.error.message} <button onClick={() => auth.refetch()}>重试</button></p>
-      : auth.data?.admin ? <Console session={session} logout={logout}/> : <p role="status">正在验证口令…</p>}
-  </>
-}
-
-export default function AdminPage() {
-  useAura(null)
-  const [session, setSession] = useState(() => {
-    const token = readToken()
-    return token ? login(token) : null
-  })
-  const [expired, setExpired] = useState(false)
-  if (session) return <div className="admin"><Gate session={session} logout={(invalid = false) => {
-    setExpired(invalid)
-    storeToken()
-    setSession(null)
-  }}/></div>
-  return <div className="admin"><form className="admin-box admin-login" onSubmit={e => {
-    e.preventDefault()
-    const token = String(new FormData(e.currentTarget).get("token") || "").trim()
-    if (token) setSession(login(token))
-  }}>
-    <div><small>ANIHEAT · 站长控制台</small><h1>站长登录</h1></div>
-    {expired && <p role="alert">口令无效或已过期，请重新登录</p>}
-    <input required name="token" autoComplete="current-password" aria-label="站长口令" type="password" placeholder="请输入站长口令"/>
-    <button className="admin-submit">登录控制台</button>
-  </form></div>
+  </main>
+  return <main className="traffic">
+    <header className="trafficbar">
+      <a href="#/"><img width="142" src="/aniheat.svg" alt="AniHeat"/></a>
+      <button title="刷新" aria-label="刷新" onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={17} className={busy?"spinning":""}/></button>
+      <button onClick={()=>{setData(undefined);setError("");setToken("")}}><LogOut size={16}/>退出</button>
+    </header>
+    <div className="filters"><h1>{data?.sample ? "示例数据" : "访问概览"}</h1>
+      <select aria-label="统计时段" value={period} onChange={e=>{setData(undefined);setPeriod(e.target.value)}}>
+        {Object.entries(periods).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+      </select>
+    </div>
+    {period==="custom" && <div className="dates"><input aria-label="开始日期" type="date" value={start} max={day()} onChange={e=>{setData(undefined);setStart(e.target.value)}}/>
+      至<input aria-label="结束日期" type="date" value={end} max={day()} onChange={e=>{setData(undefined);setEnd(e.target.value)}}/></div>}
+    {(invalid||error) && <p role="alert">{invalid?"请选择有效的日期范围":error}</p>}
+    {!invalid && data && <Dashboard data={data}/>}
+    {busy && !data && <p>正在读取统计…</p>}
+  </main>
 }

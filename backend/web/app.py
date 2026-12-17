@@ -30,12 +30,12 @@ def create_app(*, enable_background: bool = True):
                 store = HeatStore(db_path=repo.db_path)
                 scheduler = HeatScheduler(store=store)
                 await scheduler.start()
-                app.state.heat_scheduler = app.state.jobs = scheduler
+                app.state.heat_scheduler = scheduler
                 curve_service.start()
                 task = asyncio.create_task(asyncio.to_thread(rebuild, startup=True))
             yield
         finally:
-            app.state.heat_scheduler = app.state.jobs = None
+            app.state.heat_scheduler = None
             if scheduler:
                 await scheduler.stop()
             if task:
@@ -43,7 +43,7 @@ def create_app(*, enable_background: bool = True):
 
     app = FastAPI(title="AniHeat", version=APP_VERSION, lifespan=lifespan, default_response_class=ApiResponse,
                   docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.heat_scheduler = app.state.jobs = None
+    app.state.heat_scheduler = None
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):

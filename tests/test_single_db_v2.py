@@ -13,7 +13,7 @@ from backend.heat import AliasResolver, HeatStore
 from backend.heat.models import BoardResult, ScoredEntry, TopVideoEvidence
 from backend.heat_index.repository import HeatIndexRepository
 from backend.lib import db
-from backend.version import DB_SCHEMA_VERSION, HEAT_ALGO
+from backend.version import HEAT_ALGO
 from backend.web.app import create_app
 from backend.web.shared import repo
 from kizashi.inference import build, service
@@ -127,11 +127,8 @@ def test_alias_board_and_web(catalog, monkeypatch):
     monkeypatch.setenv("ANIHEAT_ADMIN_TOKEN", "test-token")
     with TestClient(create_app(enable_background=False)) as web:
         web.headers["Authorization"] = "Bearer test-token"
-        health = web.get("/api/admin/health").json()
-        assert health["dbSchemaVersion"] == DB_SCHEMA_VERSION
-        assert health["stats"]["modelCount"] == 2
-        assert web.get("/api/admin/catalog?season=2026-07").json()["rows"][0]["bgmId"] == 701
-        assert web.get("/api/admin/catalog/chars?ids=701").json()["rows"][0]["charId"] == 4
+        assert web.get("/api/admin/session").json()["admin"]
+        assert web.get("/api/meta").json()["stats"]["modelCount"] == 2
         assert web.get("/api/heat/board?season=2026-07").json()["rows"][0]["coverUrl"] == "/api/cover/7?preview=1"
         assert web.get("/api/heat?anime_id=7").json()["heat"] == 321
         assert web.get("/api/search", params={"q": "星海动画"}).json()["anime"][0]["animeId"] == 7

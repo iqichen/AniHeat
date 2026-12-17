@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+  <linearGradient id="heat" gradientUnits="userSpaceOnUse" x1="74.1" y1="385.7" x2="1687.9" y2="670.3">
+    <stop stop-color="#71e7ff"/>
+    <stop offset="20%" stop-color="#63baff"/>
+    <stop offset="37%" stop-color="#b498ff"/>
+    <stop offset="51%" stop-color="#ff679b"/>
+    <stop offset="66%" stop-color="#ff6445"/>
+    <stop offset="100%" stop-color="#ffb044"/>
+  </linearGradient>
+</defs>
+<g stroke="url(#heat)" stroke-width="4" stroke-linejoin="round" fill="url(#heat)" transform="translate(128 128) scale(.447 .78) translate(-493.75 -609.75)">
+<path id="A1" d="M240.5 691L372 528.5H415.5L459.7 691H412.5L382.5 580.3L330 644.7H387.6L320.5 691Z"/>
+<path id="N" d="M465.4 691L507.5 528.5H551.4L606.5 619.7L629.6 528.5H674.4L630.9 691H595.4L535.4 592.4L510 691Z"/>
+<path id="I" d="M658.6 691L700.8 528.5H747L703.5 691Z"/>
+</g>
+</svg>

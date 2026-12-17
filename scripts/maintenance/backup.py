@@ -4,7 +4,7 @@
   python -m scripts.maintenance.backup            打包 + 清理
   python -m scripts.maintenance.backup --dry-run  只列出会做什么
 
-1. 打包：data/anime.db、data/web.db（sqlite 在线备份，保证一致）+ data/settled.json、data/tuning.json、data/ip_order_lists.json
+1. 打包：data/anime.db、data/web.db、data/traffic.db（sqlite 在线备份，保证一致）+ data/settled.json、data/tuning.json、data/ip_order_lists.json
    → data/backups/snapshots/aniheat_data_YYYYMMDD_HHMMSS.tgz，只保留最新 KEEP_SNAPSHOTS 个。
 2. 清理 data/backups/ 顶层的零散备份（*.db / *.json）：保留最新 KEEP_LOOSE 个 + 今日产生的全部，其余删除。
    子目录（snapshots/ 等）不动。
@@ -38,7 +38,7 @@ def pack(dry: bool) -> Path:
     SNAP.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         copies = []
-        for name in ("anime.db", "web.db"):
+        for name in ("anime.db", "web.db", "traffic.db"):
             if not (DATA / name).exists():
                 continue
             db_copy = Path(td) / name

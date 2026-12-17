@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-from contextlib import closing
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Query, Request
 
 from backend.heat import HeatScheduler, HeatStore
-from backend.lib import common, config, db, manual_lists, timeutil
+from backend.lib import common, config, manual_lists
 
-from ..auth import require_admin
 from ..cover_store import localize
 from ..shared import current, database, fail, published_board, record, repo, season_key
 from .anime import add_char_covers, add_covers
@@ -146,29 +144,11 @@ def trend(ipId: str = "", charId: int | None = Query(None, gt=0, lt=2**63),
     return dict(ipId=ipId or None, charId=charId, rows=items, work=work)
 
 
-def _reserve_refresh(ip_id: str):
-    # web.db 的条件写入跨请求和进程互斥，在发起网络请求前占用冷却窗口。
-    now = timeutil.ts()
-    with closing(db.web()) as con:
-        changed = con.execute("""
-            INSERT INTO heat_force_cooldown(ip_id,next_allowed) VALUES(?,?)
-            ON CONFLICT(ip_id) DO UPDATE SET next_allowed=excluded.next_allowed
-            WHERE heat_force_cooldown.next_allowed <= ?
-        """, (ip_id, now + 600, now)).rowcount
-    if not changed:
-        fail(429, "heat_cooldown", "同一 IP 每 10 分钟只能强制刷新一次")
-
-
 @router.get("")
 async def live_heat(request: Request, anime_id: int | None = None, bgm_id: str = "",
                     ip_id: str = "", force: bool = False):
     if force:
-        try:
-            require_admin(request)
-        except HTTPException as exc:
-            if exc.status_code == 503:
-                fail(403, "forbidden", "未启用管理员强制刷新")
-            raise
+        fail(403, "forbidden", "强制刷新已移至本地维护工具")
     ip_id = ip_id.strip()
     if not (ip_id or anime_id or bgm_id):
         fail(400, "invalid_target", "请指定番剧或 IP")
@@ -178,16 +158,10 @@ async def live_heat(request: Request, anime_id: int | None = None, bgm_id: str =
         fail(400, "invalid_target", "番剧编号无效")
     scheduler = request.app.state.heat_scheduler
     target = dict(anime_id=anime_id, bgm_id=int(bgm_id) if bgm_id else None, ip_id=ip_id)
-    if force:
-        by = "ip_id" if ip_id else "anime_id" if anime_id else "bgm_id"
-        resolved = heat_store().load_ip_target(target[by], by=by)
-        if not resolved:
-            fail(404, "heat_not_found", "找不到该番剧或 IP")
-        _reserve_refresh(resolved.ip_id)
     try:
         if scheduler is None:
             return await HeatScheduler(store=heat_store()).lookup_ip_heat(**target, cache_only=True)
-        return await scheduler.lookup_ip_heat(**target, force=force)
+        return await scheduler.lookup_ip_heat(**target)
     except LookupError as exc:
         fail(404, "heat_not_found", str(exc))
     except ValueError as exc:
