@@ -24,7 +24,9 @@ from sklearn.preprocessing import SplineTransformer, StandardScaler
 from threadpoolctl import threadpool_limits
 
 from . import cure, legacy_train as legacy
+from .entities import normalize_producers
 from .legacy_shape import Q_PRIOR
+from .tail import estimate_tail
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_VERSION_PREFIX = "2.4kizashi_"
@@ -127,16 +129,17 @@ def add_fundamentals(x, df, con):
 
 
 def publisher_ln_pipeline(df, is_novel):
+    producers = df.producers.map(normalize_producers)
     history = defaultdict(list)
-    for sd, members in zip(df.sd[is_novel], df.producers[is_novel]):
-        for member in set(members):
+    for sd, members in zip(df.sd[is_novel], producers[is_novel]):
+        for member in members:
             history[member].append(sd)
     for dates in history.values():
         dates.sort()
 
     # 两端均取左插入点，计入第 1095 天，排除同日开播的所有作品。
     counts = []
-    for sd, members in zip(df.sd, df.producers):
+    for sd, members in zip(df.sd, producers):
         start = sd - pd.Timedelta(days=1095)
         counts.append(max((bisect_left(history[m], sd) - bisect_left(history[m], start)
                            for m in members), default=0))
@@ -376,18 +379,18 @@ def modifiers(x):
     return np.column_stack([heat - 0.5, z1])
 
 
-def survival(theta, length, t, z):
+def survival(theta, length, t, z, tail):
     if z is None:
-        return cure.remain_share(theta, length, t)
+        return cure.remain_share(theta, length, t, tail)
     # shape_cdf 的第一维允许按行广播 logit。
-    return cure.remain_share((theta[0] + z @ theta[5:], *theta[1:5]), length, t)
+    return cure.remain_share((theta[0] + z @ theta[5:], *theta[1:5]), length, t, tail)
 
 
-def conditional_shape(theta, u, event, t, length, z):
+def conditional_shape(theta, u, event, t, length, z, tail):
     times = np.stack([np.where(event, t - 3.5, t), np.where(event, t + 3.5, t)])
 
     def loss(th):
-        lo, hi = survival(th, length, times, z)
+        lo, hi = survival(th, length, times, z, tail)
         hits = np.log(u[event]) + np.log(np.maximum((lo - hi)[event], cure.EPS))
         cens = np.log1p(-u[~event] * (1 - lo[~event]))
         prior = ((th[0] - Q_PRIOR[0]) / Q_PRIOR[1]) ** 2 + th[5:] @ th[5:]
@@ -402,20 +405,20 @@ def conditional_shape(theta, u, event, t, length, z):
     raise RuntimeError(f"条件时间曲线拟合失败 {res.message}")
 
 
-def fit_em(cfg, x, event, t, length):
+def fit_em(cfg, x, event, t, length, tail):
     conditional = cfg.get("conditional", False)
     z = modifiers(x) if conditional else None
     theta = np.r_[cure.THETA0, 0., 0.] if conditional else cure.THETA0.copy()
-    w = np.where(event, 1., np.where(t > cure.WIN, .05, .3 * survival(theta, length, t, z)))
+    w = np.where(event, 1., np.where(t > cure.WIN, .05, .3 * survival(theta, length, t, z, tail)))
     history = []
     for step in range(10):
         models = fit_models(cfg, x, w)
         u = predict(cfg, models, x)
         if conditional:
-            theta, ll = conditional_shape(theta, u, event, t, length, z)
+            theta, ll = conditional_shape(theta, u, event, t, length, z, tail)
         else:
-            theta, ll = cure.fit_shape(theta, u, event, t, length)
-        us = u * survival(theta, length, t, z)
+            theta, ll = cure.fit_shape(theta, u, event, t, length, tail)
+        us = u * survival(theta, length, t, z, tail)
         updated = np.where(event, 1., us / (1 - u + us))
         delta = float(np.mean(np.abs(updated[~event] - w[~event])))
         if not np.isfinite([ll, delta, *theta]).all():
@@ -430,25 +433,27 @@ def fit_em(cfg, x, event, t, length):
 def prepare(df, raw, tr, te, cutoff):
     if np.intersect1d(tr, te).size or (df.sd.iloc[tr] > cutoff).any():
         raise ValueError("训练折包含测试行或未来样本")
-    obs = cure.observations(df.iloc[tr], cutoff)
+    training = df.iloc[tr]
+    obs = cure.observations(training, cutoff)
     if np.unique(obs[0]).size != 2:
         raise ValueError(f"{cutoff.date()} 训练集缺少类别")
     x, state = design(df, raw, tr, te, obs[0])
-    return (x.iloc[:len(tr)], x.iloc[len(tr):], obs), state
+    tail = estimate_tail(training, cutoff)
+    return (x.iloc[:len(tr)], x.iloc[len(tr):], obs, tail), state
 
 
 def fit_fold(cfg, fold, horizon=None, importance_y=None):
     warnings.filterwarnings("ignore", category=FutureWarning)
     with threadpool_limits(limits=1):
-        train, test, obs = fold
+        train, test, obs, tail = fold
         cols = list(cfg["cols"])
         test = test[cols]
-        models, theta, _, hist = fit_em(cfg, train[cols], *obs)
+        models, theta, _, hist = fit_em(cfg, train[cols], *obs, tail)
         p = predict(cfg, models, test)
         if horizon is not None:
             z = modifiers(test) if cfg.get("conditional") else None
-            p *= 1 - survival(theta, *horizon, z)
-        info = dict(steps=len(hist), **hist[-1])
+            p *= 1 - survival(theta, *horizon, z, tail)
+        info = dict(steps=len(hist), **hist[-1], **tail._asdict())
         if importance_y is not None:
             rng = np.random.default_rng(17)
             base = legacy.metrics(importance_y, p)["auc"]
@@ -614,13 +619,13 @@ def promote(df, raw, today, args, report):
     p2 = {mal: float(p[i]) for mal, i in indices.items()}
     cols = list(cfg["cols"])
     with threadpool_limits(limits=1):
-        (x, _, obs), state = prepare(df, raw, np.arange(len(df)), np.array([], int), today)
+        (x, _, obs, tail), state = prepare(df, raw, np.arange(len(df)), np.array([], int), today)
         x = x[cols]
-        models, theta, u, history = fit_em(cfg, x, *obs)
+        models, theta, u, history = fit_em(cfg, x, *obs, tail)
     trained = str(today.date())
     theta = cure.export_theta(theta)
     shape = dict(kind="conditional", theta=theta.tolist(), u0=float(np.median(u)),
-                 trained_at=trained, n=len(df), loglik=history[-1]["loglik"])
+                 trained_at=trained, n=len(df), loglik=history[-1]["loglik"], **tail._asdict())
     m = row["oof_ever"]
     stats = dict(m, auc_all=m["auc"], brier_all=m["brier"], n_train=len(df),
                  pos=int(obs[0].sum()), n_feat=len(cols), n_oof=len(old), n_p2=len(p2))

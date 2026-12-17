@@ -10,9 +10,20 @@
 from __future__ import annotations
 
 import pickle
+from typing import NamedTuple
 
 import numpy as np
 from scipy.stats import norm
+
+
+class Tail(NamedTuple):
+    """超过完结后两年的概率质量，以及超出部分的指数均值。"""
+    late_share: float
+    late_mean_days: float
+
+
+# 仅供没有长尾字段的旧模型及无法识别尾部的训练折使用。
+LEGACY_TAIL = Tail(29 / 249, 540.0)
 
 
 def shape_cdf(theta, L, t):
@@ -29,13 +40,18 @@ def shape_cdf(theta, L, t):
 class Curve:
     """u0 是训练时 p 的中位数，用于续作概率表里没有的番。"""
 
-    def __init__(self, theta, u0, kind="fixed"):
+    def __init__(self, theta, u0, kind="fixed", *, late_share=LEGACY_TAIL.late_share,
+                 late_mean_days=LEGACY_TAIL.late_mean_days):
         self.kind = kind
         self.theta = np.asarray(theta, np.float64)
         size = {"fixed": 5, "conditional": 7}.get(kind)
         if size is None or self.theta.shape != (size,):
             raise ValueError(f"shape.pkl 参数不匹配：kind={kind}, theta.shape={self.theta.shape}")
         self.u0 = float(u0)
+        self.late_share = float(late_share)
+        self.late_mean_days = float(late_mean_days)
+        if not (0 <= self.late_share <= 1 and 0 < self.late_mean_days < np.inf):
+            raise ValueError("shape.pkl 长尾参数无效")
 
     def cdf_at(self, L, t, z=None):
         """每行一部番（L），每列一个时间点 t。"""
@@ -58,4 +74,6 @@ def load(path):
     """读取五参数固定曲线或七参数条件曲线。"""
     with open(path, "rb") as fh:
         pkg = pickle.load(fh)
-    return Curve(pkg["theta"], pkg["u0"], kind=pkg.get("kind", "fixed"))
+    return Curve(pkg["theta"], pkg["u0"], kind=pkg.get("kind", "fixed"),
+                 late_share=pkg.get("late_share", LEGACY_TAIL.late_share),
+                 late_mean_days=pkg.get("late_mean_days", LEGACY_TAIL.late_mean_days))

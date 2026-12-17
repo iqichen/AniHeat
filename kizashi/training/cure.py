@@ -29,8 +29,10 @@ from backend.db_v2.kizashi_queries import load_kizashi_training_rows, training_c
 from backend.db_v2.v2_schema import open_v2
 from ..inference import build
 from . import legacy_train as legacy
-from ..inference.shape import shape_cdf
+from .entities import normalize_producers, normalize_studios
+from ..inference.shape import LEGACY_TAIL, shape_cdf
 from .legacy_shape import Q_PRIOR
+from .tail import estimate_tail
 
 HERE = Path(__file__).resolve().parent
 ANIME_DB = "data/anime.db"
@@ -88,8 +90,8 @@ def cohort_rows(anime_db, cutoff, index_db=None):
 
 def load_data(anime_db, today, index_db=None):
     df = cohort_rows(anime_db, today, index_db)
-    df["studios"] = [tuple(sorted({s.strip() for s in v.split("、") if s.strip()}))
-                     for v in df.studio.fillna("")]
+    df["studios"] = df.studio.fillna("").map(normalize_studios)
+    df["producers"] = df.producers.map(normalize_producers)
     for src, dest in [("start_date", "sd"), ("end_date", "ed"), ("s2_announce_date", "ad")]:
         df[dest] = pd.to_datetime(df[src].astype("string").str[:10], errors="coerce")
     df = df.loc[df.ed.notna() & (df.sd <= today)].reset_index(drop=True)
@@ -166,34 +168,34 @@ def observations(df, cutoff):
     return event.to_numpy(bool), t.to_numpy(float), df.L.to_numpy(float)
 
 
-def remain_share(theta, L, t):
+def remain_share(theta, L, t, tail=LEGACY_TAIL):
     """build.remain_share 的逐行连续时间版，允许 t 为多组周区间端点。"""
     L, t = np.asarray(L, float), np.asarray(t, float)
     end = L + WIN
     fl, fe = shape_cdf(theta, L, np.stack([L, end]))
     ft = shape_cdf(theta, L, t)
     ratio = np.clip((fe - ft) / np.maximum(fe - fl, 1e-9), 0., 1.)
-    middle = build.LATE_SHARE + (1 - build.LATE_SHARE) * ratio
-    tail = build.LATE_SHARE * np.exp(-np.maximum(t - end, 0.) / build.LATE_MEAN_DAYS)
-    return np.where(t <= L, 1., np.where(t > end, tail, middle))
+    middle = tail.late_share + (1 - tail.late_share) * ratio
+    late = tail.late_share * np.exp(-np.maximum(t - end, 0.) / tail.late_mean_days)
+    return np.where(t <= L, 1., np.where(t > end, late, middle))
 
 
-def fit_shape(theta, u, event, t, L):
+def fit_shape(theta, u, event, t, L, tail):
     # 周窗完全位于完结前时模型质量为零。只对质量设下限，保留 log(u)。
     # 向量化计算归一化边界和两个周窗端点的 CDF。
     # 完全落在指数尾部的周窗直接在对数域计算，避免两次极小概率相减。
-    tail = event & (t - 3.5 >= L + WIN)
-    tail_log_mass = (np.log(build.LATE_SHARE)
-                     - (t[tail] - 3.5 - L[tail] - WIN) / build.LATE_MEAN_DAYS
-                     + np.log(-np.expm1(-7 / build.LATE_MEAN_DAYS)))
+    late = event & (t - 3.5 >= L + WIN)
+    tail_log_mass = (np.log(tail.late_share)
+                     - (t[late] - 3.5 - L[late] - WIN) / tail.late_mean_days
+                     + np.log(-np.expm1(-7 / tail.late_mean_days)))
     fixed = np.log(u[event]).sum() + tail_log_mass.sum()
-    active = ~tail
+    active = ~late
     t, L, event, u = t[active], L[active], event[active], u[active]
     n = len(t) + len(tail_log_mass)
     times = np.stack([np.where(event, t - 3.5, t), np.where(event, t + 3.5, t)])
 
     def loss(th):
-        left, right = remain_share(th, L, times)
+        left, right = remain_share(th, L, times, tail)
         hits = np.log(np.maximum((left - right)[event], EPS))
         cens = np.log1p(-u[~event] * (1 - left[~event]))
         prior = 0.5 * ((th[0] - Q_PRIOR[0]) / Q_PRIOR[1]) ** 2
@@ -241,15 +243,15 @@ def predict(name, models, x):
     return np.clip(p, EPS, 1 - EPS)
 
 
-def fit_em(name, x, event, t, L):
+def fit_em(name, x, event, t, L, tail):
     theta = THETA0.copy()
-    w = np.where(event, 1., np.where(t > WIN, 0.05, 0.3 * remain_share(theta, L, t)))
+    w = np.where(event, 1., np.where(t > WIN, 0.05, 0.3 * remain_share(theta, L, t, tail)))
     history = []
     for step in range(10):
         models = fit_models(name, x, w)
         u = predict(name, models, x)
-        theta, ll = fit_shape(theta, u, event, t, L)
-        us = u * remain_share(theta, L, t)
+        theta, ll = fit_shape(theta, u, event, t, L, tail)
+        us = u * remain_share(theta, L, t, tail)
         updated = np.where(event, 1., us / (1 - u + us))
         delta = float(np.mean(np.abs(updated[~event] - w[~event])))
         if not np.isfinite([ll, delta, *theta]).all():
@@ -274,6 +276,7 @@ def run_fold(df, raw, mature, young, te, cutoff, horizon, names=tuple(WEIGHTS)):
     if np.intersect1d(tr, te).size or (df.sd.iloc[tr] > cutoff).any():
         raise ValueError("训练折包含测试行或未来样本")
     event, t, L = observations(df.iloc[tr], cutoff)
+    tail = estimate_tail(df.iloc[tr], cutoff)
     n = len(mature)
     scores, latent, traces = {}, {}, {}
     with threadpool_limits(limits=1):
@@ -286,12 +289,12 @@ def run_fold(df, raw, mature, young, te, cutoff, horizon, names=tuple(WEIGHTS)):
         length = df.L.iloc[te].to_numpy(float)
         for name in names:
             if name in CURES:
-                models, theta, _, traces[name] = fit_em(name, x.iloc[tr], event, t, L)
+                models, theta, _, traces[name] = fit_em(name, x.iloc[tr], event, t, L, tail)
                 latent[name] = predict(name, models, x.iloc[te])
-                scores[name] = latent[name] * (1 - remain_share(theta, length, horizon))
+                scores[name] = latent[name] * (1 - remain_share(theta, length, horizon, tail))
     info = dict(cutoff=str(cutoff.date()), n_bin=n, n_cure=len(tr), n_test=len(te),
                 events=int(event.sum()), early_windows=int(np.sum(event & (t + 3.5 <= L))),
-                late_events=int(np.sum(event & (t > L + WIN))), em=traces)
+                late_events=int(np.sum(event & (t > L + WIN))), em=traces, **tail._asdict())
     return te, scores, latent, info
 
 
@@ -347,7 +350,7 @@ def evaluate(df, raw, today, args):
     report = dict(as_of=str(today.date()), anime_db=args.anime_db,
                   n=len(df), mature=len(idx), immature=len(young), seed=0, alpha=legacy.ALPHA,
                   features=list(raw) + ["studio_te", *legacy.PROD[1:]], weights=WEIGHTS,
-                  window=WIN, late_share=build.LATE_SHARE, late_mean_days=build.LATE_MEAN_DAYS,
+                  window=WIN, **estimate_tail(df, today)._asdict(),
                   protocol="OOF and time: event by start+730. Recent: event by as_of. "
                            "bin_730d always outputs its fixed 730-day score; cure outputs u*G(horizon). "
                            "Train metrics frozen at cutoff, test metrics at as_of. "
@@ -423,9 +426,10 @@ def promote(df, raw, today, args, report, latent):
     if not np.all(np.isfinite(p) & (p > 0) & (p < 1)):
         raise ValueError("最终概率表异常")
     event, t, L = observations(df, today)
+    tail = estimate_tail(df, today)
     with threadpool_limits(limits=1):
         x, state = design(df, raw, np.arange(len(df)), np.array([], int), event)
-        models, theta, u, history = fit_em(name, x, event, t, L)
+        models, theta, u, history = fit_em(name, x, event, t, L, tail)
     p2 = {}
     for i in np.r_[old, young]:
         mal = df.mal_id.iat[i]
@@ -435,7 +439,7 @@ def promote(df, raw, today, args, report, latent):
         raise ValueError("没有可写入概率表的 MAL ID")
     trained = str(today.date())
     shape = dict(kind="conditional", theta=export_theta(theta).tolist(), u0=float(np.median(u)), trained_at=trained,
-                 n=len(df), loglik=history[-1]["loglik"])
+                 n=len(df), loglik=history[-1]["loglik"], **tail._asdict())
     stats = dict(report["oof"]["results"][name])
     stats.update(n_train=len(df), pos=int(event.sum()), n_feat=len(x.columns),
                  brier_all=stats["brier"], n_oof=len(old), n_p2=len(p2))

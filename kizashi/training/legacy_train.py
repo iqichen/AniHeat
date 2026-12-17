@@ -25,6 +25,7 @@ from backend.db_v2.v2_schema import open_v2
 from ..inference import build
 from . import legacy_seq as train_seq, legacy_shape as train_shape
 from .legacy_seq import WIN
+from .entities import normalize_producers, normalize_studios
 
 HERE = Path(__file__).resolve().parent
 TIME = "2023-01-01"
@@ -37,8 +38,8 @@ ANI = ["source_releasing", "source_finished", "log_anilist_popularity", "anilist
 def load_data(anime_db, today):
     with open_v2(anime_db, readonly=True) as con:
         df = training_frame(con, today)
-    df["studios"] = [tuple(sorted({s.strip() for s in str(v).split("、") if s.strip()}))
-                     for v in df.studio.fillna("")]
+    df["studios"] = df.studio.fillna("").map(normalize_studios)
+    df["producers"] = df.producers.map(normalize_producers)
     for col in ("start_date", "end_date", "s2_announce_date"):
         df[col] = pd.to_datetime(df[col].astype("string").str[:10], errors="coerce")
     df["sd"] = df.start_date
@@ -218,11 +219,14 @@ def refit_shape(df, p2, today):
     # train_fixed 默认读当前线上模型。此处直接注入本轮概率。
     valid = df.mal_id.notna() & df.sd.notna() & df.end_date.notna() & (df.sd <= today)
     rows = train_shape.train_rows(df.loc[valid].to_dict("records"))
-    fr = train_shape.cut(build.frame(rows, today))
+    full = build.frame(rows, today)
+    tail = train_shape.estimate_tail(full, today)
+    fr = train_shape.cut(full)
     prob = np.clip(np.array([p2[int(m)] for m in fr.mal_id]), 1e-3, 0.999)
     theta, ll = train_shape.fit_fixed(fr, prob)
     shape = {"kind": "fixed", "theta": theta.tolist(), "u0": float(np.median(prob)),
-             "trained_at": train_shape.timeutil.iso(), "n": len(fr), "loglik": float(ll)}
+             "trained_at": train_shape.timeutil.iso(), "n": len(fr), "loglik": float(ll),
+             **tail._asdict()}
     return shape, fr
 
 

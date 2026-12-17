@@ -65,7 +65,8 @@ def _print_importance(df: pd.DataFrame, raw: pd.DataFrame, cols: list[str], cfg:
     idx = np.arange(len(df))
     x, _ = lab.design(df, raw, idx, np.array([], int), event)
     x = x[cols]
-    models = lab.fit_em(cfg, x, event, T, df["L"].to_numpy())[0]
+    tail = lab.estimate_tail(df, df.attrs["as_of"])
+    models = lab.fit_em(cfg, x, event, T, df["L"].to_numpy(), tail)[0]
     from sklearn.metrics import roc_auc_score
     mature = T >= 730
     xm, ym = x.iloc[mature].copy(), event[mature].astype(int)

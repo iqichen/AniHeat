@@ -3,7 +3,7 @@
 
   python -m kizashi.training.legacy_shape      # 在项目目录下跑，写 kizashi/weights/shape.pkl
 
-- 训练集：sequel_label 去掉 excluded / completed，再去掉完结 2 年后才宣布的番（长尾单独用 build.LATE_SHARE 表示）。
+- 训练集：sequel_label 去掉 excluded / completed，先估长尾，再去掉完结 2 年后才宣布的番。
 - 拟合时每部番的高度 H = p / F(完结+730 天)，p 取续作模型的概率，所以要先跑 legacy_seq。
 - 似然按周：宣布的番取宣布日 ±3.5 天的质量，没宣布的取到今日还没宣布的概率；完结 bump 权重 q 加先验 logit≈1.1(sd 0.3)。
 """
@@ -20,8 +20,9 @@ from backend.lib.db import ensure_parent
 
 from ..inference.build import ANIME_DB, MODEL_PATH, SEQ_WIN, frame, load_train_rows, load_seq
 from ..inference.shape import shape_cdf
+from .tail import estimate_tail
 
-CUTOFF_DAYS = 730
+CUTOFF_DAYS = SEQ_WIN
 Q_PRIOR = (1.1, 0.3)   # 完结 bump 权重 logit 先验（sigmoid(1.1)≈0.75），sd
 
 
@@ -58,13 +59,15 @@ def fit_fixed(df, P):
 
 
 def train_fixed(rows, today):
-    df = cut(frame(rows, today))
+    full = frame(rows, today)
+    tail = estimate_tail(full, today)
+    df = cut(full)
     seq = load_seq()
     P = np.array([seq.get(int(m), np.nan) if m == m else np.nan for m in df.mal_id])
     P = np.clip(np.where(np.isnan(P), np.nanmedian(P), P), 1e-3, 0.999)
     th, ll = fit_fixed(df, P)
     return {"kind": "fixed", "theta": [float(x) for x in th], "u0": float(np.median(P)),
-            "trained_at": timeutil.iso(), "n": len(df), "loglik": ll}
+            "trained_at": timeutil.iso(), "n": len(df), "loglik": ll, **tail._asdict()}
 
 
 def main(argv=None):

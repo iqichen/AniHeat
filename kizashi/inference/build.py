@@ -6,8 +6,8 @@
 
 只有一个模型：续作模型（kizashi/weights/<MODEL_NAME>.pkl，legacy_seq 训练），给每部番最终出续作的概率 p（不限时间，不封顶）。
 时间用固定或条件曲线（kizashi/weights/shape.pkl，见 shape.py），把 p 摊到每一天：
-  S(t) = 完结后全部宣布质量还在 t 之后的份额：完结前 = 1；完结后两年内 (1−LATE_SHARE) 按时间曲线分布，
-         两年后 LATE_SHARE 按指数长尾（均值 LATE_MEAN_DAYS 天）衰减。
+  S(t) = 完结后全部宣布质量还在 t 之后的份额：完结前 = 1；完结后两年内 (1−late_share) 按时间曲线分布，
+         两年后 late_share 按指数长尾（超期均值 late_mean_days 天）衰减。
   当前剩余 p(t) = u·S / (1 − u + u·S)。完结后 u = p，播出期间 u = sigmoid(ef + w·ea)，
   w 按 paths.airing_weight 的台阶从 0 走到完结日的 1（ef = logit(u0)，ea = logit(p) − ef），播出期有起伏是故意的展示效果，起伏收窄到 35%（见 paths.NARROW），不截顶。
   续作概率 = p；排名按 p 排（1 最高），已完结（completed）的番不排，excluded 照排。
@@ -33,10 +33,7 @@ WEIGHTS = Path(__file__).resolve().parents[1] / "weights"
 MODEL_PATH = os.path.join(WEIGHTS, "shape.pkl")   # 时间曲线参数
 SEQ_PATH = os.path.join(WEIGHTS, f"{SEQ_MODEL_NAME}.pkl")
 # 缓存格式或算法改了就换这个（它是缓存 key 的一部分）
-ENGINE_VERSION = "kizashi2.0-condcurve-r2"
-# 长尾：训练集 249 部续作中 29 部在完结 2 年后才宣布（11.6%），超出 2 年的天数指数拟合均值 540 天
-LATE_SHARE = 29 / 249
-LATE_MEAN_DAYS = 540.0
+ENGINE_VERSION = "kizashi2.0-condcurve-r3"
 SEQ_WIN = 730
 P_MIN, P_LOGIT_MAX = 0.002, 0.9999   # 只为算 logit 时防 0/1；显示的续作概率不截
 EA_MIN = 1e-3  # paths 里要除以 eta_a，不能是 0
@@ -86,9 +83,9 @@ def remain_share(curve, L, horizon, z=None):
         zi = None if z is None else z[i]
         Fl, Fe = curve.cdf_at(L[i:i + 1], [L[i], L[i] + SEQ_WIN], z=zi)[0]
         Ft = curve.cdf_at(L[i:i + 1], ts, z=zi)[0]
-        s = LATE_SHARE + (1.0 - LATE_SHARE) * np.clip((Fe - Ft) / max(Fe - Fl, 1e-9), 0.0, 1.0)
+        s = curve.late_share + (1.0 - curve.late_share) * np.clip((Fe - Ft) / max(Fe - Fl, 1e-9), 0.0, 1.0)
         late = ts > L[i] + SEQ_WIN
-        s[late] = LATE_SHARE * np.exp(-(ts[late] - L[i] - SEQ_WIN) / LATE_MEAN_DAYS)
+        s[late] = curve.late_share * np.exp(-(ts[late] - L[i] - SEQ_WIN) / curve.late_mean_days)
         s[ts <= L[i]] = 1.0
         out[i] = s
     return out
