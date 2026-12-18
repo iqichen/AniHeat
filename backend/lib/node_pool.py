@@ -23,7 +23,7 @@ bili_priority: contextvars.ContextVar[int] = contextvars.ContextVar("bili_priori
 current_proxy: contextvars.ContextVar[str] = contextvars.ContextVar("current_proxy", default="")
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-NODES_PATH = os.environ.get("FJ_BILI_NODES") or os.path.join(ROOT_DIR, "proxy", "nodes.json")
+NODES_PATH = os.environ.get("ANIHEAT_BILI_NODES") or os.path.join(ROOT_DIR, "proxy", "nodes.json")
 
 NODE_CAPACITY = 3          # 每个节点令牌桶容量
 NODE_FILL_SEC = 0.65       # 每个节点每 0.65 秒补一个令牌（和原来全局限速一样，现在是每个节点各自一份）
@@ -34,7 +34,7 @@ PROBE_INTERVAL = 120.0     # 后台巡检间隔
 REQUEST_TIMEOUT = 15.0     # 单个请求最长等多久（超时算节点故障：冷却、换节点）
 DOWN_ALERT_GAP = 1800.0    # “代理节点全挂”提醒最短间隔
 OUTAGE_PAUSE = 10.0        # 本机代理连不上（mihomo 挂了）时代理节点暂停几秒，失败不记到节点头上
-RELOAD_CHECK_SEC = 30.0    # 多久看一次 nodes.json 有没有更新（订阅定时刷新后热加载，不用重启 fjsys）
+RELOAD_CHECK_SEC = 30.0    # 多久看一次 nodes.json 有没有更新（订阅定时刷新后热加载，不用重启 AniHeat）
 DIRECT = "直连"
 EXIT_REFRESH_SEC = 600.0   # 多久重新查一次各节点的真实出口 IP（快速 F 系列出口会轮换）
 EXIT_ECHO_URL = "https://api.ipify.org"
@@ -52,7 +52,7 @@ IDENT_STAGGER_SEC = 3600.0 # 没有创建时间的旧身份：启动后这段时
 
 def _apply_config() -> None:
     """proxy/scheduler.json 覆盖上面的默认参数（只认已有的名字和数值）。"""
-    path = os.environ.get("FJ_BILI_SCHED") or os.path.join(ROOT_DIR, "proxy", "scheduler.json")
+    path = os.environ.get("ANIHEAT_BILI_SCHED") or os.path.join(ROOT_DIR, "proxy", "scheduler.json")
     try:
         with open(path, encoding="utf-8") as f:
             conf = json.load(f)
@@ -158,7 +158,7 @@ def load_nodes(path: str = NODES_PATH) -> list[Node]:
                                   str(row.get("region", "")), bucket, exit_ip))
     except (OSError, ValueError, KeyError, TypeError):
         nodes = []
-    if os.environ.get("FJ_BILI_DIRECT", "1") != "0":
+    if os.environ.get("ANIHEAT_BILI_DIRECT", "1") != "0":
         nodes.append(Node("直连", "", "本机"))
     return nodes
 

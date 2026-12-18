@@ -113,16 +113,16 @@ def _network(local_pool):
         yield
         return
     from proxy.local_pool import LocalProxyPool
-    previous = os.environ.get("FJ_BILI_DIRECT")
-    os.environ["FJ_BILI_DIRECT"] = "0"
+    previous = os.environ.get("ANIHEAT_BILI_DIRECT")
+    os.environ["ANIHEAT_BILI_DIRECT"] = "0"
     try:
         with LocalProxyPool():
             yield
     finally:
         if previous is None:
-            del os.environ["FJ_BILI_DIRECT"]
+            del os.environ["ANIHEAT_BILI_DIRECT"]
         else:
-            os.environ["FJ_BILI_DIRECT"] = previous
+            os.environ["ANIHEAT_BILI_DIRECT"] = previous
 
 
 async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", concurrency=24,

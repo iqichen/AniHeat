@@ -1,5 +1,11 @@
 # AniHeat 运维指南
 
+项目与仓库名为 `AniHeat`，热度引擎为 AniHeat Engine，续作预测模型为 Kizashi。npm 包、服务、Linux 账户和路径使用 `aniheat`。
+
+从 2.8.0 起，项目环境变量统一使用 `ANIHEAT_` 前缀。升级时同步修改服务环境和 `alert.env` 中的旧前缀，保留原值。数据库覆盖项为 `ANIHEAT_ANIME_DB`、`ANIHEAT_WEB_DB` 和 `ANIHEAT_TRAFFIC_DB`。
+
+代理订阅刷新使用 `proxy/systemd/aniheat-proxy-refresh.service` 和同名 `.timer`。安装到 `/etc/systemd/system/` 后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now aniheat-proxy-refresh.timer`，确保只有一套刷新定时器运行。
+
 在项目根目录运行。生产服务器只安装 `requirements.lock.txt` 中的运行依赖，训练和标注工具留在本地。
 
 | 命令 | 作用 |

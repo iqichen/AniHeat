@@ -14,6 +14,7 @@ from pathlib import Path
 
 import requests
 
+from backend.version import USER_AGENT
 from backend.db_v2.v2_schema import season_key
 from backend.lib import timeutil
 
@@ -173,7 +174,7 @@ class CharacterScreener:
         if not missing:
             return
         import httpx
-        headers = {"User-Agent": "aniheat/2.2 (https://github.com/aniheat)", "Accept": "application/json"}
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         client = httpx.Client(headers=headers, timeout=12)
         def fetch(k):
             url = f"{BGM_API}/subjects/{k}/characters" if kind == "subjects" else f"{BGM_API}/characters/{k}"

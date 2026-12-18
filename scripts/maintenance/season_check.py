@@ -13,6 +13,7 @@ import os
 import sys
 import urllib.request
 
+from backend.version import USER_AGENT
 from backend.db_v2.v2_schema import open_v2
 from backend.lib.db import ANIME_DB
 from backend.db_v2.v2_schema import season_key
@@ -27,7 +28,7 @@ BGM_API = "https://api.bgm.tv/v0/subjects/{}/characters"
 
 
 def _bgm_mains(bgm_id: int) -> list[dict]:
-    req = urllib.request.Request(BGM_API.format(bgm_id), headers={"User-Agent": "fjsys-maint/1.0"})
+    req = urllib.request.Request(BGM_API.format(bgm_id), headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             return [c for c in json.load(r) if c.get("relation") == "主角"]

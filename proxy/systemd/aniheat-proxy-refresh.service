@@ -1,4 +1,4 @@
-# 订阅刷新（由 fj-proxy-refresh.timer 触发）。见 README.md
+# 订阅刷新（由 aniheat-proxy-refresh.timer 触发）。见 OPERATIONS.md
 [Unit]
 Description=AniHeat 代理订阅刷新（拉订阅 → 另一套 mihomo 起新配置 → 巡检 → 换节点表 → 停旧的）
 

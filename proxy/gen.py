@@ -1,7 +1,7 @@
 """订阅 → mihomo 配置 + 节点表；订阅刷新用蓝绿两套 mihomo 无缝切换。
 
   python proxy/gen.py --refresh  # 定时任务：拉订阅 → 在“另一套”mihomo 上起新配置 → 健康检查 + 巡检
-                                 #  → 原子换 nodes.json（fjsys 30 秒内热加载）→ 等在途请求走完 → 停旧的一套
+                                 #  → 原子换 nodes.json（AniHeat 30 秒内热加载）→ 等在途请求走完 → 停旧的一套
   python proxy/gen.py --probe    # 只巡检当前这套：每个节点一个 B站轻请求，记出口 IP，不通的 enabled=false
   python proxy/gen.py --status   # 看当前是哪套、多少节点
 
@@ -32,7 +32,7 @@ SUB_YAML = os.path.join(HERE, "sub.yaml")
 NODES_JSON = os.path.join(HERE, "nodes.json")
 MIHOMO = os.environ.get("MIHOMO_BIN", "/usr/local/bin/mihomo")
 COLORS = {"blue": (8000, "127.0.0.1:9101"), "green": (8500, "127.0.0.1:9102")}
-DRAIN_SEC = 90          # 换表后旧那套再留多久：fjsys 30 秒内换表 + 在途请求最长 15 秒，留足余量
+DRAIN_SEC = 90          # 换表后旧那套再留多久：AniHeat 30 秒内换表 + 在途请求最长 15 秒，留足余量
 SKIP = re.compile(r"剩余流量|套餐到期|跑不起来|官网|过期|过滤掉")
 REGIONS = [("香港", "HK"), ("台湾", "TW"), ("日本", "JP"), ("韩国", "KR"), ("新加坡", "SG"), ("越南", "VN"),
            ("泰国", "TH"), ("菲律宾", "PH"), ("美国", "US"), ("英国", "UK")]
@@ -63,7 +63,7 @@ def _read_nodes() -> dict:
 
 
 def _write_nodes(color: str, nodes: list[dict]) -> None:
-    """原子替换：fjsys 节点池按修改时间热加载，不会读到半个文件。"""
+    """原子替换：AniHeat 节点池按修改时间热加载，不会读到半个文件。"""
     with open(NODES_JSON + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"color": color, "updated": time.strftime("%Y-%m-%dT%H:%M:%S"), "nodes": nodes},
                   f, ensure_ascii=False, indent=1)
@@ -230,7 +230,7 @@ def refresh() -> None:
         _systemctl("stop", f"mihomo@{new}")
         raise
     _systemctl("enable", f"mihomo@{new}")
-    _write_nodes(new, nodes)          # fjsys 30 秒内换到新端口
+    _write_nodes(new, nodes)          # AniHeat 30 秒内换到新端口
     print(f"已切到 {new}：{_summary(nodes)}", flush=True)
     if cur in COLORS:
         time.sleep(DRAIN_SEC)          # 旧端口上的在途请求走完

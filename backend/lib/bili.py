@@ -151,7 +151,7 @@ def _write_ident(name: str, entry: dict) -> None:
     os.makedirs(os.path.dirname(IDENT_PATH), exist_ok=True)
     with _ident_write_lock, open(IDENT_PATH + ".lock", "a") as lk:
         if fcntl is not None:
-            fcntl.flock(lk, fcntl.LOCK_EX)   # 跨进程也串行（维护脚本和 fjsys 同时写）
+            fcntl.flock(lk, fcntl.LOCK_EX)   # 跨进程也串行（维护脚本和 AniHeat 同时写）
         _load_idents()
         _idents[name] = entry
         tmp = IDENT_PATH + ".tmp"

@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from backend.version import USER_AGENT
 from backend.lib import db, timeutil
 
 
@@ -185,7 +186,7 @@ class ProxyHttpPool:
 
     def _fetch(self, url, payload, validate):
         body = None if payload is None else json.dumps(payload).encode()
-        headers = {"User-Agent": "AniHeat/2.0", "Accept": "application/json"}
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         if body is not None:
             headers["Content-Type"] = "application/json"
         for attempt in range(self.retries + 1):

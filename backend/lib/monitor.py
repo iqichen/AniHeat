@@ -89,7 +89,7 @@ def _alert_settings() -> dict[str, str]:
         pass
     except Exception as err:
         print(f"[监控] alert.env 读不出来: {err}", flush=True)
-    for key in ("FJ_ALERT_URL", "FJ_ALERT_KEY", "FJ_ALERT_HEADER", "FJ_ALERT_HEADER_FORMAT", "FJ_ALERT_HOST"):
+    for key in ("ANIHEAT_ALERT_URL", "ANIHEAT_ALERT_KEY", "ANIHEAT_ALERT_HEADER", "ANIHEAT_ALERT_HEADER_FORMAT", "ANIHEAT_ALERT_HOST"):
         if os.environ.get(key):
             values[key] = os.environ[key]
     return values
@@ -98,7 +98,7 @@ def _alert_settings() -> dict[str, str]:
 def alert(kind: str, summary: str) -> None:
     """发提醒。同一种 ALERT_DEDUPE_SEC 内只发一次；没配地址就只记日志。后台线程发，不卡请求。"""
     settings = _alert_settings()
-    url = settings.get("FJ_ALERT_URL", "")
+    url = settings.get("ANIHEAT_ALERT_URL", "")
     if not url:
         return
     with _alert_mu:
@@ -110,7 +110,7 @@ def alert(kind: str, summary: str) -> None:
         "kind": kind,
         "summary": summary,
         "time": now_text(),
-        "host": settings.get("FJ_ALERT_HOST") or "aniheat",
+        "host": settings.get("ANIHEAT_ALERT_HOST") or "aniheat",
         "recent": list(_recent)[-5:],
     }
     threading.Thread(target=_send_alert, args=(url, settings, payload), name="alert", daemon=True).start()
@@ -119,10 +119,10 @@ def alert(kind: str, summary: str) -> None:
 def _send_alert(url: str, settings: dict[str, str], payload: dict) -> None:
     try:
         headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "aniheat-monitor"}
-        key = settings.get("FJ_ALERT_KEY", "")
+        key = settings.get("ANIHEAT_ALERT_KEY", "")
         if key:
-            header = settings.get("FJ_ALERT_HEADER") or "Authorization"
-            fmt = settings.get("FJ_ALERT_HEADER_FORMAT") or "Bearer {key}"
+            header = settings.get("ANIHEAT_ALERT_HEADER") or "Authorization"
+            fmt = settings.get("ANIHEAT_ALERT_HEADER_FORMAT") or "Bearer {key}"
             headers[header] = fmt.replace("{key}", key)
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")

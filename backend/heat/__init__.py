@@ -1,3 +1,4 @@
+"""AniHeat Engine · 番剧与角色热度计算。"""
 from __future__ import annotations
 
 from .client import BiliSearchClient

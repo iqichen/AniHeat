@@ -28,8 +28,8 @@ from kizashi.version import MODEL_NAME
 from .build import ANIME_DB, SEQ_PATH, ENGINE_VERSION, MODEL_PATH
 from .build import rows_digest
 
-FJSYS_DIR = Path(__file__).resolve().parents[2]
-CACHE_DIR = os.path.join(FJSYS_DIR, "cache", "curve")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CACHE_DIR = os.path.join(PROJECT_ROOT, "cache", "curve")
 CHECK_SEC = 60   # 每分钟看一次修改时间和大小。库指纹、模型或北京时间的日期变了才重算
 RETRY_SEC = 300          # 算失败后多久再试（文件变了会立刻再试）
 BUILD_TIMEOUT_SEC = 600
@@ -256,7 +256,7 @@ class CurveService:
         cmd = [sys.executable, "-m", "kizashi.inference.build", "--today", today.isoformat(),
                "--model", self.model_path, "--out", path, "--key", key]
         try:
-            proc = subprocess.run(cmd, cwd=FJSYS_DIR, capture_output=True, text=True,
+            proc = subprocess.run(cmd, cwd=PROJECT_ROOT, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=BUILD_TIMEOUT_SEC)
             out = (proc.stdout + proc.stderr).strip()
             if proc.returncode != 0 or not os.path.isfile(path):

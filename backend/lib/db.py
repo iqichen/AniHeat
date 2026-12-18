@@ -1,9 +1,9 @@
-"""公共路径（项目根、data、cache、库文件）和 SQLite 连接。FJ_ANIME_DB：测试用库副本。
+"""公共路径（项目根、data、cache、库文件）和 SQLite 连接。ANIHEAT_ANIME_DB：测试用库副本。
 """
 from __future__ import annotations
 
 
-# ===== app_paths：公共路径。FJ_ANIME_DB：测试用库副本，设了以后网站、跑榜、热度写回、续作曲线都读写这一份。
+# ===== app_paths：公共路径。ANIHEAT_ANIME_DB：测试用库副本，设了以后网站、跑榜、热度写回、续作曲线都读写这一份。
 import os
 
 from backend.db_v2.v2_schema import open_v2
@@ -13,10 +13,10 @@ APP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file
 DATA_DIR = os.path.join(APP_DIR, "data")
 CACHE_DIR = os.path.join(APP_DIR, "cache")
 LOG_DIR = os.path.join(CACHE_DIR, "logs")
-WEB_DB = os.environ.get("FJ_WEB_DB") or os.path.join(DATA_DIR, "web.db")  # 网站运行数据：事件、访问统计、日表
+WEB_DB = os.environ.get("ANIHEAT_WEB_DB") or os.path.join(DATA_DIR, "web.db")  # 网站运行数据：事件、访问统计、日表
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
-ANIME_DB = os.environ.get("FJ_ANIME_DB") or os.path.join(DATA_DIR, "anime.db")
-SETTLED_JSON = os.environ.get("FJ_SETTLED_JSON") or os.path.join(DATA_DIR, "settled.json")  # 不常改：热度口径
+ANIME_DB = os.environ.get("ANIHEAT_ANIME_DB") or os.path.join(DATA_DIR, "anime.db")
+SETTLED_JSON = os.environ.get("ANIHEAT_SETTLED_JSON") or os.path.join(DATA_DIR, "settled.json")  # 不常改：热度口径
 
 
 def ensure_parent(path) -> str:
@@ -26,7 +26,7 @@ def ensure_parent(path) -> str:
     return path
 
 
-TUNING_JSON = os.environ.get("FJ_TUNING_JSON") or os.path.join(DATA_DIR, "tuning.json")  # 常改：屏蔽词与下架标记
+TUNING_JSON = os.environ.get("ANIHEAT_TUNING_JSON") or os.path.join(DATA_DIR, "tuning.json")  # 常改：屏蔽词与下架标记
 
 
 # ===== db：anime.db 连接的唯一入口：只读用 read_only()。都是上下文管理器，用完自动关。
@@ -63,7 +63,7 @@ def query(sql: str, args: tuple = (), path: str = ANIME_DB, rows: bool = True) -
 
 
 # 独立的匿名流量库，部署时保留。
-TRAFFIC_DB = os.environ.get("FJ_TRAFFIC_DB") or os.path.join(DATA_DIR, "traffic.db")
+TRAFFIC_DB = os.environ.get("ANIHEAT_TRAFFIC_DB") or os.path.join(DATA_DIR, "traffic.db")
 TRAFFIC_SCHEMA = """
 CREATE TABLE IF NOT EXISTS page_view (
   id INTEGER PRIMARY KEY,

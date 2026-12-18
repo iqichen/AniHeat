@@ -4,6 +4,7 @@ import asyncio
 
 import aiohttp
 
+from backend.version import USER_AGENT
 from backend.lib import node_pool
 
 from .models import SearchOutcome, SearchResult
@@ -127,7 +128,7 @@ class BiliSearchClient:
         if self._closed:
             raise RuntimeError("搜索客户端已关闭")
         timeout = aiohttp.ClientTimeout(total=node_pool.REQUEST_TIMEOUT)
-        headers = {"User-Agent": "Aniheat/2.0", "Referer": "https://www.bilibili.com/"}
+        headers = {"User-Agent": USER_AGENT, "Referer": "https://www.bilibili.com/"}
         async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
             async with session.get(url, params=params, proxy=self.proxy) as response:
                 response.raise_for_status()
