@@ -48,7 +48,7 @@ function Trend({ rows, season }: { rows: Point[]; season?: string }) {
   const row = rows[active]
   const ranking = metric === "rank"
   const reading = ranking ? `第 ${row.rank} 名` : `热度 ${formatHeatScore(row.score)}`
-  const values = rows.map(r => ranking ? r.rank : Math.round(r.score * 1000))
+  const values = rows.map(r => ranking ? r.rank : Math.round(r.score))
   const ticks = trendAxis(values, ranking)
   const labels = ticks.map(t => ranking ? "#" + t : formatHeat(t))
   const leftEdge = Math.max(...labels.map(label => label.length)) * 7 + 18

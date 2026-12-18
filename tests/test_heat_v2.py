@@ -6,7 +6,7 @@ import json
 import math
 from dataclasses import replace
 from datetime import date, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -89,13 +89,30 @@ def test_single_video_never_zeros_and_l2_splitting_invariance():
     by_id = {e.anime_id: e for e in entries}
 
     # Single video must be strictly positive (fixes V1 25% cap bug)
-    assert by_id[1].score == pytest.approx(1000.0, rel=1e-3)
+    assert by_id[1].score == pytest.approx(1_000_000.0, rel=1e-3)
     # Same UP splitting 1x1M into 10x100k gives EXACTLY the same score!
     assert by_id[2].score == pytest.approx(by_id[1].score, rel=1e-3)
     # 10 distinct UPs with 100k each beat 1 UP with 1M by sqrt(10)
-    assert by_id[3].score == pytest.approx(1000.0 * math.sqrt(10), rel=1e-3)
+    assert by_id[3].score == pytest.approx(1_000_000.0 * math.sqrt(10), rel=1e-3)
     # Exact video contribution back-projection sums to 100%
     assert sum(tv.contribution for tv in by_id[1].top_videos) == pytest.approx(by_id[1].score, rel=1e-6)
+
+
+def test_ip_heat_keeps_original_snapshot_units(monkeypatch):
+    now = 1_783_500_000
+    monkeypatch.setattr(timeutil, "ts", lambda: now)
+    target = _target(1, "Test")
+    store = Mock()
+    store.load_ip_target.return_value = target
+    store.ip_dates.return_value = [target.start_date]
+    store.denied_terms.return_value = []
+    client = AsyncMock()
+    video = dict(bvid="pv", title="Test", play=120, pubdate=now, duration="1:00", mid=1)
+    client.search_videos.return_value = SearchResult(SearchOutcome.VIDEOS, [video])
+
+    result = asyncio.run(HeatEngine(store=store, client=client).compute_ip_heat(target.ip_id))
+    assert result["heat"] == result["bili_heat"] == 11
+    store.append_ip_heat.assert_called_once_with(target.ip_id, 11, quality="measured")
 
 
 def test_cauchy_time_kernel_and_noise_filters():
@@ -113,7 +130,7 @@ def test_cauchy_time_kernel_and_noise_filters():
     # 9-day 1M retains 1/(1+(9/7)^2) = 37.7% -> ~377 > 1-day 100k (~310)
     assert by_id[1].score > by_id[2].score
 
-    assert by_id[1].score == pytest.approx(1000 / (1 + (9 / 7) ** 2))
+    assert by_id[1].score == pytest.approx(1_000_000 / (1 + (9 / 7) ** 2))
     spam = replace(v_9d, title="达尔文事变神回", tags=("咒术回战",))
     assert not compute_video_relevance(spam, t_a, {"达尔文事变"})
     assert compute_video_relevance(replace(spam, title="精彩剪辑"), t_a, {"达尔文事变"})
@@ -128,7 +145,7 @@ def test_duration_gate_full_credit_quality_and_projection():
     baseline = {"p0": 0, "rates": {"like": .05}}
     entries, _ = score_season_pool([target], {1: videos}, half_days=7, eval_ts=now, baseline=baseline)
     entry, = entries
-    expected = 100 * (math.sqrt(2) + 3) / 4 * math.sqrt(3)
+    expected = 100_000 * (math.sqrt(2) + 3) / 4 * math.sqrt(3)
     assert entry.score == pytest.approx(expected)
     assert {v.bvid for v in entry.top_videos} == {"1", "2", "4"}
     assert all(v.contribution == pytest.approx(expected / 3) for v in entry.top_videos)

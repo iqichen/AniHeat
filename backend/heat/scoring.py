@@ -15,6 +15,7 @@ from backend.version import HEAT_ALGO
 from .models import AnimeTarget, ScoredEntry, TopVideoEvidence, VideoRecord
 
 ALGORITHM_VERSION = HEAT_ALGO
+HEAT_SCALE = 1000.0
 WEEKLY_HALF_DAYS = 7.0
 SEASONAL_HALF_DAYS = 90.0
 _METRICS = ("like", "favorites", "danmaku", "reply")
@@ -147,7 +148,7 @@ def score_videos(videos: Sequence[VideoRecord], baseline: dict, *, half_days: fl
             for key, r in metrics
         )
         age = max(eval_ts - v.pubdate, 0) / 86400
-        score = sqrt(v.play) * quality / (1 + (age / half_days) ** 2)
+        score = sqrt(v.play) * quality / (1 + (age / half_days) ** 2) * HEAT_SCALE
         squares[v.mid] += score ** 2
         items.append((v, score ** 2))
     ups = {mid: sqrt(x) for mid, x in squares.items()}

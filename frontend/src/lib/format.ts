@@ -7,7 +7,7 @@ const integer = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 })
 
 export const formatNumber = (n: Value) => valid(n) ? decimal.format(n) : "—"
 export const formatHeat = (n: Value) => valid(n) ? compact.format(n) : "—"
-export const formatHeatScore = (n: Value) => valid(n) ? integer.format(Math.round(n * 1000)) : "—"
+export const formatHeatScore = (n: Value) => valid(n) ? integer.format(Math.round(n)) : "—"
 export const formatPercent = (n: Value) => valid(n) ? (100 * n).toFixed(1) + "%" : "—"
 const seasons: Record<string, string> = { "01": "1月", "04": "4月", "07": "7月", "10": "10月" }
 export function formatSeason(key: string) {

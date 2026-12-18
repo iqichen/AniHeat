@@ -228,7 +228,7 @@ def test_group_full_credit_l2_evidence_and_publish(roster):
     assert [e.char_id for e in males] == [11, 13]
     assert [e.char_id for e in females] == [12, 14]
     for e in males + females:
-        assert e.score == pytest.approx(100 * math.sqrt(2))
+        assert e.score == pytest.approx(100_000 * math.sqrt(2))
         assert e.up_count == 1 and e.video_count == 2
         assert sum(v.contribution for v in e.top_videos) == pytest.approx(e.score)
         assert e.top_videos[0].contrib_pct == pytest.approx(.5)

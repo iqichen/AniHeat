@@ -19,7 +19,7 @@ from .character import CharacterHeatEngine
 from .client import BiliSearchClient
 from .models import AnimeTarget, BoardResult, SearchOutcome, SearchResult, VideoRecord
 from .scoring import (
-    ALGORITHM_VERSION, SEASONAL_HALF_DAYS, WEEKLY_HALF_DAYS,
+    ALGORITHM_VERSION, HEAT_SCALE, SEASONAL_HALF_DAYS, WEEKLY_HALF_DAYS,
     compute_video_relevance, normalize, score_season_pool, valid_duration, video_tags,
 )
 from .store import HeatStore
@@ -259,7 +259,8 @@ class HeatEngine:
         entries, _, stats, _, _ = await self._collect(
             [target], {target.anime_id: (begin, now)}, SEASONAL_HALF_DAYS, now, 1, False, strict=True)
         entry = entries[0]
-        heat = round(entry.score)
+        # Keep bili_heat in the original units used by historical snapshots and Kizashi.
+        heat = round(entry.score / HEAT_SCALE)
         quality = "measured" if entry.video_count else "confirmed_empty"
         if save:
             self.store.append_ip_heat(target.ip_id, heat, quality=quality)
