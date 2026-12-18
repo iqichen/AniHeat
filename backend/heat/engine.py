@@ -121,8 +121,9 @@ class HeatEngine:
                 if t.anime_id not in winners or plays > best:
                     winners[t.anime_id] = term, result
                     best = plays
-            # Give every weekly target one recent page before the deep-search cutoff.
-            if weekly and t.search_terms:
+
+        async def fetch_recent(t: AnimeTarget):
+            if t.search_terms:
                 primary = t.search_terms[0]
                 recent, _ = await page(t, primary, "pubdate", 1)
                 if recent.outcome == SearchOutcome.VIDEOS and t.anime_id not in winners:
@@ -165,12 +166,15 @@ class HeatEngine:
         if targets and not any(t.search_terms for t in targets):
             raise ValueError("没有可用搜索词")
         await stage("screen", targets, screen)
-        if targets and not winners:
-            reject_incomplete("BILI_NO_VALID_PAGE 无有效首屏")
+        # Only click results should determine which targets get deep searches.
         rough, _ = score()
         selected = {e.anime_id for e in rough[:max(0, deep_count)]}
         deep = [t for t in targets if t.anime_id in selected]
         await stage("deep", deep, deepen)
+        if weekly:
+            await stage("pubdate", targets, fetch_recent)
+        if targets and not winners:
+            reject_incomplete("BILI_NO_VALID_PAGE 无有效首屏")
         entries, baseline = score()
         if strict and not any(e.video_count for e in entries) and any(
                 outcomes[k.value] for k in (SearchOutcome.ERROR, SearchOutcome.PACKET, SearchOutcome.BANNED)):

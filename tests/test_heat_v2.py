@@ -111,24 +111,30 @@ def test_unknown_uploaders_use_independent_video_groups():
 
 
 @pytest.mark.parametrize("weekly,depth", [(True, 0), (True, 1), (False, 0)])
-def test_recent_page_before_deep_selection(weekly, depth):
-    target = _target(1, "Test", terms=("Test", "Alias"))
+def test_recent_pages_affect_final_ranking_only(weekly, depth):
+    targets = [_target(1, "Kurumi"), _target(2, "Test", ip_id="ip:2", terms=("Test", "Alias"))]
     client = AsyncMock()
-    fresh = dict(bvid="new", title="Test", play=100, pubdate=99, duration="1:00")
+    hot = dict(bvid="hot", title="Kurumi", play=1000, pubdate=99, duration="1:00", mid=1)
+    fresh = dict(hot, bvid="new", title="Test", play=1_000_000, mid=2)
 
     async def search(term, *, order, **kwargs):
-        if order == "pubdate":
+        if order == "click" and term == "Kurumi":
+            return SearchResult(SearchOutcome.VIDEOS, [hot])
+        if order == "pubdate" and term == "Test":
             return SearchResult(SearchOutcome.VIDEOS, [fresh])
         return SearchResult(SearchOutcome.EMPTY, [])
 
     client.search_videos.side_effect = search
     engine = HeatEngine(store=Mock(), client=client)
-    entries, *_ = asyncio.run(engine._collect([target], {1: (0, 100)}, 7, 100, depth, weekly))
+    entries, *_ = asyncio.run(engine._collect(targets, {1: (0, 100), 2: (0, 100)}, 7, 100, depth, weekly))
     calls = client.search_videos.await_args_list
-    assert [c.args[0] for c in calls if c.kwargs["order"] == "click"] == ["Test", "Alias"]
-    recent = [(c.args[0], c.kwargs["page"]) for c in calls if c.kwargs["order"] == "pubdate"]
-    assert recent == ([("Test", 1)] if weekly else [])
-    assert entries[0].video_count == int(weekly)
+    assert sorted(c.args[0] for c in calls if c.kwargs["order"] == "click") == ["Alias", "Kurumi", "Test"]
+    # Short click pages skip pagination, so totalrank identifies the deep selection.
+    assert [c.args[0] for c in calls if c.kwargs["order"] == "totalrank"] == ["Kurumi"] * depth
+    recent = sorted((c.args[0], c.kwargs["page"]) for c in calls if c.kwargs["order"] == "pubdate")
+    assert recent == ([("Kurumi", 1), ("Test", 1)] if weekly else [])
+    assert entries[0].anime_id == (2 if weekly else 1)
+    assert {e.anime_id: e.video_count for e in entries} == {1: 1, 2: int(weekly)}
 
 
 def test_ip_heat_keeps_original_snapshot_units(monkeypatch):
