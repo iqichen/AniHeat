@@ -59,10 +59,10 @@
   scroll-snap-align: start; text-align: left; gap: 2px;
 }
 .portrait-strip .cover {
-  width: 100%; aspect-ratio: 4 / 5; border-radius: var(--radius-control);
+  width: 100%; aspect-ratio: 2 / 3; border-radius: var(--radius-control);
   margin-bottom: 6px; box-shadow: 0 6px 14px #0003;
 }
-.portrait-strip .cover img { object-position: center 25% }
+.portrait-strip .cover img { object-position: center }
 .portrait-strip strong, .peer-row strong, .profile-more summary small {
   white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
 }
