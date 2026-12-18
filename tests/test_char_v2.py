@@ -189,8 +189,8 @@ def test_ongoing_dates_and_first_appearance(database):
 
 
 @pytest.mark.parametrize("cid,name,gender,coeff", [
-    (11613, "尼古喵喵", "F", 0.25),
-    (21, "范马刃牙", "M", 0.20),
+    (11613, "尼古喵喵", "F", 0.60),
+    (21, "范马刃牙", "M", 0.50),
 ])
 def test_self_titled_scores_and_search(database, cid, name, gender, coeff):
     engine = CharacterHeatEngine(database)
