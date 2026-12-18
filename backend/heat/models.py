@@ -36,6 +36,8 @@ class AnimeTarget:
     movie_signals: tuple[str, ...] = ()
     ban_status: str = "none"
     is_sensitive: bool = False
+    ip_aliases: tuple[str, ...] = ()
+    sibling_movie_subtitles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,15 +1,18 @@
 """角色引擎仅使用临时 V2 和离线 API 响应。"""
+import asyncio
 import json
 import math
 from contextlib import contextmanager
-from unittest.mock import Mock, patch
+from dataclasses import replace
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.heat.char_screen import CharacterScreener
 from backend.heat.character import CharacterHeatEngine
-from backend.heat.models import VideoRecord
+from backend.heat.engine import HeatEngine
+from backend.heat.models import SearchOutcome, SearchResult, VideoRecord
 from backend.heat.scoring import derive_search_terms
 from backend.heat.store import HeatStore
 
@@ -221,14 +224,51 @@ def test_short_core_falls_back_to_full_title():
     assert derive_search_terms("星旅 第二季：归来", "星旅", (), (), False) == ("星旅 第二季：归来",)
 
 
-def test_group_full_credit_l2_evidence_and_publish(roster):
+@pytest.mark.parametrize("root", [2, 4])
+def test_cross_gender_budget_uses_raw_heat_and_caps_weight(roster, root):
+    pool = [_video("shared", "星之旅 第二季 男主角 女主角"),
+            replace(_video("solo", "男主角", mid=2), play=10_000 * (root**2 - 1)**2)]
+    males, females = CharacterHeatEngine(roster).score_season(
+        SEASON, pool, eval_ts=NOW, baseline={"p0": 0}, drop_zero=True)
+    strong, dependent = males[0], females[0]
+    high = min(1.0, 2**0.4 * root / (root + 1))
+    low = 2**0.4 / (root + 1)
+    assert high > low and high + low > 1
+    solo, shared = strong.top_videos
+    assert solo.bvid == "solo" and solo.contribution == 100_000 * (root**2 - 1)
+    assert shared.contribution == pytest.approx(100_000 * high)
+    assert strong.score == pytest.approx(solo.contribution + 100_000 * high)
+    assert shared.contrib_pct == pytest.approx(shared.contribution / strong.score)
+    assert dependent.score == pytest.approx(100_000 * low)
+    assert dependent.top_videos[0].contrib_pct == pytest.approx(1)
+
+
+def test_same_video_different_anime_keeps_full_credit(roster):
+    with open_v2(roster) as con:
+        con.execute("INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES(16,'b','常青角色','F')")
+        con.execute("INSERT INTO appearance(anime_id,char_id) VALUES(4,16)")
+    males, females = CharacterHeatEngine(roster).score_season(
+        SEASON, [_video("shared", "男主角 常青角色")], eval_ts=NOW, drop_zero=True)
+    assert [(e.anime_id, e.score) for e in males + females] == [(2, 100_000), (4, 100_000)]
+
+
+def test_frozen_character_top_five_promotes_sixth(roster):
+    pool = [_video(str(i), "星之旅 第二季 男主角 女主角", mid=i) for i in range(6)]
+    males, females = CharacterHeatEngine(roster).score_season(SEASON, pool, eval_ts=NOW, drop_zero=True)
+    for entry in males + females:
+        assert [v.bvid for v in entry.top_videos] == ["5", "0", "1"]
+        assert entry.score == pytest.approx(100_000 * (1 + 5 * 2**0.4 / 2))
+        assert entry.top_videos[0].contrib_pct == pytest.approx(100_000 / entry.score)
+
+
+def test_group_soft_budget_l2_evidence_and_publish(roster):
     store = HeatStore(roster)
     pool = [_video(k, "星之旅 第二季 男主角 女主角 小雪", ("D",)) for k in ("a", "b")]
     males, females = CharacterHeatEngine(roster).score_season(SEASON, pool, eval_ts=NOW)
     assert [e.char_id for e in males] == [11, 13]
     assert [e.char_id for e in females] == [12, 14]
     for e in males + females:
-        assert e.score == pytest.approx(100_000 * math.sqrt(2))
+        assert e.score == pytest.approx(100_000 * math.sqrt(2) * 4**0.4 / 4)
         assert e.up_count == 1 and e.video_count == 2
         assert sum(v.contribution for v in e.top_videos) == pytest.approx(e.score)
         assert e.top_videos[0].contrib_pct == pytest.approx(.5)
@@ -333,6 +373,18 @@ def test_balanced_search_plan_and_prior(database, weekly, limit, extra):
         second = ("totalrank", 1) if weekly else ("click", 2)
         for cid in range(offset + 1, offset + extra + 1):
             assert (f"角色{cid:02}", *second) in plan
+
+
+def test_character_supplement_sends_each_query_once_in_order(database):
+    client = AsyncMock()
+    client.search_videos.return_value = SearchResult(SearchOutcome.EMPTY, [])
+    engine = HeatEngine(db_path=database, client=client)
+    queries = [("山田", "click", 1), ("山田", "totalrank", 1), ("山田", "click", 2), ("蕾姆", "click", 1)]
+    plan = [*queries[:2], *queries, queries[-1]]
+    outcomes = asyncio.run(engine._supplement(plan, {}, 0, NOW))
+    assert [(c.args[0], c.kwargs["order"], c.kwargs["page"])
+            for c in client.search_videos.await_args_list] == queries
+    assert outcomes == {"empty": len(queries)}
 
 
 def test_char_name_substring_of_anime_title(database):

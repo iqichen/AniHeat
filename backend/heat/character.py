@@ -11,7 +11,7 @@ from backend.lib import timeutil
 
 from .models import AnimeTarget, ScoredEntry, VideoRecord
 from .schema import read_only
-from .scoring import SEASONAL_HALF_DAYS, compute_dynamic_baseline, normalize, score_videos
+from .scoring import SEASONAL_HALF_DAYS, SharedTopFive, compute_dynamic_baseline, normalize, raw_contributions
 from .store import HeatStore
 
 
@@ -223,18 +223,26 @@ class CharacterRoster:
                 videos[cid].append(v)
 
         boards = {"M": [], "F": []}
+        by_anime = defaultdict(list)
         for cid, r in people.items():
             if r["gender"] not in boards:
                 continue
-            score, count, ups, top = score_videos(videos[cid], baseline, half_days=half_days,
-                                                 eval_ts=eval_ts, top_k_videos=top_k_videos)
-            if drop_zero and score <= 0:
+            raw = raw_contributions(
+                videos[cid], baseline, half_days=half_days, eval_ts=eval_ts)
+            if drop_zero and raw.total <= 0:
                 continue
             aid = r["anime_id"]
             leaders = owners[cid].most_common(2)
             if leaders and (len(leaders) == 1 or leaders[0][1] > leaders[1][1]):
                 aid = leaders[0][0]
-            boards[r["gender"]].append(ScoredEntry(
-                aid, r["bgm_char_id"], targets[aid].ip_id, r["name_cn"], score, 0, 0.,
-                count, ups, top_videos=top, char_id=cid))
+            by_anime[aid].append((cid, raw))
+
+        for aid, cast in by_anime.items():
+            budget = SharedTopFive(cast)
+            for cid, raw in cast:
+                r = people[cid]
+                score, top = budget.finalize(raw, top_k_videos)
+                boards[r["gender"]].append(ScoredEntry(
+                    aid, r["bgm_char_id"], targets[aid].ip_id, r["name_cn"], score, 0, 0.,
+                    raw.video_count, raw.up_count, top_videos=top, char_id=cid))
         return _rank(boards["M"]), _rank(boards["F"])

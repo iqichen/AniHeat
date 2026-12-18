@@ -121,6 +121,12 @@ class HeatEngine:
                 if t.anime_id not in winners or plays > best:
                     winners[t.anime_id] = term, result
                     best = plays
+            # Give every weekly target one recent page before the deep-search cutoff.
+            if weekly and t.search_terms:
+                primary = t.search_terms[0]
+                recent, _ = await page(t, primary, "pubdate", 1)
+                if recent.outcome == SearchOutcome.VIDEOS and t.anime_id not in winners:
+                    winners[t.anime_id] = primary, SearchResult(SearchOutcome.EMPTY, [])
 
         async def deepen(t: AnimeTarget):
             term, first = winners[t.anime_id]
@@ -130,8 +136,6 @@ class HeatEngine:
                     if prev and (len(prev.videos) < 35 or (prev.num_pages is not None and n > prev.num_pages)):
                         break
                     prev, _ = await page(t, term, order, n)
-            if weekly:
-                await page(t, term, "pubdate", 1)
 
         async def stage(name, batch, work):
             done = 0
@@ -177,7 +181,8 @@ class HeatEngine:
 
     async def _supplement(self, plan, videos, begin, end):
         sem = asyncio.Semaphore(self.concurrency)
-        results = await asyncio.gather(*(self._search(sem, *query, begin, end) for query in plan))
+        queries = dict.fromkeys(plan)
+        results = await asyncio.gather(*(self._search(sem, *query, begin, end) for query in queries))
         for result in results:
             if result.outcome != SearchOutcome.VIDEOS:
                 continue

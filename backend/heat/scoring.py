@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from math import isfinite, sqrt
 from statistics import fmean, median
@@ -18,14 +18,19 @@ ALGORITHM_VERSION = HEAT_ALGO
 HEAT_SCALE = 1000.0
 WEEKLY_HALF_DAYS = 7.0
 SEASONAL_HALF_DAYS = 90.0
+_SHARED_TOP_N = 5
+_SHARED_BETA = 0.4
+_ANCHOR_TAU = 4.0
 _METRICS = ("like", "favorites", "danmaku", "reply")
-_MOVIE = ("剧场版", "电影", "映画", "大电影")
-_FILM_RE = re.compile(r"新?[剧劇][场場]版|大?电影|映画|总集篇|前篇|后篇")
+_MOVIE = ("剧场版", "劇場版", "电影", "映画", "大电影", "Movie", "总集篇")
+_FILM_RE = re.compile(r"新?[剧劇][场場]版|大?电影|映画|总集篇|movie", re.I)
+_STRUCTURE = re.compile(
+    r"第[一二三四五六七八九十百零〇\d]+(?:部分|[季期部幕弹弾章篇话回])|"
+    r"(?:part|s(?:eason)?)\d+|\d+(?:st|nd|rd|th)season|(?:前|中|后|後|完结|完結|最终|最終)篇", re.I)
 _SUFFIX = re.compile(
     r"\s*(?:第\s*[一二三四五六七八九十\d]+\s*(?:[季期部幕弹弾]|部分)|S(?:eason)?\s*\d+|\d+(?:st|nd|rd|th) Season|Part\.?\s*\d+)\s*$",
     re.I,
 )
-_LEAD_SEASON = re.compile(r"^\s*(?:第\s*[一二三四五六七八九十\d]+\s*(?:[季期部幕弹弾]|部分)|Part\.?\s*\d+|Season\s*\d+)\s*", re.I)
 
 
 @lru_cache(maxsize=32768)
@@ -55,15 +60,25 @@ def _unique(words: Sequence[str]) -> tuple[str, ...]:
     return tuple(seen.values())
 
 
-def extract_movie_signals(title: str, ip_name: str) -> tuple[str, ...]:
-    rest = _FILM_RE.sub("", title)
+@lru_cache(maxsize=8192)
+def movie_core(text: str, ip_name: str = "") -> str:
+    key = normalize(text)
     if ip_name:
-        rest = re.sub(re.escape(ip_name), "", rest, flags=re.I)
-    rest = _SUFFIX.sub("", _LEAD_SEASON.sub("", rest)).strip(" ：:～~-—·《》「」【】〈〉（）()[]！!？?")
-    parts = re.split(r"[：:～~]|(?:\s+[-—]\s+)", rest)
-    cores = [_SUFFIX.sub("", _LEAD_SEASON.sub("", s)).strip(" ！!？?") for s in (parts[-1].strip(), rest)]
-    cores = [s for s in cores if len(normalize(s)) >= 3 and normalize(s) != normalize(ip_name)]
-    return _unique([*_MOVIE, *cores])
+        key = key.replace(normalize(ip_name), "")
+    return _STRUCTURE.sub("", _FILM_RE.sub("", key)).strip("0123456789")
+
+
+def extract_movie_signals(title: str, ip_name: str) -> tuple[str, ...]:
+    core = movie_core(title, ip_name)
+    return (*_MOVIE, core) if core else _MOVIE
+
+
+def has_distinct_subtitle(target: AnimeTarget) -> bool:
+    return bool(movie_core(target.title, target.ip_name))
+
+
+def valid_movie_primary(term: str) -> bool:
+    return len(normalize(term)) >= 3 and not _SUFFIX.fullmatch(term.strip()) and bool(movie_core(term))
 
 
 def derive_search_terms(title: str, ip_name: str, auto_aliases: Sequence[str],
@@ -71,12 +86,12 @@ def derive_search_terms(title: str, ip_name: str, auto_aliases: Sequence[str],
                         movie_primary: str = "") -> tuple[str, ...]:
     if is_franchise_movie:
         cores = extract_movie_signals(title, ip_name)[len(_MOVIE):]
-        extra = [s for s in auto_aliases if normalize(s) != normalize(ip_name)
-                 and len(normalize(s)) >= 3 and not _SUFFIX.fullmatch(s.strip())]
-        terms = [*cores[:1], *manual_aliases, *extra, f"{ip_name} 剧场版" if ip_name else title]
-        if len(normalize(movie_primary)) >= 3 and not _SUFFIX.fullmatch(movie_primary.strip()):
+        extra = [s for s in auto_aliases if valid_movie_primary(s)]
+        terms = [*cores, *manual_aliases]
+        if valid_movie_primary(movie_primary):
             terms.append(movie_primary)
-        return _unique([s for s in terms if normalize(s) != normalize(ip_name)])[:4]
+        terms.extend([f"{ip_name} 剧场版" if ip_name else title, *extra])
+        return _unique([s for s in terms if movie_core(s) and normalize(s) != normalize(ip_name)])[:4]
     left = re.split(r"[～~：:]|\s+[-—]\s+", title, 1)[0]
     core = _SUFFIX.sub("", left if len(normalize(left)) >= 3 else title).strip()
     if len(normalize(core)) < 3:
@@ -94,6 +109,13 @@ def video_tags(video: dict) -> Sequence[str]:
     return ()
 
 
+def _sibling_only(target: AnimeTarget, fields: Sequence[str]) -> bool:
+    own = movie_core(target.title, target.ip_name)
+    if own and any(own in field for field in fields):
+        return False
+    return any(key in field for key in target.sibling_movie_subtitles for field in fields)
+
+
 def compute_video_relevance(video: VideoRecord, target: AnimeTarget, long_keys=()) -> bool:
     tags = [normalize(t) for t in video.tags]
     title = normalize(video.title)
@@ -102,12 +124,12 @@ def compute_video_relevance(video: VideoRecord, target: AnimeTarget, long_keys=(
         return any(key in tag for term in terms if (key := normalize(term)) for tag in tags)
 
     terms = target.search_terms
+    if target.is_franchise_movie:
+        if target.sibling_movie_subtitles and _sibling_only(target, (title, *tags)):
+            return False
+        terms = tuple(s for s in terms if movie_core(s))
     tag_hit = tagged(terms)
     title_hit = any(k in title for t in terms if (k := normalize(t)))
-    if target.is_franchise_movie:
-        ip = normalize(target.ip_name)
-        tag_hit |= bool(ip and any(ip in t for t in tags) and tagged(target.movie_signals))
-        title_hit |= bool(ip and ip in title and any(normalize(s) in title for s in target.movie_signals))
     return title_hit or (tag_hit and not any(key in title for key in long_keys))
 
 
@@ -128,8 +150,24 @@ def compute_dynamic_baseline(all_videos: Sequence[VideoRecord]) -> dict:
     return {"p0": p0, "rates": rates}
 
 
-def score_videos(videos: Sequence[VideoRecord], baseline: dict, *, half_days: float, eval_ts: int,
-                 top_k_videos: int = 3):
+Contribution = tuple[VideoRecord, float]
+
+
+@dataclass(frozen=True, slots=True)
+class RawScore:
+    total: float
+    video_count: int
+    up_count: int
+    items: list[Contribution]
+
+
+def _contribution_order(item: Contribution) -> tuple[float, str]:
+    video, value = item
+    return -value, video.bvid
+
+
+def raw_contributions(videos: Sequence[VideoRecord], baseline: dict, *, half_days: float,
+                      eval_ts: int) -> RawScore:
     """单实体 L2 热度、视频数、UP 数与反投影证据。"""
     if not isfinite(half_days) or half_days <= 0:
         raise ValueError("half_days 必须为正数")
@@ -149,15 +187,92 @@ def score_videos(videos: Sequence[VideoRecord], baseline: dict, *, half_days: fl
         )
         age = max(eval_ts - v.pubdate, 0) / 86400
         score = sqrt(v.play) * quality / (1 + (age / half_days) ** 2) * HEAT_SCALE
-        squares[v.mid] += score ** 2
-        items.append((v, score ** 2))
-    ups = {mid: sqrt(x) for mid, x in squares.items()}
+        squared = score ** 2
+        group = ("mid", v.mid) if v.mid else ("bvid", v.bvid)
+        squares[group] += squared
+        items.append((v, group, squared))
+    ups = {group: sqrt(x) for group, x in squares.items()}
     total = sum(ups.values(), 0.0)
-    contributions = [(v, x / ups[v.mid]) for v, x in items if ups[v.mid]]
-    contributions.sort(key=lambda pair: (-pair[1], pair[0].bvid))
-    top = tuple(TopVideoEvidence(v.bvid, v.title, v.author, v.mid, v.play, v.pubdate, c, c / total)
-                for v, c in contributions[:max(0, top_k_videos)])
-    return total, len(items), len(ups), top
+    contributions = [(v, x / ups[group]) for v, group, x in items if ups[group]]
+    contributions.sort(key=_contribution_order)
+    return RawScore(total, len(items), len(ups), contributions)
+
+
+def _evidence(items: Sequence[Contribution], total: float, limit: int) -> tuple[TopVideoEvidence, ...]:
+    """占比的分母为全量得分，截断展示不重新归一化。"""
+    if total <= 0 or limit <= 0:
+        return ()
+    return tuple(TopVideoEvidence(v.bvid, v.title, v.author, v.mid, v.play, v.pubdate, c, c / total)
+                 for v, c in items[:limit])
+
+
+def score_videos(videos: Sequence[VideoRecord], baseline: dict, *, half_days: float, eval_ts: int,
+                 top_k_videos: int = 3):
+    raw = raw_contributions(videos, baseline, half_days=half_days, eval_ts=eval_ts)
+    return raw.total, raw.video_count, raw.up_count, _evidence(raw.items, raw.total, top_k_videos)
+
+
+def _soft_anchor(items: list[Contribution], target: AnimeTarget) -> tuple[float, list[Contribution]]:
+    """A1 仅折减系列电影的泛 IP 贡献，精确命中保留全额。"""
+    ip_terms = {normalize(s) for s in (target.ip_name, *target.ip_aliases) if normalize(s)}
+    specific = {movie_core(target.title, target.ip_name)}
+    specific.update(normalize(s) for s in target.search_terms
+                    if normalize(s) not in ip_terms and movie_core(s, target.ip_name))
+
+    def exact_match(video: VideoRecord) -> bool:
+        fields = (normalize(video.title), *map(normalize, video.tags))
+        return (any(key in field for key in specific for field in fields)
+                or (any(key in field for key in ip_terms for field in fields)
+                    and any(_FILM_RE.search(field) for field in fields)))
+
+    exact, broad = [], []
+    for item in items:
+        (exact if exact_match(item[0]) else broad).append(item)
+    exact_heat = sum(c for _, c in exact)
+    broad_heat = sum(c for _, c in broad)
+    if not exact_heat:
+        return 0.0, []
+    # A1: p = 0.5
+    discount = sqrt(exact_heat / (exact_heat + _ANCHOR_TAU * broad_heat))
+    exact.extend((v, c * discount) for v, c in broad)
+    exact.sort(key=_contribution_order)
+    return exact_heat + broad_heat * discount, exact
+
+
+class SharedTopFive:
+    """冻结原始 Top 5。番剧按 IP 去重，角色在每部番内按角色 ID 去重。"""
+
+    def __init__(self, candidates: Iterable[tuple[str | int, RawScore]]) -> None:
+        roots: dict[str, dict[str | int, float]] = defaultdict(dict)
+        for entity_id, raw in candidates:
+            if raw.total <= 0:
+                continue
+            root = sqrt(raw.total)  # gamma = 0.5
+            for video, _ in raw.items[:_SHARED_TOP_N]:
+                group = roots[video.bvid]
+                group[entity_id] = max(group.get(entity_id, 0.0), root)
+        self._scales = {bvid: len(group) ** _SHARED_BETA / sum(group.values())
+                        for bvid, group in roots.items() if len(group) > 1}
+
+    def finalize(
+        self, raw: RawScore, limit: int, *, target: AnimeTarget | None = None,
+    ) -> tuple[float, tuple[TopVideoEvidence, ...]]:
+        if raw.total <= 0:
+            return 0.0, ()
+        total, items = raw.total, raw.items
+        head = items[:_SHARED_TOP_N]
+        if any(v.bvid in self._scales for v, _ in head):
+            root = sqrt(total)
+            items = items.copy()
+            for index, (video, value) in enumerate(head):
+                scale = self._scales.get(video.bvid)
+                if scale is not None:
+                    items[index] = video, value * min(1.0, scale * root)
+            total = sum(c for _, c in items)
+            items.sort(key=_contribution_order)
+        if target and target.is_franchise_movie and has_distinct_subtitle(target):
+            total, items = _soft_anchor(items, target)
+        return total, _evidence(items, total, limit)
 
 
 def score_season_pool(targets: Sequence[AnimeTarget], videos_by_anime: dict[int, Sequence[VideoRecord]],
@@ -166,17 +281,25 @@ def score_season_pool(targets: Sequence[AnimeTarget], videos_by_anime: dict[int,
     if not isfinite(half_days) or half_days <= 0:
         raise ValueError("half_days 必须为正数")
     normal = [t for t in targets if not t.is_sensitive]
+    # Cached pools may predate sibling filtering. Exclude before baseline and UP-L2.
+    pools = {}
+    for t in normal:
+        videos = videos_by_anime.get(t.anime_id, ())
+        if t.is_franchise_movie and t.sibling_movie_subtitles:
+            videos = [v for v in videos if not _sibling_only(t, (normalize(v.title), *map(normalize, v.tags)))]
+        pools[t.anime_id] = videos
     if baseline is None:
-        pool = {v.bvid: v for t in normal for v in videos_by_anime.get(t.anime_id, ())
+        pool = {v.bvid: v for videos in pools.values() for v in videos
                 if v.play > 0 and valid_duration(v.duration) and v.pubdate <= eval_ts}
         baseline = compute_dynamic_baseline(list(pool.values()))
+    candidates = [(t, raw_contributions(pools[t.anime_id], baseline,
+                                        half_days=half_days, eval_ts=eval_ts)) for t in normal]
+    budget = SharedTopFive((t.ip_id, raw) for t, raw in candidates)
     entries = []
-    for t in normal:
-        total, count, up_count, top = score_videos(
-            videos_by_anime.get(t.anime_id, ()), baseline, half_days=half_days, eval_ts=eval_ts,
-            top_k_videos=top_k_videos)
-        entries.append(ScoredEntry(t.anime_id, t.bgm_id, t.ip_id, t.title, total, 0, 0.0,
-                                   count, up_count, top_videos=top))
+    for t, raw in candidates:
+        score, top = budget.finalize(raw, top_k_videos, target=t)
+        entries.append(ScoredEntry(t.anime_id, t.bgm_id, t.ip_id, t.title, score, 0, 0.0,
+                                   raw.video_count, raw.up_count, top_videos=top))
     winners = {}
     for entry in sorted(entries, key=lambda e: (-e.score, e.anime_id)):
         winners.setdefault(entry.ip_id, entry)

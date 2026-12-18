@@ -1,4 +1,4 @@
-"""Unit and persistence tests for the clean-room V2 Bilibili heat engine (backend/heat)."""
+"""Unit and persistence tests for the V3 Bilibili heat engine on the V2 schema."""
 from __future__ import annotations
 
 import asyncio
@@ -16,10 +16,13 @@ from backend.heat.models import AliasProfile, AnimeTarget, BoardResult, SearchOu
 from backend.heat.scoring import (
     ALGORITHM_VERSION,
     SEASONAL_HALF_DAYS,
+    RawScore,
+    SharedTopFive,
     WEEKLY_HALF_DAYS,
     compute_video_relevance,
     derive_search_terms,
     extract_movie_signals,
+    has_distinct_subtitle,
     score_season_pool,
 )
 from backend.heat.store import HeatStore
@@ -77,7 +80,7 @@ def test_single_video_never_zeros_and_l2_splitting_invariance():
     baseline = {"p0": 1000.0, "rates": {"like": 0.05, "favorites": 0.02, "danmaku": 0.005, "reply": 0.002}}
     v_single = [_vid("BV1", mid=10, play=1_000_000, pubdate=now, title="单视频番神回")]
     v_split = [_vid(f"BV2_{i}", mid=20, play=100_000, pubdate=now, title="单UP拆10条") for i in range(10)]
-    v_diverse = [_vid(f"BV2_{i}", mid=30 + i, play=100_000, pubdate=now, title="10UP各1条") for i in range(10)]
+    v_diverse = [_vid(f"BV3_{i}", mid=30 + i, play=100_000, pubdate=now, title="10UP各1条") for i in range(10)]
 
     entries, _ = score_season_pool(
         [t1, t2, t3],
@@ -96,6 +99,36 @@ def test_single_video_never_zeros_and_l2_splitting_invariance():
     assert by_id[3].score == pytest.approx(1_000_000.0 * math.sqrt(10), rel=1e-3)
     # Exact video contribution back-projection sums to 100%
     assert sum(tv.contribution for tv in by_id[1].top_videos) == pytest.approx(by_id[1].score, rel=1e-6)
+
+
+def test_unknown_uploaders_use_independent_video_groups():
+    videos = [_vid(key, mid, 100, 100) for key, mid in [("1", 0), ("2", 0), ("a", 1), ("b", 1)]]
+    entry = _score([_target(1, "Test")], {1: videos})[1]
+    assert entry.up_count == 3
+    assert entry.score == pytest.approx(10_000 * (2 + math.sqrt(2)))
+    assert [(v.bvid, v.mid, v.contribution) for v in entry.top_videos[:2]] == [
+        ("1", 0, 10_000), ("2", 0, 10_000)]
+
+
+@pytest.mark.parametrize("weekly,depth", [(True, 0), (True, 1), (False, 0)])
+def test_recent_page_before_deep_selection(weekly, depth):
+    target = _target(1, "Test", terms=("Test", "Alias"))
+    client = AsyncMock()
+    fresh = dict(bvid="new", title="Test", play=100, pubdate=99, duration="1:00")
+
+    async def search(term, *, order, **kwargs):
+        if order == "pubdate":
+            return SearchResult(SearchOutcome.VIDEOS, [fresh])
+        return SearchResult(SearchOutcome.EMPTY, [])
+
+    client.search_videos.side_effect = search
+    engine = HeatEngine(store=Mock(), client=client)
+    entries, *_ = asyncio.run(engine._collect([target], {1: (0, 100)}, 7, 100, depth, weekly))
+    calls = client.search_videos.await_args_list
+    assert [c.args[0] for c in calls if c.kwargs["order"] == "click"] == ["Test", "Alias"]
+    recent = [(c.args[0], c.kwargs["page"]) for c in calls if c.kwargs["order"] == "pubdate"]
+    assert recent == ([("Test", 1)] if weekly else [])
+    assert entries[0].video_count == int(weekly)
 
 
 def test_ip_heat_keeps_original_snapshot_units(monkeypatch):
@@ -163,11 +196,157 @@ def test_sensitive_excluded_from_baseline_and_percentiles():
     assert last.score == last.season_pct == last.video_count == 0
 
 
+def _score(targets, pool):
+    entries, _ = score_season_pool(targets, pool, half_days=7, eval_ts=100, baseline={"p0": 0})
+    return {entry.anime_id: entry for entry in entries}
+
+
+@pytest.mark.parametrize("e,i", [(1, 100), (100, 1), (0, 100)])
+def test_movie_soft_anchor(e, i):
+    movie = _target(1, "银魂 剧场版 吉原大炎上", ip_name="银魂", is_fm=True)
+    videos = [_vid("exact", 1, e**2, 100, "吉原大炎上"), _vid("ip", 2, i**2, 100, "银魂")]
+    entry = _score([movie], {1: videos})[1]
+    expected = 1000 * (e + i * math.sqrt(e / (e + 4.0 * i)))
+    assert entry.score == pytest.approx(expected)
+    assert sum(v.contribution for v in entry.top_videos) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("phrase", ["第6章", "Part 2", "前篇", "完结篇", "#1", "第2期"])
+def test_structural_movie_terms_are_never_subtitles(phrase):
+    title = f"银魂 剧场版 {phrase}"
+    terms = derive_search_terms(title, "银魂", [phrase], [phrase], True, movie_primary=phrase)
+    movie = _target(1, title, ip_name="银魂", is_fm=True, terms=terms)
+    assert not has_distinct_subtitle(movie)
+    assert phrase not in terms
+    assert not compute_video_relevance(_vid("other", 1, 100, 100, phrase), movie)
+    assert _score([movie], {1: [_vid("ip", 1, 100, 100, "银魂")]})[1].score == 10_000
+
+
+def test_sibling_subtitles_across_seasons_and_cached_pools(tmp_path):
+    path = tmp_path / "movies.db"
+    init_v2_db(path)
+    with open_v2(path) as con:
+        con.executescript("""
+            INSERT INTO ip(ip_id,name_cn) VALUES('a','银魂');
+            INSERT INTO anime(anime_id,ip_id,name_cn,type,season) VALUES
+                (1,'a','银魂 剧场版 吉原大炎上','Movie','2026-07'),
+                (2,'a','银魂 电影 红樱篇','电影','2026-01'),
+                (3,'a','银魂 剧场版 前篇','剧场版','2026-01'),
+                (4,'a','银魂 日常','TV','2026-01');
+        """)
+    store = HeatStore(path)
+    movie, = store.load_season_targets("2026-07")
+    assert movie.sibling_movie_subtitles == ("红樱篇",)
+    other = store.load_ip_target(2, by="anime_id")
+    assert other.sibling_movie_subtitles == ("吉原大炎上",)
+    sibling = _vid("wrong", 1, 10000, 100, "银魂 剧场版 红樱篇")
+    both = replace(sibling, bvid="both", play=100, tags=("吉原大炎上",))
+    generic = _vid("generic", 2, 100, 100, "银魂 剧场版")
+    assert not compute_video_relevance(sibling, movie)
+    assert not compute_video_relevance(replace(generic, tags=("红樱篇",)), movie)
+    assert compute_video_relevance(sibling, other)
+    assert all(compute_video_relevance(v, movie) for v in (both, generic))
+    entry = _score([movie], {1: [sibling, both, generic]})[1]
+    assert entry.video_count == 2
+    assert entry.score == pytest.approx(20_000)
+
+
+def test_movie_alias_recall_and_shared_weight_before_anchor():
+    from backend.heat.store import _target as build_target
+
+    row = dict(anime_id=1, bgm_id=None, ip_id="a", ip_name="银魂", name_cn="银魂 剧场版 吉原大炎上",
+               name_jp="", ip_jp="", type="Movie", works=2, start_date=None, season="", is_sensitive=False)
+    aliases = [dict(entity_type=kind, term=term, verdict="allow", origin="manual")
+               for kind, term in [("ip", "万事屋"), ("anime", "吉炎")]]
+    movie = build_target(row, aliases)
+    assert {"银魂", "万事屋", "吉炎", "吉原大炎上"} <= set(movie.search_terms)
+    videos = [_vid(str(k), k, 100, 100, title)
+              for k, title in enumerate(["万事屋", "万事屋 Movie", "吉炎"])]
+    assert all(compute_video_relevance(v, movie) for v in videos)
+    other = _target(2, "B", "b")
+    entry = _score([movie, other], {1: videos, 2: [videos[1]]})[1]
+    weight = 2**0.4 * math.sqrt(3) / (math.sqrt(3) + 1)
+    e = 10_000 * (1 + weight)
+    assert entry.score == pytest.approx(e + 10_000 * math.sqrt(e / (e + 40_000)))
+    assert sum(v.contrib_pct for v in entry.top_videos) == pytest.approx(1)
+
+
+def test_single_stream_sequel_and_standalone_movie():
+    targets = [_target(1, "边缘行者2", ip_name="边缘行者"),
+               replace(_target(2, "铃芽之旅", "ip:2"), anime_type="电影")]
+    pool = {t.anime_id: [_vid(t.ip_id, 1, 100, 100, t.ip_name)] for t in targets}
+    assert [e.score for e in _score(targets, pool).values()] == [10_000, 10_000]
+
+
+def test_shared_budget_uses_distinct_ip_max_and_raw_heat():
+    targets = [_target(k, str(k), str(ip)) for k, ip in enumerate([1, 2, 3, 3], 1)]
+    shared = _vid("shared", 1, 1, 100)
+    pool = {1: [shared], 2: [shared, _vid("private", 2, 9, 100)],
+            3: [shared, _vid("big", 3, 225, 100)], 4: [shared]}
+    entries = _score(targets, pool)
+    weights = [min(1, 3**0.4 * root / 7) for root in (1, 2, 4)]
+    assert sum(weights) > 1 and weights[0] < weights[1] < weights[2]
+    for k, weight in enumerate(weights, 1):
+        evidence = {v.bvid: v for v in entries[k].top_videos}
+        assert evidence["shared"].contribution == pytest.approx(1000 * weight)
+        assert evidence["shared"].contrib_pct == pytest.approx(1000 * weight / entries[k].score)
+    assert entries[2].top_videos[0].contribution == 3000
+    assert _score(targets[2:], {3: [shared], 4: [shared]})[3].score == 1000
+
+
+def test_frozen_top_five_can_promote_sixth_video():
+    targets = [_target(1, "A"), _target(2, "B", "ip:2")]
+    videos = [_vid(str(k), k, 100, 100) for k in range(6)]
+    entry = _score(targets, {1: videos, 2: videos})[1]
+    assert entry.top_videos[0].bvid == "5"
+    assert entry.score == pytest.approx(10_000 * (1 + 5 * 2**0.4 / 2))
+
+
+@pytest.mark.parametrize("total", [0.0, -1.0])
+def test_nonpositive_heat_cannot_dilute_shared_budget(total):
+    video = _vid("shared", 1, 100, 100)
+    empty = RawScore(total, 1, 1, [(video, 0.0)])
+    valid = RawScore(100.0, 1, 1, [(video, 100.0)])
+    budget = SharedTopFive([(1, empty), (2, valid), (3, valid)])
+    assert budget.finalize(empty, 3) == (0.0, ())
+    assert budget.finalize(valid, 3)[0] == pytest.approx(100 * 2**0.4 / 2)
+    assert SharedTopFive([(1, empty), (2, empty)]).finalize(empty, 3) == (0.0, ())
+
+
+def test_anchor_reorders_evidence_and_preserves_full_score_denominator():
+    movie = _target(1, "银魂 剧场版 吉原大炎上", ip_name="银魂", is_fm=True)
+    broad = _vid("ip", 1, 4, 100, "银魂")
+    exact = _vid("exact", 2, 1, 100, "吉原大炎上")
+    assert _score([movie], {1: [broad]})[1].top_videos == ()
+    for limit in (0, 1, 2):
+        entries, _ = score_season_pool([movie], {1: [broad, exact]}, half_days=7, eval_ts=100,
+                                       baseline={"p0": 0}, top_k_videos=limit)
+        entry = entries[0]
+        assert entry.score == pytest.approx(1000 + 2000 / 3)
+        assert [v.bvid for v in entry.top_videos] == ["exact", "ip"][:limit]
+        assert [v.contrib_pct for v in entry.top_videos] == pytest.approx([0.6, 0.4][:limit])
+
+
 def test_franchise_movie_search_terms():
     terms = derive_search_terms("新剧场版 银魂 -吉原大炎上-", "银魂", (), (), is_franchise_movie=True)
     assert "银魂" not in terms
     assert any("吉原大炎上" in t for t in terms)
     assert any("剧场版" in t for t in terms)
+
+
+@pytest.mark.parametrize("period", ["weekly", "seasonal"])
+def test_current_board_resists_backfill_and_accepts_equal_timestamp(tmp_path, period):
+    path = tmp_path / "boards.db"
+    init_v2_db(path)
+    store = HeatStore(path)
+    board = BoardResult("2026-07", period, "2026-07-15T00:00:00Z", 7, ALGORITHM_VERSION, [], {}, {})
+    current = store.publish_board(board)
+    older = store.publish_board(replace(board, as_of="2026-07-15T07:59:59+08:00"))
+    with open_v2(path, readonly=True) as con:
+        assert dict(con.execute("SELECT run_id,is_current FROM ranking_run")) == {current: 1, older: 0}
+    equal = store.publish_board(replace(board, as_of="2026-07-15T08:00:00+08:00"))
+    with open_v2(path, readonly=True) as con:
+        assert con.execute("SELECT run_id FROM ranking_run WHERE is_current=1").fetchone()[0] == equal
 
 
 def test_store_nullable_bgm_id_publish_wow_and_ip_snapshot(tmp_path):

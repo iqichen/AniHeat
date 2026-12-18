@@ -13,7 +13,7 @@ from backend.lib import db, timeutil
 
 from .models import AliasProfile, AnimeTarget, BoardResult, ScoredEntry
 from .schema import read_only, read_write
-from .scoring import derive_search_terms, extract_movie_signals, normalize
+from .scoring import derive_search_terms, extract_movie_signals, movie_core, normalize, valid_movie_primary
 
 
 def _json(value) -> str:
@@ -27,16 +27,21 @@ def _date(value) -> str | None:
         return None
 
 
+def _is_film(kind: str | None) -> bool:
+    return (kind or "").strip().lower() in ("剧场版", "劇場版", "电影", "movie", "映画")
+
+
 def _target(row: dict, aliases: list) -> AnimeTarget:
     ip = row["ip_name"] or row["name_cn"] or row["name_jp"] or ""
     title = row["name_cn"] or ip
     kind = row["type"] or ""
-    movie = (row["works"] > 1 and (kind.strip().lower() in ("剧场版", "电影", "movie")
-                                   or "剧场版" in title or "劇場版" in title
-                                   or row.get("ip_order") is None)
-             or bool(re.search(r"剧场版\s+\S+", title)))
+    is_film = _is_film(kind)
+    movie = row["works"] > 1 and is_film
+    # Untyped side entries also use the conservative Bili primary filter.
+    filter_primary = is_film or (not kind and row.get("ip_order") is None)
+    primary = None
     blocked = {normalize(r["term"]) for r in aliases if r["verdict"] == "deny"}
-    manual, auto = [], []
+    manual, auto, ip_aliases = [], [], []
     for r in aliases:
         term = r["term"]
         if r["verdict"] != "allow" or normalize(term) in blocked:
@@ -44,20 +49,28 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
         if r["origin"] == "v1_ref" and (not 2 <= len(term) <= 16
                                         or re.search(r"漫画|轻小说|角色|列表|[ぁ-ヿ가-힣]", term)):
             continue
+        if r["origin"] == "bili" and r["entity_type"] == "anime":
+            if filter_primary and not valid_movie_primary(term):
+                continue
+            primary = primary or term
+        if movie and r["entity_type"] == "ip":
+            if movie_core(term):
+                ip_aliases.append(term)
+            continue
         (manual if r["origin"] == "manual" else auto).append(term)
     if normalize(ip) not in blocked and not re.search(r"[\u3040-\u30ff]", ip):
         auto.append(ip)
-    primary = next((r["term"] for r in aliases if r["entity_type"] == "anime"
-                    and r["origin"] == "bili" and r["verdict"] == "allow"
-                    and normalize(r["term"]) not in blocked), title)
+    primary = primary or title
     terms = derive_search_terms(title if movie else primary, ip, auto, manual, movie,
                                 movie_primary=primary)
-    terms = tuple(s for s in terms if normalize(s) not in blocked)
+    if movie:
+        terms = tuple(dict.fromkeys((*terms, ip, *ip_aliases)))
+    terms = tuple(s for s in terms if normalize(s) not in blocked and (not is_film or movie_core(s)))
     return AnimeTarget(row["anime_id"], row["bgm_id"], row["ip_id"], ip, title,
                        row["name_jp"] or row["ip_jp"] or "", kind, _date(row["start_date"]),
                        row["season"] or "", movie, terms,
                        extract_movie_signals(title, ip) if movie else (), row.get("ban_status") or "none",
-                       is_sensitive=bool(row["is_sensitive"]))
+                       is_sensitive=bool(row["is_sensitive"]), ip_aliases=tuple(ip_aliases))
 
 
 class HeatStore:
@@ -74,12 +87,23 @@ class HeatStore:
             """, args)
             targets = []
             ip_terms = {}
+            films = {}
             for r in rows:
                 key = r["ip_id"]
                 if key not in ip_terms:
                     ip_terms[key] = self._aliases(con, "ip", key)
                 terms = self._aliases(con, "anime", r["anime_id"])
-                targets.append(_target(dict(r), terms + ip_terms[key]))
+                target = _target(dict(r), terms + ip_terms[key])
+                if target.is_franchise_movie:
+                    # Include films outside the requested season or single-anime lookup.
+                    if key not in films:
+                        films[key] = [row["name_cn"] for row in con.execute(
+                            "SELECT name_cn, type FROM anime WHERE ip_id=?", (key,))
+                            if _is_film(row["type"]) and row["name_cn"]]
+                    own = movie_core(target.title, target.ip_name)
+                    siblings = {movie_core(title, target.ip_name) for title in films[key]} - {"", own}
+                    target = replace(target, sibling_movie_subtitles=tuple(sorted(siblings)))
+                targets.append(target)
             return targets
 
     def load_season_targets(self, season: str) -> list[AnimeTarget]:
@@ -144,15 +168,21 @@ class HeatStore:
                       females: Sequence[ScoredEntry] | None = None) -> int:
         season, period = result.season, result.period_type
         key = season
+        stamp = timeutil.parse(result.as_of)
+        if not stamp:
+            raise ValueError(result.as_of)
         if period == "weekly":
-            stamp = timeutil.parse(result.as_of)
-            if not stamp:
-                raise ValueError(result.as_of)
             year, week, _ = stamp.isocalendar()
             key = f"{year}-W{week:02}"
         now = timeutil.iso()
         with read_write(self.db_path) as con:
             con.execute("BEGIN IMMEDIATE")
+            current = con.execute("""
+                SELECT run_id, as_of, status FROM ranking_run
+                WHERE season=? AND period_type=? AND is_current=1
+            """, (season, period)).fetchone()
+            current_stamp = timeutil.parse(current["as_of"]) if current else None
+            promote = current_stamp is None or stamp >= current_stamp
             base_run = None
             if period == "weekly":
                 row = con.execute("""
@@ -163,25 +193,21 @@ class HeatStore:
                 """, (season, result.as_of)).fetchone()
                 if row:
                     base_run = row["run_id"]
+            if base_run is None and promote and current and current["status"] != "draft":
+                base_run = current["run_id"]
+            previous = {}
             if base_run is not None:
                 previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
                     SELECT entity_type,entity_id,rank,score FROM ranking_entry
                     WHERE run_id=? AND entity_type IN ('anime','char_m','char_f')
                 """, (base_run,))}
-            else:
-                previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
-                    SELECT entity_type,entity_id,rank,score FROM ranking_entry JOIN ranking_run USING(run_id)
-                    WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft'
-                      AND entity_type IN ('anime','char_m','char_f')
-                """, (season, period))}
-            con.execute("""
-                UPDATE ranking_run SET is_current=0 WHERE season=? AND period_type=? AND is_current=1
-            """, (season, period))
+            if promote and current:
+                con.execute("UPDATE ranking_run SET is_current=0 WHERE run_id=?", (current["run_id"],))
             run = con.execute("""
                 INSERT INTO ranking_run(season,period_type,period_key,as_of,half_days,algorithm_version,
-                                        baseline_json,stats_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)
+                                        baseline_json,stats_json,created_at,is_current) VALUES(?,?,?,?,?,?,?,?,?,?)
             """, (season, period, key, result.as_of, result.half_days, result.algorithm_version,
-                  _json(result.baseline), _json(result.stats), now)).lastrowid
+                  _json(result.baseline), _json(result.stats), now, promote)).lastrowid
             for e in result.entries:
                 if "SENSITIVE" in e.flags:
                     self._write_entry(con, run, "anime", e)
@@ -193,7 +219,7 @@ class HeatStore:
                     if e.score > 0:
                         old = previous.get((kind, str(e.char_id))) if e.char_id is not None else None
                         self._write_entry(con, run, kind, self._with_delta(e, old))
-            if period == "seasonal":
+            if period == "seasonal" and promote:
                 if males is not None and females is not None:
                     self.sync_appearances_from_heat(con, males, females)
                 con.execute("""
