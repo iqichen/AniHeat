@@ -56,10 +56,13 @@ def _fresh(created, since):
     if since is None:
         return True
     if isinstance(created, (int, float)) or str(created).isdigit():
-        return float(created) >= timeutil.day_start(since).timestamp()
-    stamp = datetime.fromisoformat(created)
-    if stamp.tzinfo:
-        return stamp.timestamp() >= timeutil.day_start(since).timestamp()
+        stamp = timeutil.from_ts(float(created))
+    else:
+        stamp = timeutil.parse(str(created))
+    if stamp is None:
+        return False
+    if isinstance(since, datetime):
+        return timeutil.to_bj(since) <= stamp <= timeutil.now()
     return stamp.date() >= since
 
 
@@ -79,7 +82,7 @@ def _completed(db_path, period, since, max_pkt):
             try:
                 if not _fresh(row["created_at"], since):
                     continue
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError, OSError):
                 continue
             try:
                 stats = json.loads(row["stats_json"])
@@ -145,7 +148,10 @@ async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", co
                 prefix = f"[{i}/{len(keys)}] {season}"
                 if season in done:
                     skipped.append(season)
-                    print(prefix, "跳过", flush=True)
+                    reason = "已有合格榜单"
+                    if isinstance(since, datetime):
+                        reason = f"北京时间 {timeutil.iso(since)} 起已有合格榜单"
+                    print(prefix, f"跳过，{reason}", flush=True)
                     continue
                 if engine is None:
                     engine = HeatEngine(store=store, concurrency=speed)

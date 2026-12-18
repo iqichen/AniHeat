@@ -11,7 +11,7 @@ from backend.lib import common, timeutil
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="只检查本季目标，不联网或写入")
-    parser.add_argument("--force", action="store_true", help="今天已有合格周榜也重新跑")
+    parser.add_argument("--force", action="store_true", help="最近 30 分钟内已有合格周榜也重新跑")
     parser.add_argument("--day", type=date.fromisoformat, help="按北京时间 YYYY-MM-DD 04:00 补跑，使用采集时的累计互动量")
     args = parser.parse_args(argv)
     now = timeutil.now()
@@ -30,8 +30,9 @@ def main(argv=None):
     print(f"北京时间 {now.isoformat()}，{season} 共 {len(targets)} 部", flush=True)
     if args.check:
         return 0
+    since = now.date() if args.day else now - timedelta(minutes=30)
     result = asyncio.run(run_batch(seasons=[season], period="weekly",
-                                   since=now.date(), force=args.force or bool(args.day), **options))
+                                   since=since, force=args.force or bool(args.day), **options))
     return int(bool(result["failed"]))
 
 

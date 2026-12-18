@@ -80,7 +80,41 @@ def test_weekly_uses_beijing_quarter(monkeypatch):
     assert weekly.main(["--check"]) == 0
     run.assert_not_called()
     assert weekly.main([]) == 0
-    run.assert_awaited_once_with(seasons=["2027-01"], period="weekly", since=now.date(), force=False)
+    run.assert_awaited_once_with(seasons=["2027-01"], period="weekly",
+                                 since=weekly.timeutil.parse("2027-01-01T03:30:00+08:00"), force=False)
+
+
+@pytest.mark.parametrize("created, args, skipped", [
+    ("2027-01-02T00:11:00+08:00", [], True),
+    ("2027-01-02T00:10:00", [], True),
+    ("2027-01-02T00:09:59+08:00", [], False),
+    ("2027-01-02T00:11:00+08:00", ["--force"], False),
+    ("invalid", [], False),
+    ("2027-01-02T00:41:00+08:00", [], False),
+])
+def test_weekly_skip_window(monkeypatch, tmp_path, created, args, skipped):
+    now = weekly.timeutil.parse("2027-01-02T00:40:00+08:00")
+    monkeypatch.setattr(weekly.timeutil, "now", lambda: now)
+    monkeypatch.setattr(weekly.HeatStore, "load_season_targets", lambda self, key: [1])
+    path = tmp_path / "weekly.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE ranking_run(season, created_at, stats_json, is_current, period_type, algorithm_version)")
+        db.execute("INSERT INTO ranking_run VALUES('2027-01', ?, ?, 1, 'weekly', ?)",
+                   (created, '{"outcomes": {}, "merged_videos": 1}', batch.HEAT_ALGO))
+    db.close()
+    monkeypatch.setattr(batch, "_GuardedStore", lambda limit: SimpleNamespace(db_path=path))
+    engine = AsyncMock()
+    engine.run_season.return_value = SimpleNamespace(stats={"outcomes": {}, "merged_videos": 1})
+    monkeypatch.setattr(batch, "HeatEngine", lambda **kwargs: engine)
+    assert weekly.main(args) == 0
+    assert engine.run_season.await_count == (0 if skipped else 1)
+
+
+def test_weekly_skip_across_beijing_midnight(monkeypatch):
+    now = weekly.timeutil.parse("2027-01-02T00:10:00+08:00")
+    monkeypatch.setattr(weekly.timeutil, "now", lambda: now)
+    since = weekly.timeutil.parse("2027-01-01T23:40:00+08:00")
+    assert batch._fresh("2027-01-01T15:50:00+00:00", since)
 
 
 def test_weekly_backfill_at_beijing_four(monkeypatch):

@@ -16,7 +16,7 @@
 | `python -m backend.web.cover_store --previews` | 从本地原图补齐列表小图，不请求外站 |
 | `python -m scripts.weekly --day 2026-12-16` | 按北京时间当天 04:00 截止投稿，用采集时的累计互动量补跑。成功后会切换当前榜，请在隔离副本按日期从早到晚运行，验收后发布 |
 | `python -m scripts.weekly --check` | 只检查北京时间当季的可用目标 |
-| `python -m scripts.weekly` | 当天已有合格周榜则跳过。加 `--force` 可重跑。搜索质量不合格或三榜不完整时保留上一版 |
+| `python -m scripts.weekly` | 最近 30 分钟内已有当季合格周榜则跳过。加 `--force` 可重跑。搜索质量不合格或三榜不完整时保留上一版 |
 | `python -m scripts.check --url https://aniheat.dev` | 验证页面资源、三榜、封面、曲线、档案和匿名访问限制 |
 | `bash scripts/deploy.sh --check` | 在服务器检查依赖、数据和服务。首次安装使用备用端口，已有实例直接验收本机和公网 |
 
