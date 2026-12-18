@@ -15,6 +15,14 @@ from .scoring import SEASONAL_HALF_DAYS, SharedTopFive, compute_dynamic_baseline
 from .store import HeatStore
 
 
+SELF_TITLED_COEFFICIENTS: dict[int, float] = {
+    11613: 0.25,  # 尼古喵喵
+    10682: 0.20,  # 哥布林杀手
+    11134: 0.20,  # 哆啦A梦
+    21: 0.20,     # 范马刃牙
+}
+
+
 _COLLISION_3PLUS = frozenset("""
 孙悟空 太宰治 诸葛孔明 宫本武藏 秦始皇 波塞冬 哈迪斯 佐佐木 爱丽丝 艾尔莎 维克托 芙蕾雅 迪亚波罗
 白细胞 红细胞 血小板 癌细胞 阿童木 杀生丸 犬夜叉 朱丽叶 史蒂芬 塞巴斯蒂安 克拉拉 露易丝 潘多拉
@@ -152,8 +160,11 @@ class CharacterHeatEngine:
             """, (target_ids,))}
         return CharacterRoster(targets, people, terms, side, queries)
 
-    def score_season(self, season: str, pool: list[VideoRecord], **kwargs):
-        return self.load_season(season).score(pool, **kwargs)
+    def score(self, season: str, pool: list[VideoRecord], *,
+              anime_scores: dict[int, float] | None = None, **kwargs):
+        return self.load_season(season).score(pool, anime_scores=anime_scores, **kwargs)
+
+    score_season = score
 
 
 @dataclass
@@ -164,11 +175,19 @@ class CharacterRoster:
     side: set[int]
     queries: dict[int, str]
 
-    def search_plan(self, boards, weekly):
+    def _self_titled_scores(self, anime_scores):
+        if not anime_scores:
+            return {}
+        return {cid: anime_scores[aid] * coeff
+                for cid, coeff in SELF_TITLED_COEFFICIENTS.items()
+                if cid in self.people and (aid := self.people[cid]["anime_id"]) in anime_scores}
+
+    def search_plan(self, boards, weekly, *, anime_scores: dict[int, float] | None = None):
+        derived = self._self_titled_scores(anime_scores)
         limit, extra = (10, 3) if weekly else (20, 5)
         plan = []
         for board, quota in zip(boards, (6, 6) if weekly else (13, 12)):
-            eligible = [e for e in board if e.char_id in self.queries]
+            eligible = [e for e in board if e.char_id in self.queries and e.char_id not in derived]
             head = [e.char_id for e in eligible if e.score > 0][:quota]
             rest = sorted((e.char_id for e in eligible[len(head):]),
                           key=lambda cid: -(self.people[cid]["screen_score"] or 0))
@@ -181,8 +200,12 @@ class CharacterRoster:
 
     def score(self, pool: list[VideoRecord], *, eval_ts: int | None = None,
               half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
-              top_k_videos: int = 3, drop_zero: bool = False) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
+              top_k_videos: int = 3, drop_zero: bool = False,
+              anime_scores: dict[int, float] | None = None) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
         targets, people, terms, side = self.targets, self.people, self.terms, self.side
+        derived = self._self_titled_scores(anime_scores)
+        if derived:
+            terms = {key: names for key, names in terms.items() if key[1] not in derived}
         if eval_ts is None:
             eval_ts = timeutil.ts()
         if baseline is None:
@@ -227,11 +250,18 @@ class CharacterRoster:
         for cid, r in people.items():
             if r["gender"] not in boards:
                 continue
+            aid = r["anime_id"]
+            if cid in derived:
+                score = derived[cid]
+                if score > 0 or not drop_zero:
+                    boards[r["gender"]].append(ScoredEntry(
+                        aid, r["bgm_char_id"], targets[aid].ip_id, r["name_cn"], score, 0, 0.,
+                        0, 0, top_videos=(), char_id=cid))
+                continue
             raw = raw_contributions(
                 videos[cid], baseline, half_days=half_days, eval_ts=eval_ts)
             if drop_zero and raw.total <= 0:
                 continue
-            aid = r["anime_id"]
             leaders = owners[cid].most_common(2)
             if leaders and (len(leaders) == 1 or leaders[0][1] > leaders[1][1]):
                 aid = leaders[0][0]

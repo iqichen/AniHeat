@@ -188,6 +188,44 @@ def test_ongoing_dates_and_first_appearance(database):
     assert set(roster.people) == {22, 23}
 
 
+@pytest.mark.parametrize("cid,name,gender,coeff", [
+    (11613, "尼古喵喵", "F", 0.25),
+    (21, "范马刃牙", "M", 0.20),
+])
+def test_self_titled_scores_and_search(database, cid, name, gender, coeff):
+    engine = CharacterHeatEngine(database)
+    pool = [_video("shared", f"星之旅 第二季 {name} 同伴角色")]
+    with open_v2(database) as con:
+        con.execute("INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES(50,'a','同伴角色',?)",
+                    (gender,))
+    index = 0 if gender == "M" else 1
+    solo = engine.score_season(SEASON, pool, eval_ts=NOW)[index][0]
+    assert solo.score > 0
+    with open_v2(database) as con:
+        con.execute("INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES(?,'a',?,?)",
+                    (cid, name, gender))
+    cast = engine.load_season(SEASON)
+    regular = cast.score(pool, eval_ts=NOW)
+    assert cast.score(pool, eval_ts=NOW, anime_scores={3: 100}) == regular
+    assert (name, "click", 1) in cast.search_plan(regular, False)
+    assert next(e for e in regular[index] if e.char_id == cid).video_count == 1
+
+    scores = {2: solo.score * 10}
+    boards = cast.score(pool, eval_ts=NOW, anime_scores=scores, drop_zero=True)
+    derived, peer = boards[index]
+    assert (derived.char_id, derived.score) == (cid, scores[2] * coeff)
+    assert (derived.video_count, derived.up_count, derived.top_videos) == (0, 0, ())
+    assert (derived.rank, derived.season_pct) == (1, 1)
+    assert peer == replace(solo, rank=2, season_pct=0)
+    for value in (scores, {2: 0}):
+        rough = cast.score(pool, eval_ts=NOW, anime_scores=value)
+        assert len(rough[index]) == 2
+        for weekly in (True, False):
+            plan = cast.search_plan(rough, weekly, anime_scores=value)
+            assert {term for term, _, _ in plan} == {"同伴角色"}
+    assert engine.score(SEASON, pool, eval_ts=NOW, anime_scores={2: 0}, drop_zero=True)[index] == [solo]
+
+
 def test_drop_zero_before_ranking_preserves_rough_candidates(roster):
     with open_v2(roster) as con:
         con.execute("INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES(16,'a','零分角色','M')")

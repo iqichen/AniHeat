@@ -225,10 +225,11 @@ class HeatEngine:
         entries, baseline, stats, videos, matched = await self._collect(
             targets, windows, half, eval_ts, deep_count, weekly, progress_cb)
         roster = CharacterHeatEngine(self.store.db_path).load_season(season)
-        params = dict(half_days=half, eval_ts=eval_ts, baseline=baseline)
+        anime_scores = {e.anime_id: e.score for e in entries}
+        params = dict(half_days=half, eval_ts=eval_ts, baseline=baseline, anime_scores=anime_scores)
         if windows and roster.queries:
             rough = roster.score(list(videos.values()), **params)
-            plan = roster.search_plan(rough, weekly)
+            plan = roster.search_plan(rough, weekly, anime_scores=anime_scores)
             if plan:
                 stats["character_outcomes"] = await self._supplement(plan, videos, _begin(start), eval_ts)
         males, females = roster.score(list(videos.values()), drop_zero=True, **params)
