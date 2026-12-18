@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { ArrowRight, ChevronRight } from "lucide-react"
 import { useTrend } from "../../api/heat"
-import { query } from "../../api/http"
 import type { RecordRow } from "../../api/types"
 import { formatHeat, formatHeatScore, formatSeason, formatTitle } from "../../lib/format"
 import { animeLink } from "../../lib/router"
@@ -32,9 +31,10 @@ function trendAxis(values: number[], ranking: boolean) {
   throw new Error("Invalid trend range")
 }
 
-function Trend({ rows, season }: { rows: Point[]; season?: string }) {
+function Trend({ rows, active, setSelected }: {
+  rows: Point[]; active: number; setSelected: (season: string) => void
+}) {
   const [metric, setMetric] = useState<"rank" | "score">("rank")
-  const [selected, setSelected] = useState(season)
   const [showReading, setShowReading] = useState(false)
   const timeout = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timeout.current), [])
@@ -43,8 +43,6 @@ function Trend({ rows, season }: { rows: Point[]; season?: string }) {
     setShowReading(true)
     if (!held) timeout.current = window.setTimeout(() => setShowReading(false), 2200)
   }
-  const index = rows.findIndex(row => row.season === selected)
-  const active = index < 0 ? rows.length - 1 : index
   const row = rows[active]
   const ranking = metric === "rank"
   const reading = ranking ? `第 ${row.rank} 名` : `热度 ${formatHeatScore(row.score)}`
@@ -120,21 +118,24 @@ function Trend({ rows, season }: { rows: Point[]; season?: string }) {
 
 export default function CharacterSheet({ target, close }: { target: Target; close: () => void }) {
   const { charId, entry, season, period } = target
+  const [selected, setSelected] = useState<string>()
   const trend = useTrend({ charId, period: "seasonal" })
   const rows = (Array.isArray(trend.data?.rows) ? trend.data.rows : []).filter((r): r is Point =>
     typeof r?.season === "string" && /^\d{4}-(01|04|07|10)$/.test(r.season) &&
     r.rank != null && Number.isSafeInteger(r.rank) && r.rank > 0 &&
     r.score != null && Number.isFinite(r.score) && r.score >= 0)
-  const current = season ? rows.find(r => r.season === season) : rows.at(-1)
-  const work = period === "weekly" ? entry : current ?? trend.data?.work ?? entry
+  const weekly = period === "weekly"
+  const index = rows.findIndex(r => r.season === (selected ?? season))
+  const active = index < 0 ? rows.length - 1 : index
+  const current = rows[active]
+  const work = weekly && !selected ? entry : current ?? trend.data?.work ?? entry
+  const sameSeason = !current || current.season === season
   const gender = work.gender ?? entry.gender
-  const title = [work.animeRaw, work !== entry && work.nameCn, work !== entry && work.nameJp, entry.animeRaw]
+  const title = [work.animeRaw, work !== entry && work.nameCn, work !== entry && work.nameJp, sameSeason && entry.animeRaw]
     .find(value => typeof value === "string" && value.trim())
   // Trends always describe seasonal boards. Never substitute their videos for weekly evidence.
-  const weekly = period === "weekly"
-  const videos = Array.isArray(entry.topVideos) && entry.topVideos.length ? entry.topVideos
-    : weekly ? undefined : current?.topVideos
-  const bgmId = work.bgmId ?? entry.bgmId
+  const videos = weekly || (sameSeason && entry.topVideos?.length) ? entry.topVideos : current?.topVideos
+  const bgmId = work.bgmId ?? (sameSeason ? entry.bgmId : undefined)
   return <BottomSheet title={formatTitle(entry)} onClose={close} className="character-sheet">
     <div className="character-intro">
       <Cover url={entry.coverUrl ?? work.coverUrl} />
@@ -148,18 +149,18 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
     {trend.isPending ? <p className="empty" role="status">正在加载…</p> :
       trend.error ? <p role="alert">加载失败 <button className="action-quiet" onClick={() => trend.refetch()}>重试</button></p> :
       !rows.length ? <p className="empty">暂无季度上榜记录</p> :
-      rows.length > 1 ? <Trend key={charId + ":" + season} rows={rows} season={current?.season} /> : <small>仅上榜 1 季，暂无趋势</small>}
+      rows.length > 1 ? <Trend key={charId + ":" + season} rows={rows} active={active} setSelected={setSelected} /> : <small>仅上榜 1 季，暂无趋势</small>}
     {Array.isArray(videos) && !!videos.length && <div className="character-videos">
-      <small>{weekly ? "近 7 天 · B 站投稿" : formatSeason(season ?? current?.season ?? "") + " · B 站热度明细"}</small>
+      <small>{weekly ? "近 7 天 · B 站投稿" : formatSeason(current?.season ?? season ?? "") + " · B 站热度明细"}</small>
       <VideoEvidence videos={videos} />
     </div>}
     {!!rows.length && <h3>历季上榜记录</h3>}
     {rows.slice().reverse().map(r => {
-      const type = r.gender === "M" ? "male" : r.gender === "F" ? "female" : null
+      const { bgmId } = r
       const content = <><b>#{r.rank}</b><span>{formatSeason(r.season)}<small>{typeof r.animeRaw === "string" && r.animeRaw}</small></span>
         {formatHeatScore(r.score)}</>
-      return type ? <a className="character-season" key={r.season} onClick={close}
-        href={query("#/board", { season: r.season, type })}>{content}<ChevronRight size={15} /></a>
+      return bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0
+        ? <a className="character-season" key={r.season} onClick={close} href={animeLink(bgmId)}>{content}<ChevronRight size={15} /></a>
         : <div key={r.season} className="character-season">{content}</div>
     })}
     {bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0 && <a className="sheet-link" onClick={close} href={animeLink(bgmId)}>

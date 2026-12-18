@@ -61,10 +61,6 @@ function BoardSection({
       label={`${title}前三`}
       priority={primary}
       activeRank={activeRow?.rank ?? null}
-      onSelectRank={rank => {
-        const idx = rows.findIndex(r => r.rank === rank)
-        if (idx >= 0) onActiveChange(idx)
-      }}
     />
 
     <FocusCarousel

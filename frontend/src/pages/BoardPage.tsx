@@ -34,7 +34,10 @@ export default function BoardPage({ menu, kind, select, term }: Props) {
       .join(" ").toLowerCase().includes(keyword)) : entries
   return <section className="board-page">
     <header className="board-title">
-      <a className="icon" href={home} onClick={e => { e.preventDefault(); back(home, "#/") }} aria-label="返回热榜"><ArrowLeft /></a>
+      <a className="icon" href={home} onClick={e => {
+        e.preventDefault()
+        back(home, path => path === "#/" || /^#\/anime\/\d+$/.test(path))
+      }} aria-label="返回"><ArrowLeft /></a>
       <SeasonMenu {...menu} align="left" />
       <h1>完整榜单</h1>
     </header>

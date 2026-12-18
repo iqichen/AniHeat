@@ -170,7 +170,6 @@ function Lead({ row }: { row: CurveRow }) {
 
 function Entry({ row, rank, sort }: { row: CurveRow; rank?: number; sort: Sort }) {
   const season = seasonLabel(row)
-  const byDate = sort === "announceDate" || sort === "startDate"
   return <article className="forecast-row">
     <a href={href(row)}>
       {rank && <small>{String(rank).padStart(2, "0")}</small>}
@@ -181,9 +180,12 @@ function Entry({ row, rank, sort }: { row: CurveRow; rank?: number; sort: Sort }
         {rank && <Progress value={row.pRemain} />}
       </div>
     </a>
-    {byDate && (row.announced || row.status === "announced") && row.announceDate
+    {sort === "startDate" ? row.startDate
+      ? <time className="forecast-announcement" dateTime={row.startDate}>{row.startDate} 开播</time>
+      : <span className="forecast-announcement">开播日期未知</span>
+      : sort === "announceDate" && (row.announced || row.status === "announced") && row.announceDate
       ? <time className="forecast-announcement" dateTime={row.announceDate}>{row.announceDate} 官宣</time>
-      : <ProbabilityPill entry={row} metric={byDate ? "pTotal" : sort} />}
+      : <ProbabilityPill entry={row} metric={sort === "announceDate" ? "pTotal" : sort} />}
   </article>
 }
 
@@ -363,12 +365,7 @@ export default function SequelPage({ params }: { params: URLSearchParams }) {
 }
 
 function Overview({ catalog, seasons }: { catalog: ReturnType<typeof useSeasons>; seasons: string[] }) {
-  const [searchOpen, setSearchOpen] = useState(false)
-  useEffect(() => {
-    const close = () => setSearchOpen(false)
-    window.addEventListener("hashchange", close)
-    return () => window.removeEventListener("hashchange", close)
-  }, [])
+  const [searchOpen, setSearchOpen] = useEntryState("searchOpen", false)
   const [info, setInfo] = useState(false)
   const [picked, setPicked] = useEntryState("picked", "")
   const selectedSeason = seasons.includes(picked) ? picked : seasons[0]

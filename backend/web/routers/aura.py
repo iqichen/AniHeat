@@ -12,7 +12,7 @@ from .heat import decorate
 router = APIRouter(prefix="/api/aura")
 _KINDS = ("anime", "male", "female")
 _SHARED = ("bgm_id", "ip_id", "rank", "rank_delta", "score", "score_change_pct",
-           "season_pct", "historyPct", "video_count", "up_count")
+           "season_pct", "historyPct", "video_count", "up_count", "flags")
 _FORECAST = ("prediction_source", "generation_id", "status", "p_total", "p_remain", "p_next_30", "p_next_90",
              "window_prob", "window_start", "window_end", "announced", "announce_date")
 
@@ -22,7 +22,7 @@ def _summary(row, kind, blocked):
     item.update(anime_id=row["anime_id"], cover_url=row["cover_url"], name_cn=row["name_cn"],
                 top_videos=row["top_videos"])
     if kind == "anime":
-        item.update(title_raw=row["title_raw"], flags=row["flags"])
+        item["title_raw"] = row["title_raw"]
         item["curve"] = record({k: row[k] for k in _FORECAST}) if row["as_of"] else None
         item.update(forecast_context(row, item["curve"]))
         return decorate(item, blocked)

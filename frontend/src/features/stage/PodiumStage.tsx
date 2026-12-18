@@ -17,10 +17,9 @@ type Props = {
   label?: string
   priority?: boolean
   activeRank?: number | null
-  onSelectRank?: (rank: number) => void
 }
 
-export function PodiumStage({ rows, season, period, label = "热度前三", priority = false, activeRank = null, onSelectRank }: Props) {
+export function PodiumStage({ rows, season, period, label = "热度前三", priority = false, activeRank = null }: Props) {
   const openCharacter = useCharacter()
   const first = rows[0]
   if (!first) return null
@@ -37,23 +36,13 @@ export function PodiumStage({ rows, season, period, label = "热度前三", prio
         const title = formatTitle(row)
         const isChar = "charRaw" in row && Boolean(row.charId)
         const href = !isChar && row.bgmId ? animeLink(row.bgmId) : undefined
-        const Target = isChar || (!href && !isActive) ? "button" : href ? "a" : "div"
+        const Target = isChar ? "button" : href ? "a" : "div"
         return <Target key={stageRowKey(row)} href={href}
           className={`podium-col rank-${row.rank}`}
           data-active={isActive || undefined}
-          aria-haspopup={isChar && isActive ? "dialog" : undefined}
+          aria-haspopup={isChar ? "dialog" : undefined}
           aria-label={`第 ${row.rank} 名 ${title}`}
-          onClick={e => {
-            if (onSelectRank && !isActive) {
-              e.preventDefault()
-              onSelectRank(row.rank)
-              return
-            }
-            if (isChar) {
-              e.preventDefault()
-              openCharacter(row, season, period)
-            }
-          }}>
+          onClick={isChar ? () => openCharacter(row, season, period) : undefined}>
           <div className="podium-art-wrap">
             <span className={`podium-num medal-${row.rank}`} aria-hidden="true">{row.rank}</span>
             <div className="podium-art">

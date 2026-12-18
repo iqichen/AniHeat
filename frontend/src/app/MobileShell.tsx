@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react"
 import { Activity, ChartNoAxesColumn, Compass, Search } from "lucide-react"
 import { query } from "../api/http"
+import { useEntryState } from "../lib/router"
 import SeasonMenu, { type SeasonMenuProps } from "../ui/SeasonMenu"
 import { AuraBackdrop, AuraContext } from "../features/stage/AuraBackdrop"
 
@@ -11,18 +12,14 @@ type Props = {
 }
 
 function HomeTopbar({ menu }: Pick<Props, "menu">) {
-  const [search, setSearch] = useState(false)
+  const [search, setSearch] = useEntryState("searchOpen", false)
   const [scrolled, setScrolled] = useState(false)
   const close = () => setSearch(false)
   useEffect(() => {
     const sync = () => setScrolled(window.scrollY > 24)
     sync()
     window.addEventListener("scroll", sync, { passive: true })
-    window.addEventListener("hashchange", close)
-    return () => {
-      window.removeEventListener("scroll", sync)
-      window.removeEventListener("hashchange", close)
-    }
+    return () => window.removeEventListener("scroll", sync)
   }, [])
   return <>
     <header className={"topbar" + (scrolled ? " scrolled" : "")}>

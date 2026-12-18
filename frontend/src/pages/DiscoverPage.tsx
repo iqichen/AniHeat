@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react"
+import { lazy, Suspense, useState, type ReactNode } from "react"
 import { ChevronDown, Crown, Heart, History, Search, Trophy, X } from "lucide-react"
 import { useHeatHall } from "../api/heat"
 import { favorites, recent, type LibraryItem } from "../lib/history"
@@ -66,12 +66,16 @@ function Archive() {
       <h2><Crown size={18} />历季霸权墙 <small>{champions.length} 季</small></h2>
       {!champions.length ? <p>暂无季度记录</p> :
         <div className="champion-wall">
-          {champions.slice(0, allSeasons ? undefined : 12).map(item =>
-            <a key={item.season} href={"#/?season=" + item.season}>
-              <Cover url={item.coverUrl} />
-              <small>{formatSeason(item.season)}</small>
-              <strong>{formatTitle(item)}</strong>
-            </a>)}
+          {champions.slice(0, allSeasons ? undefined : 12).map(item => {
+            const season = "#/?season=" + item.season
+            const href = item.bgmId != null && Number.isSafeInteger(item.bgmId) && item.bgmId > 0 ? animeLink(item.bgmId) : season
+            const title = formatTitle(item)
+            return <div key={item.season}>
+              <a href={href} aria-label={title}><Cover url={item.coverUrl} /></a>
+              <a href={season}><small>{formatSeason(item.season)}</small></a>
+              <a href={href}><strong>{title}</strong></a>
+            </div>
+          })}
         </div>}
       {champions.length > 12 && <button className="archive-more" aria-expanded={allSeasons}
         onClick={() => setAllSeasons(!allSeasons)}>
@@ -103,12 +107,7 @@ function Archive() {
 }
 
 export default function DiscoverPage() {
-  const [searchOpen, setSearchOpen] = useState(false)
-  useEffect(() => {
-    const close = () => setSearchOpen(false)
-    window.addEventListener("hashchange", close)
-    return () => window.removeEventListener("hashchange", close)
-  }, [])
+  const [searchOpen, setSearchOpen] = useEntryState("searchOpen", false)
   const saved = favorites.useItems()
   const history = recent.useItems()
   useAura(saved.find(item => item.coverUrl)?.coverUrl ?? history.find(item => item.coverUrl)?.coverUrl ?? null)

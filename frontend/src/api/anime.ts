@@ -13,7 +13,10 @@ export function useAnimeDetail(bgmId: number | null, series = true) {
   })
 }
 
-export function useSearch(term: string, limit = 12) {
+export const searchLimit = 12
+export const maxSearchLimit = 100
+
+export function useSearch(term: string, limit = searchLimit) {
   const q = term.trim()
   return useQuery({
     queryKey: ["anime", "search", q, limit],

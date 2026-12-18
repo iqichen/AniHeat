@@ -4,6 +4,7 @@ import { Activity, BookOpen, Building2, Flame, Star, type LucideIcon } from "luc
 import type { Detail } from "../api/types"
 import { recent } from "../lib/history"
 import { useAnimeDetail } from "../api/anime"
+import { ApiError } from "../api/http"
 import { LoadError, Skeleton } from "../ui/Skeleton"
 import { forecastLabels } from "../features/kizashi/forecast"
 import { CurvePanel } from "../features/kizashi/CurvePanel"
@@ -48,7 +49,8 @@ function PredictionSignals({ data }: { data: Detail }) {
 }
 
 export default function AnimePage({ id, back }: { id: string; back: () => void }) {
-  const profile = useAnimeDetail(Number(id))
+  const bgmId = Number(id)
+  const profile = useAnimeDetail(bgmId)
   const data = profile.data
   useAura(data?.anime.coverUrl ?? null)
   useEffect(() => {
@@ -56,15 +58,23 @@ export default function AnimePage({ id, back }: { id: string; back: () => void }
     document.title = `${formatTitle(data.anime)} · AniHeat`
     recent.add(data.anime)
   }, [data?.anime])
-  if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return <p className="empty">无效的作品编号</p>
+  const invalid = !Number.isSafeInteger(bgmId) || bgmId <= 0
+  const missing = profile.error instanceof ApiError && profile.error.status === 404
+  if (invalid || missing) return <div className="empty" role="alert">
+    <strong>{invalid ? "无效的作品编号" : "未找到该作品"}</strong>
+    <button className="action-quiet" onClick={back}>返回上一页</button>
+    <a className="link" href="#/">返回热榜</a>
+  </div>
   if (!data) return profile.error ? <LoadError error={profile.error} retry={profile.refetch} /> : <Skeleton variant="profile" />
   const { anime, curve, series, topVideos } = data
   const version = typeof curve?.modelVersion === "string" ? curve.modelVersion.match(/^v?(\d+\.\d+(?:\.\d+)?)/i)?.[1] : null
   const forecast = data.forecastState
   return <article className="profile">
     <ProfileHeader data={data} back={back} />
-    {forecast !== "ready" && (!curve || (forecast !== "announced" && forecast !== "completed")) ?
-      <a className="stage-observe" href="#/sequel">{forecastLabels[forecast]} · 查看续作预测 →</a> :
+    {forecast === "computing" ?
+      <p className="stage-observe" role="status">{forecastLabels[forecast]} · 将自动刷新</p> :
+      forecast !== "ready" && (!curve || (forecast !== "announced" && forecast !== "completed")) ?
+      <a className="stage-observe" href="#/sequel">{forecastLabels[forecast]} · 浏览其他作品的续作预测 →</a> :
       (curve || series) ? <section>
       <div className="model-label"><Activity size={17} strokeWidth={2.4} /> KIZASHI{version && " " + version}
         {curve?.asOf && <span>{curve.asOf} 更新</span>}

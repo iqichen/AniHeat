@@ -101,7 +101,7 @@ def test_stage(client):
     data = get(client, "/api/aura/stage?season=2026-10")
     assert data["season"] == "2026-10"
     common = {"bgmId", "ipId", "coverUrl", "rank", "rankDelta", "score", "scoreChangePct",
-              "seasonPct", "historyPct", "videoCount", "upCount", "topVideos"}
+              "seasonPct", "historyPct", "videoCount", "upCount", "topVideos", "flags"}
     for kind in ("anime", "male", "female"):
         board = get(client, "/api/heat/board", params={"season": data["season"], "type": kind})
         for key in ("boardId", "capturedAt", "indexedAt"):
@@ -109,7 +109,7 @@ def test_stage(client):
         rows = data["top15"][kind]
         assert data["counts"][kind] == len(board["rows"])
         assert len(rows) == min(15, data["counts"][kind])
-        fields = ({"animeId", "titleRaw", "nameCn", "flags", "banLabel", "curve",
+        fields = ({"animeId", "titleRaw", "nameCn", "banLabel", "curve",
                    "forecastState", "predictionSource", "airingStatus"}
                   if kind == "anime" else {"charId", "charRaw", "animeRaw"})
         for row, full in zip(rows, board["rows"]):
@@ -187,6 +187,7 @@ def test_weekly_stage_and_boards(client, tmp_path, monkeypatch):
         assert board["boardId"] == stage["boardId"] and board["boardType"] == kind
         assert board["rows"][0]["score"] == stage["top15"][kind][0]["score"] == 3
         assert board["rows"][0]["historyPct"] == stage["top15"][kind][0]["historyPct"]
+        assert board["rows"][0]["flags"] == stage["top15"][kind][0]["flags"]
 
 
 def test_stage_percentile_cache(tmp_path):

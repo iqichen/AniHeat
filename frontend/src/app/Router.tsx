@@ -36,7 +36,7 @@ export default function Router() {
   const season = stage.data?.season || (requestWeekly ? "" : requested)
   const weekly = stage.data?.period === "weekly"
   const boardLink = (type: Kind, quarter?: string) => query("#/board", {
-    season: quarter, period: quarter ? undefined : "weekly", type, q: params.get("q") ?? undefined
+    season: quarter, period: quarter ? undefined : "weekly", type, q: type === kind ? params.get("q") ?? undefined : undefined
   })
   const menu = {
     season, seasons: stage.data?.seasons ?? [], weekly, hasWeekly: stage.data?.hasWeekly,

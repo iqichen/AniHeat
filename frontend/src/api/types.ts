@@ -33,10 +33,10 @@ export type TopVideo = {
 type Ranked = {
   animeId: Num; bgmId: Num; ipId: string | null; nameCn: string | null; coverUrl: string | null
   rank: number; rankDelta: Num; score: number; scoreChangePct: Num; seasonPct: number
-  historyPct: number; videoCount: number; upCount: number; topVideos: TopVideo[]
+  historyPct: number; videoCount: number; upCount: number; topVideos: TopVideo[]; flags: string[]
 }
 export type StageAnime = Ranked & ForecastContext & {
-  titleRaw: string; flags: string[]; banLabel: string; curve: ForecastSummary | null
+  titleRaw: string; banLabel: string; curve: ForecastSummary | null
 }
 export type StageCharacter = Ranked & { charId: Num; charRaw: string; animeRaw: string; gender: string }
 export type Stage = {
@@ -48,7 +48,7 @@ export type Stage = {
 }
 type BoardForecast = Omit<ForecastSummary, "announced"> & { announced: boolean | null }
 export type BoardRow = Omit<StageAnime, "curve" | keyof ForecastContext> & BoardForecast
-export type CharRow = StageCharacter & BoardForecast & { gender: "M" | "F"; banLabel: string; flags: string[] }
+export type CharRow = StageCharacter & BoardForecast & { gender: "M" | "F"; banLabel: string }
 export type Season = { boardId: number; season: string; capturedAt: string; indexedAt: string; animeCount: number; maleCount: number; femaleCount: number }
 export type Seasons = { seasons: Season[]; currentSeason: string; openSeasons: string[] }
 export type Board = Season & {

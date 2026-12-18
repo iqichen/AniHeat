@@ -52,11 +52,12 @@ export function navigate(to: string, replace = false) {
   window.dispatchEvent(new Event("hashchange"))
 }
 
-export function back(fallback = "#/", source?: string) {
+export function back(fallback = "#/", source?: string | ((path: string) => boolean)) {
   if (goingBack) return
   const entry = history.state?.aniheat
   const from = entry?.id === snapshot.entry.id ? entry.from : undefined
-  if (typeof from === "string" && from.startsWith("#/") && (!source || from.split("?")[0] === source)) {
+  const path = typeof from === "string" ? from.split("?")[0] : ""
+  if (path.startsWith("#/") && (typeof source === "function" ? source(path) : !source || path === source)) {
     goingBack = true
     history.back()
   } else {
