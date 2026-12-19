@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
+from functools import cached_property
+from itertools import islice
 
 from backend.db_v2.v2_schema import season_key
 from backend.heat_index.percentiles import compute_season_percentiles
@@ -43,14 +45,61 @@ def _ambiguous(con):
 
 
 def _terms(row, aliases, blocked, ambiguous):
-    denied = {normalize(a["term"]) for a in aliases if a["verdict"] == "deny"}
     names = {normalize(row["name_cn"]): False, normalize(row["name_jp"]): False}
     for a in aliases:
         if a["verdict"] == "allow":
             key = normalize(a["term"])
             names[key] = names.get(key, False) or a["match_mode"] == "bare_ok"
     return {k: bare or (len(k) >= 3 and k not in ambiguous) for k, bare in names.items()
-            if k and k not in denied and k not in blocked}
+            if k and k not in blocked}
+
+
+def _official_contexts(con, people):
+    """跨季取正式出演作品及 IP 的名称和别名，不让榜单推断成为简称证据。"""
+    contexts = defaultdict(set)
+    for cid, *names in con.execute("""
+        SELECT p.char_id, i.name_cn, i.name_jp, a.name_cn, a.name_jp, x.term
+        FROM appearance p JOIN anime a USING(anime_id) JOIN ip i USING(ip_id)
+        LEFT JOIN alias x ON x.verdict='allow' AND (
+            (x.entity_type='ip' AND x.entity_id=i.ip_id) OR
+            (x.entity_type='anime' AND x.entity_id=CAST(a.anime_id AS TEXT)))
+        WHERE p.char_id IN (SELECT value FROM json_each(?))
+          AND p.bgm_relation IS NOT 'bili_inferred'
+    """, (json.dumps(list(people)),)):
+        contexts[cid].update(k for name in names if len(k := normalize(name)) >= 2)
+    return contexts
+
+
+def _suffixes(name, contexts, denied):
+    key = normalize(name)
+    suffixes = (key[i:] for i in range(1, len(key) - 1))
+    return {s for s in suffixes if s not in denied and not any(s in ctx for ctx in contexts)}
+
+
+class VideoIndex:
+    """共享池只追加 BV。初筛、简称统计、终评复用规范化文本和完整标签倒排表。"""
+
+    def __init__(self, pool=()):
+        self.videos = []
+        self.titles = []
+        self.tags = []
+        self.tagged = defaultdict(set)
+        self.update(pool)
+
+    def update(self, pool):
+        """pool 按插入顺序保留已索引的前缀，只处理本轮补搜的新视频。"""
+        for v in islice(pool, len(self.videos), None):
+            i = len(self.videos)
+            self.videos.append(v)
+            self.titles.append(normalize(v.title))
+            tags = {normalize(tag) for tag in v.tags}
+            self.tags.append(tags)
+            for tag in tags:
+                self.tagged[tag].add(i)
+
+    def contains(self, i, keys):
+        title, tags = self.titles[i], self.tags[i]
+        return any(k in title or k in tags for k in keys)
 
 
 def _strip_super(title: str, supers: tuple[str, ...]) -> str:
@@ -59,33 +108,26 @@ def _strip_super(title: str, supers: tuple[str, ...]) -> str:
     return title
 
 
-def _candidates(pool, terms, contexts=None):
+def _candidates(index, terms, contexts):
     """单字仅查完整标签。其余词只在含首两个字的标题里补查子串；若词是所属番名/IP名的子串，标题匹配前先剔除番名。"""
-    tags, prefixes = defaultdict(set), defaultdict(list)
-    titles = [normalize(v.title) for v in pool]
+    prefixes = defaultdict(list)
+    titles = index.titles
     needed = {key[:2] for names in terms.values() for key in names if len(key) > 1}
-    for i, v in enumerate(pool):
-        for tag in v.tags:
-            tags[normalize(tag)].add(i)
-        title = titles[i]
+    for i, title in enumerate(titles):
         for prefix in {title[j:j + 2] for j in range(len(title) - 1)} & needed:
             prefixes[prefix].append(i)
 
     candidates = defaultdict(dict)
     for pair, names in terms.items():
-        ctx_terms = contexts.get(pair[0], ()) if contexts else ()
+        ctx_terms = contexts[pair[0]]
         for key, bare in names.items():
-            tagged = tags.get(key, set())
+            tagged = index.tagged.get(key, set())
             indices = tagged
             if len(key) > 1:
                 supers = tuple(sorted((c for c in ctx_terms if len(c) > len(key) and key in c),
                                       key=len, reverse=True))
-                if supers:
-                    indices = tagged.union(i for i in prefixes.get(key[:2], ())
-                                           if i not in tagged and key in _strip_super(titles[i], supers))
-                else:
-                    indices = tagged.union(i for i in prefixes.get(key[:2], ())
-                                           if i not in tagged and key in titles[i])
+                indices = tagged.union(i for i in prefixes.get(key[:2], ())
+                                       if i not in tagged and key in _strip_super(titles[i], supers))
             for i in indices:
                 hits = candidates[i]
                 hits[pair] = hits.get(pair, False) or bare
@@ -136,12 +178,17 @@ class CharacterHeatEngine:
             """, (json.dumps(list(map(str, people))),)):
                 aliases[int(row["entity_id"])].append(row)
             ambiguous = _ambiguous(con)
+            denied = {cid: {normalize(a["term"]) for a in aliases[cid] if a["verdict"] == "deny"}
+                      for cid in people}
+            official = _official_contexts(con, people)
+            shorts = {cid: _suffixes(people[cid]["name_cn"], ctx, denied[cid])
+                      for cid, ctx in official.items() if people[cid]["gender"] in ("M", "F")}
             queries = {}
             for aid, cid in terms:
                 t = targets[aid]
                 blocked = {normalize(n) for n in (t.title, t.ip_name, t.name_jp)}
                 person = people[cid]
-                names = _terms(person, aliases[cid], blocked, ambiguous)
+                names = _terms(person, aliases[cid], blocked | denied[cid], ambiguous)
                 terms[aid, cid] = names
                 if aid != person["anime_id"]:
                     continue
@@ -160,7 +207,7 @@ class CharacterHeatEngine:
                 SELECT anime_id FROM anime WHERE ip_order IS NULL
                   AND anime_id IN (SELECT value FROM json_each(?))
             """, (target_ids,))}
-        return CharacterRoster(targets, people, terms, side, queries)
+        return CharacterRoster(targets, people, terms, side, queries, official, shorts)
 
     def score(self, season: str, pool: list[VideoRecord], *,
               anime_scores: dict[int, float] | None = None, **kwargs):
@@ -176,6 +223,19 @@ class CharacterRoster:
     terms: dict[tuple[int, int], dict[str, bool]]
     side: set[int]
     queries: dict[int, str]
+    official: dict[int, set[str]]
+    shorts: dict[int, set[str]]
+
+    @cached_property
+    def _contexts(self):
+        return {aid: {normalize(k) for k in (*t.search_terms, t.title, t.ip_name, t.name_jp)} - {""}
+                for aid, t in self.targets.items()}
+
+    @cached_property
+    def _side_contexts(self):
+        # 外传的专有标题优先于同 IP 共用词，避免正篇借共用词命中外传。
+        return {aid: self._contexts[aid] - {normalize(self.targets[aid].ip_name), "剧场版", "电影", "外传"}
+                for aid in self.side if aid in self.targets}
 
     def _self_titled_scores(self, anime_scores):
         if not anime_scores:
@@ -184,7 +244,8 @@ class CharacterRoster:
                 for cid, coeff in SELF_TITLED_COEFFICIENTS.items()
                 if cid in self.people and (aid := self.people[cid]["anime_id"]) in anime_scores}
 
-    def search_plan(self, boards, weekly, *, anime_scores: dict[int, float] | None = None):
+    def search_plan(self, boards, weekly, *, anime_scores: dict[int, float] | None = None,
+                    selected: list[int] | None = None):
         derived = self._self_titled_scores(anime_scores)
         limit, extra = (10, 3) if weekly else (20, 5)
         plan = []
@@ -194,17 +255,40 @@ class CharacterRoster:
             rest = sorted((e.char_id for e in eligible[len(head):]),
                           key=lambda cid: -(self.people[cid]["screen_score"] or 0))
             for i, cid in enumerate((head + rest)[:limit]):
+                if selected is not None:
+                    selected.append(cid)
                 term = self.queries[cid]
                 plan.append((term, "click", 1))
                 if i < extra:
                     plan.append((term, "totalrank", 1) if weekly else (term, "click", 2))
         return plan
 
-    def score(self, pool: list[VideoRecord], *, eval_ts: int | None = None,
+    def _short_hits(self, index, cid):
+        for word in self.shorts.get(cid, ()):
+            for i in index.tagged.get(word, ()):
+                if index.contains(i, self.official[cid]):
+                    yield word, i
+
+    def short_plan(self, index, selected, searched):
+        plan = []
+        seen = set(searched)
+        for cid in selected:
+            counts = Counter(word for word, _ in self._short_hits(index, cid))
+            if counts:
+                word = min(counts, key=lambda s: (-counts[s], -len(s), s))
+                query = (word, "click", 1)
+                if query not in seen:
+                    seen.add(query)
+                    plan.append(query)
+        return plan
+
+    def score(self, pool: list[VideoRecord] | VideoIndex, *, eval_ts: int | None = None,
               half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
-              top_k_videos: int = 3, drop_zero: bool = False,
+              top_k_videos: int = 3, drop_zero: bool = False, include_shorts: bool = True,
               anime_scores: dict[int, float] | None = None) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
-        targets, people, terms, side = self.targets, self.people, self.terms, self.side
+        targets, people, terms = self.targets, self.people, self.terms
+        index = pool if isinstance(pool, VideoIndex) else VideoIndex(pool)
+        pool = index.videos
         derived = self._self_titled_scores(anime_scores)
         if derived:
             terms = {key: names for key, names in terms.items() if key[1] not in derived}
@@ -212,40 +296,35 @@ class CharacterRoster:
             eval_ts = timeutil.ts()
         if baseline is None:
             baseline = compute_dynamic_baseline([v for v in pool if v.pubdate <= eval_ts])
-        contexts = {aid: {normalize(k) for k in (*t.search_terms, t.title, t.ip_name, t.name_jp)} - {""}
-                    for aid, t in targets.items()}
-        # 外传的专有标题优先于同 IP 共用词，避免正篇借共用词命中外传。
-        specific = {aid: contexts[aid] - {normalize(targets[aid].ip_name), "剧场版", "电影", "外传"}
-                    for aid in side if aid in targets}
-        videos = defaultdict(list)
+        contexts, specific = self._contexts, self._side_contexts
+        hits_by_char = defaultdict(set)
         owners = defaultdict(Counter)
-        candidates = _candidates(pool, terms, contexts)
+        candidates = _candidates(index, terms, contexts)
         for i in sorted(candidates):
-            v = pool[i]
-            title = normalize(v.title)
-            tags = {normalize(k) for k in v.tags}
-
-            def contains(keys):
-                return any(k in title or k in tags for k in keys)
-
-            explicit = {aid for aid, keys in specific.items() if contains(keys)}
+            explicit = {aid for aid, keys in specific.items() if index.contains(i, keys)}
             for aid in specific:
                 t = targets[aid]
-                if t.ip_name and contains([normalize(t.ip_name)]) and contains(("剧场版", "电影", "映画", "大电影", "外传")):
+                if (t.ip_name and index.contains(i, [normalize(t.ip_name)])
+                        and index.contains(i, ("剧场版", "电影", "映画", "大电影", "外传"))):
                     explicit.add(aid)
-            context = explicit | {aid for aid, keys in contexts.items() if aid not in specific and contains(keys)}
+            context = explicit | {aid for aid, keys in contexts.items()
+                                  if aid not in specific and index.contains(i, keys)}
             side_ips = {targets[aid].ip_id for aid in explicit}
-            hits = set()
             for (aid, cid), standalone in candidates[i].items():
                 if context and aid not in context:
                     continue
                 if targets[aid].ip_id in side_ips and aid not in explicit:
                     continue
                 if standalone or aid in context:
-                    hits.add(cid)
+                    hits_by_char[cid].add(i)
                     owners[cid][aid] += 1
-            for cid in hits:
-                videos[cid].append(v)
+
+        # 简称只补视频，不为某部作品投归属票。按池序合并，避免重复计分。
+        if include_shorts:
+            for cid in self.shorts:
+                if cid not in derived:
+                    for _, i in self._short_hits(index, cid):
+                        hits_by_char[cid].add(i)
 
         boards = {"M": [], "F": []}
         by_anime = defaultdict(list)
@@ -261,7 +340,8 @@ class CharacterRoster:
                         0, 0, top_videos=(), char_id=cid))
                 continue
             raw = raw_contributions(
-                videos[cid], baseline, half_days=half_days, eval_ts=eval_ts)
+                [pool[i] for i in sorted(hits_by_char[cid])], baseline,
+                half_days=half_days, eval_ts=eval_ts)
             if drop_zero and raw.total <= 0:
                 continue
             leaders = owners[cid].most_common(2)

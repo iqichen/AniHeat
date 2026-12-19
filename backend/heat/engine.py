@@ -15,7 +15,7 @@ from backend.db_v2.v2_schema import season_key
 from backend.lib import timeutil
 from backend.lib.db import CACHE_DIR
 
-from .character import CharacterHeatEngine
+from .character import CharacterHeatEngine, VideoIndex
 from .client import BiliSearchClient
 from .models import AnimeTarget, BoardResult, SearchOutcome, SearchResult, VideoRecord
 from .scoring import (
@@ -227,12 +227,33 @@ class HeatEngine:
         roster = CharacterHeatEngine(self.store.db_path).load_season(season)
         anime_scores = {e.anime_id: e.score for e in entries}
         params = dict(half_days=half, eval_ts=eval_ts, baseline=baseline, anime_scores=anime_scores)
+        index = VideoIndex(videos.values())
+        begin = _begin(start)
+        selected = []
+        plan = []
         if windows and roster.queries:
-            rough = roster.score(list(videos.values()), **params)
-            plan = roster.search_plan(rough, weekly, anime_scores=anime_scores)
+            # 锁定原有补搜名单，简称不参与抢占名额。
+            rough = roster.score(index, include_shorts=False, top_k_videos=0, **params)
+            plan = roster.search_plan(rough, weekly, anime_scores=anime_scores, selected=selected)
             if plan:
-                stats["character_outcomes"] = await self._supplement(plan, videos, _begin(start), eval_ts)
-        males, females = roster.score(list(videos.values()), drop_zero=True, **params)
+                stats["character_outcomes"] = await self._supplement(plan, videos, begin, eval_ts)
+                index.update(videos.values())
+
+        # 反哺的 Top 30、UP 数、归属全部冻结在原补搜池，避免简称间接改变门槛。
+        appearance_boards = ((), ())
+        if publish and not weekly:
+            appearance_boards = roster.score(index, include_shorts=False, drop_zero=True,
+                                             top_k_videos=0, **params)
+
+        # 番剧初筛也已查询过 click 首页（其时间窗覆盖角色补搜窗口）。
+        searched = {(term, "click", 1) for t in targets if not t.is_sensitive for term in t.search_terms}
+        extra = roster.short_plan(index, selected, searched.union(plan))
+        stats["short_queries"] = len(extra)
+        stats["short_outcomes"] = {}
+        if extra:
+            stats["short_outcomes"] = await self._supplement(extra, videos, begin, eval_ts)
+            index.update(videos.values())
+        males, females = roster.score(index, drop_zero=True, **params)
         stats["merged_videos"] = len(videos)
         if dump_cache is not None:
             path = dump_cache if dump_cache.suffix == ".json" else dump_cache / f"{season}-{period_type}.json"
@@ -243,7 +264,7 @@ class HeatEngine:
         result = BoardResult(season, period_type, timeutil.iso(timeutil.from_ts(eval_ts)), half,
                              ALGORITHM_VERSION, entries, baseline, stats)
         if publish:
-            self.store.publish_board(result, males=males, females=females)
+            self.store.publish_board(result, males=males, females=females, appearance_boards=appearance_boards)
         return result
 
     async def compute_ip_heat(self, target_id: str | int, *, save: bool = True) -> dict:

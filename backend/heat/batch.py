@@ -40,7 +40,7 @@ def _quarters(start, end, seasons):
 def _healthy(stats, max_pkt):
     if not isinstance(stats, dict):
         return False
-    for outcomes in (stats.get("outcomes"), stats.get("character_outcomes", {})):
+    for outcomes in (stats.get("outcomes"), stats.get("character_outcomes", {}), stats.get("short_outcomes", {})):
         if not isinstance(outcomes, dict):
             return False
         packet, error = outcomes.get("packet", 0), outcomes.get("error", 0)

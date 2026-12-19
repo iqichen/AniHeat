@@ -165,7 +165,8 @@ class HeatStore:
         return list(pending)
 
     def publish_board(self, result: BoardResult, males: Sequence[ScoredEntry] | None = None,
-                      females: Sequence[ScoredEntry] | None = None) -> int:
+                      females: Sequence[ScoredEntry] | None = None, *,
+                      appearance_boards: tuple[Sequence[ScoredEntry], Sequence[ScoredEntry]] = ((), ())) -> int:
         season, period = result.season, result.period_type
         key = season
         stamp = timeutil.parse(result.as_of)
@@ -221,7 +222,8 @@ class HeatStore:
                         self._write_entry(con, run, kind, self._with_delta(e, old))
             if period == "seasonal" and promote:
                 if males is not None and females is not None:
-                    self.sync_appearances_from_heat(con, males, females)
+                    # 缺少独立的主名/显式别名证据时，不回退到含简称的展示榜。
+                    self.sync_appearances_from_heat(con, *appearance_boards)
                 con.execute("""
                     DELETE FROM ranking_run
                     WHERE season=? AND period_type='seasonal' AND is_current=0 AND run_id<>?
@@ -230,7 +232,7 @@ class HeatStore:
 
     @staticmethod
     def sync_appearances_from_heat(con, males, females, *, min_ups: int = 5, top_n: int = 30) -> int:
-        """用当季 B 站高热角色反哺补录漏挂的 appearance（不覆盖已有记录）。"""
+        """仅接收原补搜池的主名/显式别名榜，补录漏挂的 appearance。"""
         rows = [
             (e.anime_id, e.char_id, 1, "bili_inferred")
             for board in (males[:top_n], females[:top_n])

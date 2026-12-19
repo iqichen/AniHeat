@@ -10,7 +10,7 @@ import pytest
 
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.heat.char_screen import CharacterScreener
-from backend.heat.character import CharacterHeatEngine
+from backend.heat.character import CharacterHeatEngine, VideoIndex, _suffixes
 from backend.heat.engine import HeatEngine
 from backend.heat.models import SearchOutcome, SearchResult, VideoRecord
 from backend.heat.scoring import derive_search_terms
@@ -443,3 +443,121 @@ def test_char_name_substring_of_anime_title(database):
     _, females = CharacterHeatEngine(database).score_season(SEASON, pool, eval_ts=NOW)
     assert [e.char_id for e in females] == [201]
     assert {v.bvid for v in females[0].top_videos} == {"char_title", "char_tag"}
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("菲伦", set()), ("高松灯", {"松灯"}), ("千早 爱音", {"早爱音", "爱音"}),
+    ("牧濑红莉栖", {"濑红莉栖", "红莉栖", "莉栖"}),
+    ("江户川柯南", {"户川柯南", "川柯南"}), ("丰川祥子", {"川祥子"}),
+])
+def test_v4_suffixes(name, expected):
+    assert _suffixes(name, {"名侦探柯南"}, {"祥子"}) == expected
+
+
+def test_short_tags_require_official_context_and_do_not_override_explicit_names(database):
+    with open_v2(database) as con:
+        con.executescript("""
+            INSERT INTO ip(ip_id,name_cn) VALUES('m','BanG Dream! It''s MyGO!!!!!');
+            INSERT INTO anime(anime_id,ip_id,ip_order,name_cn,season)
+              VALUES(5,'m',1,'迷途之子','2023-04');
+            INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES
+              (31,'a','千早爱音','F'),(32,'a','三角初华','F'),(33,'a','后藤一里','F'),
+              (34,'a','雪之下雪乃','F'),(35,'a','爱蜜莉雅','F'),(36,'a','丰川祥子','F');
+            INSERT INTO appearance(anime_id,char_id,bgm_relation)
+              SELECT 5,char_id,'主角' FROM character;
+            INSERT INTO appearance(anime_id,char_id,bgm_relation)
+              VALUES(4,31,'bili_inferred'),(1,31,NULL);
+        """)
+    store = HeatStore(database)
+    store.save_alias("ip", "m", "MyGO")
+    store.save_alias("anime", 5, "乐团")
+    store.save_alias("anime", 5, "爱", verdict="allow")
+    store.save_alias("char", 36, "祥 子", verdict="deny")
+    roster = CharacterHeatEngine(database).load_season(SEASON)
+    pool = [
+        _video("title_ctx", "【ＭｙＧＯ】", ("爱 音", "爱音")),
+        _video("tag_ctx", "剪辑", ("乐团", "爱音")),
+        _video("both", "星之旅 千早爱音", ("爱音",)),
+        _video("plain", "千早爱音"),
+        _video("substring", "MyGO 爱音乐 大电影一里 神代雪乃 阿尔托莉雅", ("千早爱音剪辑",)),
+        _video("wrong_tag", "MyGO", ("神代雪乃", "阿尔托莉雅", "一里路", "爱音乐")),
+        _video("other_ip", "终末地", ("初华",)),
+        _video("inferred", "常青树", ("爱音",)),
+        _video("short_ctx", "爱", ("爱音",)),
+        _video("partial_ctx", "剪辑", ("MyGO同人", "爱音")),
+        _video("denied", "MyGO", ("祥子",)),
+    ]
+    _, females = roster.score(pool, eval_ts=NOW, drop_zero=True, top_k_videos=20)
+    assert [(e.char_id, e.video_count) for e in females] == [(31, 4)]
+    assert {v.bvid for v in females[0].top_videos} == {"title_ctx", "tag_ctx", "both", "plain"}
+    assert females[0].score == pytest.approx(200_000)
+    assert roster.short_plan(VideoIndex(pool), [31, 36], []) == [("爱音", "click", 1)]
+
+
+def test_short_plan_counts_distinct_videos_and_excludes_collisions(database):
+    with open_v2(database) as con:
+        con.executescript("""
+            INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES
+              (31,'a','牧濑红莉栖','F'),(32,'a','孙悟空','M'),(33,'a','三角初华','F');
+            INSERT INTO appearance(anime_id,char_id) VALUES(1,31),(1,32),(1,33);
+        """)
+    roster = CharacterHeatEngine(database).load_season(SEASON)
+    pool = [
+        _video("a", "星之旅", ("红莉栖", "红莉栖", "初华")),
+        _video("b", "星之旅", ("莉栖",)),
+        _video("c", "剪辑", ("星之旅", "莉栖")),
+        _video("d", "西游记", ("悟空",)),
+    ]
+    index = VideoIndex(pool)
+    plan = roster.short_plan(index, [31, 32], [])
+    assert plan == [("莉栖", "click", 1)]
+    assert roster.short_plan(index, [31, 32], plan) == []
+    assert roster.short_plan(VideoIndex(pool[:2]), [31], []) == [("红莉栖", "click", 1)]
+    assert not roster.score(pool, eval_ts=NOW, drop_zero=True)[0]
+
+
+@pytest.mark.parametrize("period", ["seasonal", "weekly"])
+def test_v4_extra_search_preserves_baseline_and_isolates_appearance(database, monkeypatch, period):
+    from backend.heat import batch, scoring
+    from backend.lib import timeutil
+    from backend.version import HEAT_ALGO
+
+    monkeypatch.setattr(timeutil, "ts", lambda: NOW)
+    with open_v2(database) as con:
+        con.executescript("""
+            INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES
+              (31,'a','千早爱音','F'),(32,'a','三角初华','F'),(33,'a','椎名立希','F');
+            INSERT INTO appearance(anime_id,char_id) VALUES(1,31),(1,32),(1,33);
+        """)
+    original = dict(bvid="base", title="星之旅 第二季", play=100, pubdate=NOW, duration="1:00", mid=1)
+    strong = [dict(original, bvid=str(i), mid=i, title="千早爱音 三角初华" if i < 5 else "三角初华")
+              for i in range(1, 6)]
+    seed = dict(original, bvid="seed", mid=6, tag="爱音")
+    extra = dict(original, bvid="extra", mid=7, play=10**6, tag="爱音,立希")
+
+    async def search(term, **kwargs):
+        if term == "千早爱音":
+            return SearchResult(SearchOutcome.VIDEOS, [*strong, seed])
+        if term == "爱音":
+            return SearchResult(SearchOutcome.VIDEOS, [seed, extra])
+        return SearchResult(SearchOutcome.VIDEOS, [original])
+
+    client = AsyncMock()
+    client.search_videos.side_effect = search
+    result = asyncio.run(HeatEngine(db_path=database, client=client).run_season(SEASON, period_type=period))
+    calls = client.search_videos.await_args_list
+    assert [(c.kwargs["order"], c.kwargs["page"]) for c in calls if c.args[0] == "爱音"] == [("click", 1)]
+    assert not any(c.args[0] == "立希" for c in calls)  # 不递归补搜
+    assert result.algorithm_version == scoring.ALGORITHM_VERSION == batch.HEAT_ALGO == HEAT_ALGO == "heat-v4"
+    assert result.baseline["p0"] == 100 and result.entries[0].video_count == 1
+    assert result.stats["short_queries"] == 1 and result.stats["short_outcomes"] == {"videos": 1}
+    assert result.stats["merged_videos"] == 8
+    assert batch._healthy(result.stats, 0)
+    assert not batch._healthy(dict(result.stats, short_outcomes={"packet": 1}), 0)
+    with open_v2(database, readonly=True) as con:
+        assert dict(con.execute("""
+            SELECT char_id,up_count FROM ranking_entry JOIN ranking_run USING(run_id)
+            WHERE period_type=? AND is_current=1 AND entity_type='char_f'
+        """, (period,))) == {31: 6, 32: 5, 33: 1}
+        inferred = [r[0] for r in con.execute("SELECT char_id FROM appearance WHERE bgm_relation='bili_inferred'")]
+        assert inferred == ([32] if period == "seasonal" else [])
