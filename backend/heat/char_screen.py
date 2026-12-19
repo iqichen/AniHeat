@@ -7,23 +7,21 @@ import argparse
 import json
 import re
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from math import log1p, sqrt
 from pathlib import Path
 
-import requests
+from anidb import CATALOG
+from anidb.ingest.characters import fetch_cast, tag_info
 
-from backend.version import USER_AGENT
 from backend.db_v2.v2_schema import season_key
 from backend.lib import timeutil
 
-from .schema import read_only, read_write
+from .schema import ranking_inputs, read_write
 from .scoring import normalize
 from .store import HeatStore
 
 
-BGM_API = "https://api.bgm.tv/v0"
 
 
 def _gender(value):
@@ -49,7 +47,7 @@ def _fields(detail):
 
 def _reference(path):
     by_id, by_name = {}, {}
-    with read_only(path) as con:
+    with ranking_inputs(path) as con:
         for r in con.execute("""
             SELECT bgm_char_id,ip_id,name_cn,name_jp,gender FROM character WHERE status='active'
         """):
@@ -110,17 +108,14 @@ class CharacterScreener:
         if not name:
             return 0
         if self.fetch_tags and name not in self.tags:
-            response = requests.get("https://api.bilibili.com/x/tag/info",
-                                    params={"tag_name": name}, timeout=15)
-            response.raise_for_status()
-            self.tags[name] = response.json().get("data") or {}
+            self.tags[name] = tag_info(name)
         value = self.tags.get(name, 0)
         if isinstance(value, dict):
             value = (value.get("data") or value).get("count", {}).get("use", 0)
         return max(0, int(value or 0))
 
     def _heat(self, season, targets):
-        with read_only(self.store.db_path) as con:
+        with ranking_inputs(self.store.db_path) as con:
             scores = dict(con.execute("""
                 SELECT anime_id,score FROM ranking_run JOIN ranking_entry USING(run_id)
                 WHERE season=? AND period_type='seasonal' AND is_current=1 AND status<>'draft'
@@ -173,27 +168,7 @@ class CharacterScreener:
         missing = [k for k in dict.fromkeys(keys) if k and str(k) not in group]
         if not missing:
             return
-        import httpx
-        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-        client = httpx.Client(headers=headers, timeout=12)
-        def fetch(k):
-            url = f"{BGM_API}/subjects/{k}/characters" if kind == "subjects" else f"{BGM_API}/characters/{k}"
-            for _ in range(2):
-                try:
-                    r = client.get(url)
-                    if r.status_code == 200:
-                        data = r.json()
-                        if isinstance(data, list if kind == "subjects" else dict):
-                            return str(k), data
-                except (httpx.HTTPError, ValueError, OSError):
-                    pass
-            raise RuntimeError(f"Bangumi 请求失败 {kind}/{k}，取消本季初筛")
-        try:
-            with ThreadPoolExecutor(max_workers=10) as pool:
-                for k, val in pool.map(fetch, missing):
-                    group[k] = val
-        finally:
-            client.close()
+        fetch_cast(kind, missing, group)
 
     def _want_fetch(self, item, total_cast):
         if not item.get("has_cv", bool(item.get("actors"))):
@@ -209,7 +184,7 @@ class CharacterScreener:
         self._prefetch("characters", [int(item["id"]) for item in want_cur])
         cast = {c.bgm_char_id: c for item in want_cur if (c := self._candidate(t, t.anime_id, item))}
         if heat >= .35:
-            with read_only(self.store.db_path) as con:
+            with ranking_inputs(self.store.db_path) as con:
                 previous = con.execute("""
                     SELECT p.anime_id,p.bgm_id FROM anime a JOIN anime p ON p.ip_id=a.ip_id
                     WHERE a.anime_id=? AND p.ip_order<a.ip_order AND p.bgm_id IS NOT NULL
@@ -268,6 +243,8 @@ class CharacterScreener:
                       gender=CASE WHEN character.gender='U' THEN excluded.gender ELSE character.gender END,
                       updated_at=excluded.updated_at RETURNING char_id
                 """, (c.ip_id, c.bgm_char_id, c.name_cn, c.name_jp, c.gender, now)).fetchone()[0]
+                if self.store.db_path.resolve() == CATALOG:
+                    con.execute("INSERT OR IGNORE INTO heat.eligible_character VALUES (?)", (key,))
                 if has_cover:
                     images = self._get("characters", c.bgm_char_id).get("images") or {}
                     cover = images.get("large") or images.get("medium")

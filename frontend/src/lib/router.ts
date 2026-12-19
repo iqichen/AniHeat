@@ -101,6 +101,25 @@ export function useShelfPosition(key: string) {
   }, [values, key])
 }
 
+// A modal can be hidden before React detaches its ref, so save while it is visible.
+export function useListPosition(key: string, scope: string) {
+  const values = viewFor(snapshot.entry.id).values
+  return useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const saved = values.get(key) as { scope: string; y: number } | undefined
+    // showModal() runs in a parent layout effect, after the list is attached.
+    const frame = requestAnimationFrame(() => {
+      el.scrollTop = saved?.scope === scope ? saved.y : 0
+    })
+    const remember = () => values.set(key, { scope, y: el.scrollTop })
+    el.addEventListener("scroll", remember)
+    return () => {
+      cancelAnimationFrame(frame)
+      el.removeEventListener("scroll", remember)
+    }
+  }, [values, key, scope])
+}
+
 // Keep UI state local to this history entry, including when a page is remounted.
 export function useEntryState<T>(key: string, initial: T) {
   const values = viewFor(snapshot.entry.id).values

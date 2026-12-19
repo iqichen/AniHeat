@@ -40,10 +40,7 @@ logs/
 *.sqlite*
 cache/
 
-# 模型大体积调试包（仅允许 kizashi/weights/ 下轻量线上权重入库）
-kizashi/weights/*.pkl
-!kizashi/weights/shape.pkl
-!kizashi/weights/2.4kizashi_v24_final15_cat_f15_904_2026-12-16.pkl
+*.pkl
 
 # 大体积字体与音频文件
 *.ttc

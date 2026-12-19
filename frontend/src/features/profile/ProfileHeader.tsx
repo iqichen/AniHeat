@@ -13,11 +13,13 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
   const title = formatTitle(anime)
   const tags = [...new Set((anime.tags ?? []).map(t => t.trim()).filter(Boolean))].slice(0, 8)
   const primary = [
-    anime.season ? formatSeason(anime.season) : anime.startDate,
+    anime.startDate && (anime.heatBasis || anime.type === "剧场版") ? `首发 ${anime.startDate}` :
+      anime.season ? formatSeason(anime.season) : anime.startDate,
     anime.episodes != null && anime.episodes > 0 && `全 ${anime.episodes} 话`
   ].filter(Boolean).join(" · ")
   const ranked = heatHistory.filter(r => r.score != null)
-  const best = ranked.filter(r => r.season === anime.season).sort((a, b) => b.score! - a.score!)[0] ?? ranked.at(-1)
+  const best = ranked.filter(r => r.season === (anime.heatSeason ?? anime.season))
+    .sort((a, b) => b.score! - a.score!)[0] ?? ranked.at(-1)
   const hasProb = curve?.pRemain != null && data.forecastState === "ready"
   const ratings = [
     anime.bgmScore != null && ["Bangumi", formatNumber(anime.bgmScore)],
@@ -41,6 +43,10 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
         <h1>{title}</h1>
         {anime.nameJp && anime.nameJp !== title && <small>{anime.nameJp}</small>}
         {primary && <p>{primary}</p>}
+        {anime.heatBasis === "bili_discussion" && anime.heatDate && <p>B 站集中讨论始于 {anime.heatDate}</p>}
+        {anime.heatBasis?.startsWith("yuc_") && anime.heatSeason && anime.heatSource?.startsWith("https://yuc.wiki/") &&
+          <p>热度归季 {formatSeason(anime.heatSeason)} · <a className="link" target="_blank" rel="noreferrer"
+            href={anime.heatSource}>長門有C ↗</a></p>}
         {!!tags.length && <div className="credit-tags profile-tags">
           {tags.map(tag => <span key={tag}>{tag}</span>)}
         </div>}

@@ -5,21 +5,20 @@ import shutil
 import subprocess
 import tarfile
 
-from kizashi.version import MODEL_NAME
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def files():
     paths = ["serve.py", "scripts/deploy.sh", "requirements.txt", "requirements.lock.txt",
-             "proxy/scheduler.json", "proxy/gen.py", "proxy/local_pool.py", "kizashi/weights/shape.pkl",
-             f"kizashi/weights/{MODEL_NAME}.pkl"]
-    for folder in ("backend", "kizashi/inference", "scripts"):
+             "proxy/scheduler.json", "proxy/gen.py", "proxy/local_pool.py"]
+    for folder in ("backend", "scripts"):
         for path in (ROOT / folder).rglob("*.py"):
             if path.parent.name == "ingest" and path.name.startswith("enrich"):
                 continue
             paths.append(path.relative_to(ROOT).as_posix())
-    paths.extend(["kizashi/__init__.py", "kizashi/version.py", "frontend/dist/index.html"])
+    paths.extend(["frontend/dist/index.html"])
     for folder in ("proxy/systemd", "scripts/systemd", "frontend/dist"):
         for path in (ROOT / folder).rglob("*"):
             if path.is_file() and path.suffix in {".timer", ".service", ".sh", ".js", ".css", ".png", ".svg", ".ico", ".webmanifest", ".txt"}:

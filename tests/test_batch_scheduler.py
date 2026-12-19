@@ -110,8 +110,8 @@ def test_resume_requires_current_fresh_healthy_record():
         ]
     ]
     with (patch.object(batch.Path, "exists", return_value=True),
-          patch.object(batch.sqlite3, "connect") as connect):
-        db = connect.return_value
+          patch("backend.db_v2.v2_schema.open_v2") as connect):
+        db = connect.return_value.__enter__.return_value
         db.execute.side_effect = [MagicMock(), rows]
         assert batch._completed("fake.db", "seasonal", date(2026, 1, 1), 10) == {"2020-01"}
         query, params = db.execute.call_args.args

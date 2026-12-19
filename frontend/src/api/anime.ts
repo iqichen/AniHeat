@@ -18,9 +18,11 @@ export const maxSearchLimit = 100
 
 export function useSearch(term: string, limit = searchLimit) {
   const q = term.trim()
-  return useQuery({
+  return useQuery<Search>({
     queryKey: ["anime", "search", q, limit],
     enabled: !!q,
+    // Expanding a search should keep existing rows mounted, never a different term's rows.
+    placeholderData: (previous, query) => query?.queryKey[2] === q ? previous : undefined,
     queryFn: ({ signal }) => request<Search>(query("/search", { q, limit }), { signal }),
     staleTime: 120_000
   })

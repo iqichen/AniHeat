@@ -8,6 +8,7 @@ import os
 
 from backend.db_v2.v2_schema import open_v2
 from backend.version import DB_SCHEMA_VERSION
+from anidb import CATALOG
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 项目根目录
 DATA_DIR = os.path.join(APP_DIR, "data")
@@ -15,7 +16,7 @@ CACHE_DIR = os.path.join(APP_DIR, "cache")
 LOG_DIR = os.path.join(CACHE_DIR, "logs")
 WEB_DB = os.environ.get("ANIHEAT_WEB_DB") or os.path.join(DATA_DIR, "web.db")  # 网站运行数据：事件、访问统计、日表
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
-ANIME_DB = os.environ.get("ANIHEAT_ANIME_DB") or os.path.join(DATA_DIR, "anime.db")
+ANIME_DB = os.environ.get("ANIHEAT_ANIME_DB") or str(CATALOG)
 SETTLED_JSON = os.environ.get("ANIHEAT_SETTLED_JSON") or os.path.join(DATA_DIR, "settled.json")  # 不常改：热度口径
 
 

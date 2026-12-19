@@ -14,4 +14,4 @@ UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/home/aniheat/aniheat/data /home/aniheat/aniheat/cache /home/aniheat/aniheat/proxy
+ReadWritePaths=/home/aniheat/aniheat/data /home/aniheat/aniheat/cache /home/aniheat/aniheat/proxy /home/aniheat/AniDB/data

@@ -10,7 +10,11 @@ umask 077
 mkdir -p cache data proxy
 export PYTHONDONTWRITEBYTECODE=1
 python=.venv/bin/python
-for file in admin.env data/anime.db data/covers.db data/tuning.json frontend/dist/index.html; do
+"$python" -c 'from anidb import CATALOG, HEAT, ECHO
+for path in (CATALOG, CATALOG.with_name("covers.db"), HEAT, ECHO):
+    if not path.is_file():
+        raise SystemExit(f"缺少 {path}")'
+for file in admin.env data/tuning.json frontend/dist/index.html; do
     test -s "$file" || { echo "缺少 $file"; exit 1; }
 done
 chmod 600 admin.env

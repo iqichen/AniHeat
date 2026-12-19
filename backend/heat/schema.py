@@ -39,3 +39,18 @@ def read_only(db_path=None):
     with open_v2(_path(db_path), readonly=True) as con:
         con.execute("BEGIN")
         yield con
+
+
+@contextmanager
+def ranking_inputs(db_path=None):
+    """Only explicitly included entities participate in matching and scoring."""
+    from anidb import CATALOG, open_catalog
+    path = _path(db_path)
+    with open_catalog(path, heat=True) as con:
+        if path.resolve() == CATALOG:
+            con.execute("""CREATE TEMP VIEW anime AS
+                SELECT a.* FROM main.anime a JOIN heat.eligible_anime USING(anime_id)""")
+            con.execute("""CREATE TEMP VIEW character AS
+                SELECT c.* FROM main.character c JOIN heat.eligible_character USING(char_id)""")
+        con.execute("BEGIN")
+        yield con

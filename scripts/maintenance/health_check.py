@@ -8,6 +8,7 @@
   W 同榜重复日文名、缺失外部编号和指标
   W 不同番 / 不同角色之间别名或名字撞车
   W 角色 ip_id 与出场番的 ip_id 不一致；anime 缺 mal_id
+  W 空 IP、播出日期倒置、未完结入训、续作日期与证据缺口
 """
 from __future__ import annotations
 
@@ -15,8 +16,9 @@ import collections
 import json
 import sys
 
-from backend.db_v2.kizashi_queries import load_latest_metrics
+from anidb.db_v2.kizashi_queries import load_latest_metrics
 from backend.db_v2.v2_schema import open_v2
+from backend.lib import timeutil
 from backend.lib.db import ANIME_DB, SETTLED_JSON
 
 from backend.lib.manual_lists import bans
@@ -31,12 +33,38 @@ def main() -> int:
         return _check(con)
 
 
+def _catalog_warnings(con, today):
+    """汇总需人工核查的事实。避免把暂缺证据当成错误标签或改写入训标记。"""
+    checks = [
+        ("无作品的 IP", "SELECT ip_id FROM ip WHERE NOT EXISTS "
+         "(SELECT 1 FROM anime a WHERE a.ip_id=ip.ip_id) ORDER BY ip_id"),
+        ("结束早于开播", "SELECT anime_id FROM anime WHERE date(end_date)<date(start_date) "
+         "ORDER BY in_kizashi DESC, anime_id"),
+        ("入训标记但缺完结日或尚未到完结日", "SELECT anime_id FROM anime WHERE in_kizashi=1 "
+         "AND (date(end_date) IS NULL OR date(end_date)>:today) ORDER BY anime_id"),
+        ("入训续作正例缺官宣日或官宣日在未来",
+         "SELECT anime_id FROM anime JOIN sequel_label USING(anime_id) "
+         "WHERE in_kizashi=1 AND status IN ('sequel','announced') "
+         "AND (date(s2_announce_date) IS NULL OR date(s2_announce_date)>:today) ORDER BY anime_id"),
+        ("入训续作正例缺证据链接",
+         "SELECT anime_id FROM anime JOIN sequel_label USING(anime_id) "
+         "WHERE in_kizashi=1 AND status IN ('sequel','announced') "
+         "AND trim(coalesce(evidence_url,''))='' ORDER BY anime_id"),
+    ]
+    for label, query in checks:
+        ids = [str(row[0]) for row in con.execute(query, {"today": today})]
+        if ids:
+            sample = "、".join(ids[:8]) + ("…" if len(ids) > 8 else "")
+            yield f"{label} {len(ids)} 条，ID：{sample}"
+
+
 def _check(con):
     with open(SETTLED_JSON, encoding="utf-8-sig") as src:
         doc = json.load(src)
     errs: list[str] = []
     warns: list[str] = []
     E, W = errs.append, warns.append
+    warns.extend(_catalog_warnings(con, timeutil.today_str()))
 
     ips = {r["ip_id"]: r for r in con.execute("SELECT * FROM ip")}
     anime = {r["anime_id"]: r for r in con.execute("SELECT * FROM anime")}

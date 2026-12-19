@@ -1,4 +1,4 @@
-"""按 IP 批量计算 V2 热度，逐条写入 ip_metric_snapshot，重跑时跳过新鲜快照。"""
+"""按 IP 批量计算 V2 热度，逐条写入 heat.db 的 ip_heat，重跑时跳过新鲜快照。"""
 from __future__ import annotations
 
 import argparse

@@ -1,14 +1,12 @@
-# Web、预测和采集。生产环境使用 requirements.lock.txt。
+# 本地拆分版。请在 AniHeat 目录安装。
+-e ../AniDB
 aiohttp>=3.9
 bilibili-api-python==17.4.2
 certifi
 fastapi>=0.115
 httpx>=0.27
-numpy>=2.0
-pandas>=2.2
 pillow>=10
 PyYAML>=6
 requests>=2.31
-scipy>=1.13
 starlette
 uvicorn>=0.30

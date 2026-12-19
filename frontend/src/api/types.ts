@@ -91,6 +91,9 @@ export type Detail = ForecastContext & {
   anime: Subject & {
     ipId: string | null; ipOrder: Num; malId: Num; nameEn: string | null; type: string | null
     startDate: string | null; endDate: string | null; studio: string | null; tags: string[] | null; episodes: Num
+    heatDate?: string | null; heatSeason?: string | null
+    heatBasis?: "bili_discussion" | "yuc_quarter" | "yuc_stream" | "yuc_movie" | null
+    heatSource?: string | null
     bgmVotes: Num; malScore: Num; malMembers: Num; sourceType: string | null
     bgmWish?: Num; bgmDoing?: Num; bgmCollect?: Num; bgmOnHold?: Num; bgmDropped?: Num
     anilistPopularity: Num; anilistFavourites: Num; director: string | null

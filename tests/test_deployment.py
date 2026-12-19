@@ -11,7 +11,8 @@ from PIL import Image
 
 from backend.heat import batch
 from backend.lib import bili
-from backend.web import cover_store, shared
+from backend.web import shared
+from anidb import covers as cover_store
 from scripts import weekly
 
 

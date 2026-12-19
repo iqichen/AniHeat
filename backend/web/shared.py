@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response
 
 from backend.heat_index.repository import HeatIndexRepository
+from anidb import HEAT, ECHO
 from backend.lib import common, db, timeutil
 
 ROOT = Path(common.app_dir())
@@ -47,7 +48,8 @@ def published_board(view):
     @wraps(view)
     def serve(*args, **kwargs):
         path = repo.db_path
-        version = (path, _stamp(path), _stamp(f"{path}-wal"), _stamp(db.TUNING_JSON),
+        version = (path, *(_stamp(file) for item in (path, HEAT, ECHO)
+                          for file in (item, f"{item}-wal")), _stamp(db.TUNING_JSON),
                    timeutil.today_str())
         body = render(version, args, tuple(sorted(kwargs.items())))
         return Response(body, media_type="application/json")

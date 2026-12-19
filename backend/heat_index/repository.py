@@ -1,12 +1,12 @@
-"""单库 V2 榜单与预测查询。榜单使用各季当前版本，预测统一取最新一批。"""
+"""跨库榜单与预测查询。榜单使用各季当前版本，预测统一取最新一批。"""
 from __future__ import annotations
 
 import json
 from bisect import bisect_left, bisect_right
 from pathlib import Path
 
-from backend.db_v2.kizashi_queries import load_latest_metrics
-from backend.db_v2.v2_schema import open_v2, season_key
+from anidb.db_v2.kizashi_queries import load_latest_metrics
+from backend.db_v2.v2_schema import season_key
 from backend.heat.schema import read_only
 from backend.lib import db, timeutil
 
@@ -22,8 +22,8 @@ _CURVE_FIELDS = (
 _CURVE_SELECT = ", ".join("c." + name for name in ("as_of", "model_version", *_CURVE_FIELDS))
 _LATEST = """
     SELECT as_of, model_version FROM curve_snapshot
-    WHERE as_of=(SELECT max(as_of) FROM curve_snapshot)
-    ORDER BY (model_version=(SELECT value FROM schema_meta WHERE key='curve_active_version')) DESC,
+    WHERE as_of=coalesce((SELECT value FROM echo_meta WHERE key='active_day'),(SELECT max(as_of) FROM curve_snapshot))
+    ORDER BY (model_version=(SELECT value FROM echo_meta WHERE key='curve_active_version')) DESC,
              model_version DESC LIMIT 1
 """
 
@@ -360,49 +360,6 @@ class HeatIndexRepository:
                 SELECT * FROM ({source}) WHERE (as_of,model_version)=({_LATEST}) AND bgm_id=?
             """, (bgm_id,)).fetchone()
             return dict(row) if row else None
-
-    def upsert_curve_snapshots(self, as_of: str, model_version: str, rows: list[dict], *, replace_batch=False) -> int:
-        """同批同番覆盖整行，返回处理的输入行数。as_of 应使用统一 ISO 格式。"""
-        if not as_of or not model_version:
-            raise ValueError("as_of 和 model_version 不能为空")
-        columns = ("ip_id", *_CURVE_FIELDS)
-        if replace_batch:
-            if not rows:
-                raise ValueError("拒绝发布空预测批次")
-            columns += ("prediction_source", "generation_id")
-        names = ", ".join(columns)
-        placeholders = ", ".join("?" for _ in columns)
-        updates = ", ".join(f"{name}=excluded.{name}" for name in columns)
-        with open_v2(self.db_path) as con:
-            con.execute("BEGIN IMMEDIATE")
-            missing = {row["bgm_id"] for row in rows if row.get("anime_id") is None}
-            ids = {bid: (aid, ip) for bid, aid, ip in con.execute("""
-                SELECT bgm_id, anime_id, ip_id FROM anime WHERE bgm_id IN (SELECT value FROM json_each(?))
-            """, (json.dumps(list(missing)),))} if missing else {}
-            if replace_batch:
-                con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES ('curve_active_version',?)",
-                            (model_version,))
-                con.execute("DELETE FROM curve_snapshot WHERE as_of=? AND model_version=?", (as_of, model_version))
-
-            def values(row):
-                aid = row.get("anime_id")
-                if aid is None:
-                    aid, ip = ids[row["bgm_id"]]
-                    row = dict(row, ip_id=row.get("ip_id", ip))
-                if row.get("status") in ("completed", "announced") or row.get("announced"):
-                    row = dict(row, p_remain=None, p_next_30=None, p_next_90=None,
-                               window_start=None, window_end=None, window_prob=None)
-                return (as_of, model_version, aid, *(row.get(name) for name in columns))
-
-            con.executemany(f"""
-                INSERT INTO curve_snapshot (as_of, model_version, anime_id, {names})
-                VALUES (?, ?, ?, {placeholders})
-                ON CONFLICT(as_of, model_version, anime_id) DO UPDATE SET {updates}
-            """, (
-                values(row)
-                for row in rows
-            ))
-        return len(rows)
 
     def get_latest_curve_meta(self) -> tuple[str, str] | None:
         with read_only(self.db_path) as con:

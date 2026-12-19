@@ -63,7 +63,8 @@ def _window(target: AnimeTarget, start: date, eval_ts: int) -> tuple[int, int]:
         first = date.fromisoformat(target.start_date[:10]) if target.start_date else start
     except ValueError:
         first = start
-    return _begin(min(first, start)), eval_ts
+    # A reviewed Bilibili discussion anchors the lead-in. Keep legacy windows elsewhere.
+    return _begin(first if target.heat_basis == "bili_discussion" else min(first, start)), eval_ts
 
 
 class HeatEngine:
@@ -220,6 +221,9 @@ class HeatEngine:
         if history:
             eval_ts = min(now, int(timeutil.day_end(next_start + timedelta(days=6)).timestamp()))
         windows = {t.anime_id: _window(t, start, eval_ts) for t in targets if not t.is_sensitive}
+        targets = [t for t in targets if t.is_sensitive or windows[t.anime_id][0] <= eval_ts]
+        if not targets:
+            raise ValueError(f"{season} 尚无进入热度窗口的作品")
         weekly = period_type == "weekly"
         half = WEEKLY_HALF_DAYS if weekly else SEASONAL_HALF_DAYS
         entries, baseline, stats, videos, matched = await self._collect(
@@ -245,8 +249,9 @@ class HeatEngine:
             appearance_boards = roster.score(index, include_shorts=False, drop_zero=True,
                                              top_k_videos=0, **params)
 
-        # 番剧初筛也已查询过 click 首页（其时间窗覆盖角色补搜窗口）。
-        searched = {(term, "click", 1) for t in targets if not t.is_sensitive for term in t.search_terms}
+        # Skip only requests that already covered the full character window.
+        searched = {(term, "click", 1) for t in targets if not t.is_sensitive and windows[t.anime_id][0] <= begin
+                    for term in t.search_terms}
         extra = roster.short_plan(index, selected, searched.union(plan))
         stats["short_queries"] = len(extra)
         stats["short_outcomes"] = {}

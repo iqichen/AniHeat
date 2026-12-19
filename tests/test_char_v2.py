@@ -355,7 +355,7 @@ def test_alias_batch_and_tag_title_union(roster, monkeypatch):
             _video("title", "北极星来啦"), _video("both", "北极星", ("北极星",)),
             _video("prefix", "北极光"), _video("letter", "Ｄ", ("DVD",))]
     queries = []
-    original = character.read_only
+    original = character.ranking_inputs
 
     @contextmanager
     def traced(path):
@@ -363,7 +363,7 @@ def test_alias_batch_and_tag_title_union(roster, monkeypatch):
             con.set_trace_callback(queries.append)
             yield con
 
-    monkeypatch.setattr(character, "read_only", traced)
+    monkeypatch.setattr(character, "ranking_inputs", traced)
     males, females = CharacterHeatEngine(roster).score_season(SEASON, pool, eval_ts=NOW)
     assert sum("FROM alias" in sql for sql in queries) == 1
     assert {e.char_id: e.video_count for e in males + females} == {11: 3, 12: 1, 13: 0, 14: 0}

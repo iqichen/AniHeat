@@ -4,8 +4,9 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from kizashi.version import MODEL_NAME, model_info
+from ..echo import model_info
 from backend.lib import db, timeutil
+from backend.version import APP_VERSION
 from backend.server.traffic import record
 from backend.server.visits import visits
 
@@ -17,8 +18,8 @@ router = APIRouter(prefix="/api")
 @router.get("/meta")
 def meta():
     batch = repo.get_latest_curve_meta()
-    return dict(currentSeason=current(), model=model_info(), stats=stats(),
-                modelVersion=batch[1] if batch else MODEL_NAME,
+    return dict(appVersion=APP_VERSION, currentSeason=current(), model=model_info(), stats=stats(),
+                modelVersion=batch[1] if batch else None,
                 asOf=batch[0] if batch else timeutil.today_str())
 
 

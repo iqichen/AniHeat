@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import date, datetime
 import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 import time
 
 from backend.lib import timeutil
@@ -37,10 +36,24 @@ def _quarters(start, end, seasons):
     return [f"{i // 4:04d}-{i % 4 * 3 + 1:02d}" for i in range(first, last + 1)]
 
 
+def _search_stages(stats):
+    return stats.get("outcomes"), stats.get("character_outcomes", {}), stats.get("short_outcomes", {})
+
+
+def _packet_count(stats):
+    """只累计可信的空包数。损坏的统计由质量检查拦截，不应打断后续季度。"""
+    count = 0
+    for stage in _search_stages(stats):
+        value = stage.get("packet") if isinstance(stage, dict) else None
+        if type(value) is int and value > 0:
+            count += value
+    return count
+
+
 def _healthy(stats, max_pkt):
     if not isinstance(stats, dict):
         return False
-    for outcomes in (stats.get("outcomes"), stats.get("character_outcomes", {}), stats.get("short_outcomes", {})):
+    for outcomes in _search_stages(stats):
         if not isinstance(outcomes, dict):
             return False
         packet, error = outcomes.get("packet", 0), outcomes.get("error", 0)
@@ -66,31 +79,44 @@ def _fresh(created, since):
     return stamp.date() >= since
 
 
+def _eligible(db, row, period, since, max_pkt):
+    # 兼容只有统计摘要的记录。V2 库须与网站的可见性和发布时三榜检查一致。
+    if "status" in row.keys() and row["status"] == "draft":
+        return False
+    try:
+        if not _fresh(row["created_at"], since):
+            return False
+        stats = json.loads(row["stats_json"])
+    except (ValueError, TypeError, OverflowError, OSError):
+        return False
+    if not _healthy(stats, max_pkt):
+        return False
+    if period == "weekly" and "run_id" in row.keys():
+        count = db.execute("""
+            SELECT count(DISTINCT entity_type) FROM ranking_entry WHERE run_id=?
+            AND (entity_type='anime' OR (entity_type IN ('char_m','char_f') AND score>0))
+        """, (row["run_id"],)).fetchone()[0]
+        return count == 3
+    return True
+
+
 def _completed(db_path, period, since, max_pkt):
     path = Path(db_path)
     if not path.exists():
         return set()
-    done = set()
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='ranking_run'").fetchone():
-            return done
+    from backend.db_v2.v2_schema import open_v2
+    with open_v2(path, readonly=True) as db:
+
+        if not db.execute("PRAGMA table_info(ranking_run)").fetchone():
+            return set()
         rows = db.execute(
-            "SELECT season, created_at, stats_json FROM ranking_run WHERE is_current=1 AND period_type=? AND algorithm_version=?",
+            "SELECT * FROM ranking_run WHERE is_current=1 AND period_type=? AND algorithm_version=?",
             (period, HEAT_ALGO))
-        for row in rows:
-            try:
-                if not _fresh(row["created_at"], since):
-                    continue
-            except (ValueError, TypeError, OverflowError, OSError):
-                continue
-            try:
-                stats = json.loads(row["stats_json"])
-            except (ValueError, TypeError):
-                continue
-            if _healthy(stats, max_pkt):
-                done.add(row["season"])
-    return done
+        return {row["season"] for row in rows if _eligible(db, row, period, since, max_pkt)}
+
+
+class _AlreadyPublished(Exception):
+    """搜索期间另一任务已发布合格周榜。"""
 
 
 class _GuardedStore(HeatStore):
@@ -99,14 +125,26 @@ class _GuardedStore(HeatStore):
     def __init__(self, max_pkt):
         super().__init__()
         self.max_pkt = max_pkt
+        self.recheck_weekly = False
+        self.since = None
+
+    def _current_for_publish(self, con, result):
+        current = super()._current_for_publish(con, result)
+        if (self.recheck_weekly and result.period_type == "weekly" and current
+                and current["algorithm_version"] == HEAT_ALGO
+                and _eligible(con, current, "weekly", self.since, self.max_pkt)):
+            raise _AlreadyPublished(_packet_count(result.stats))
+        return current
 
     def publish_board(self, result, **kwargs):
         if not _healthy(result.stats, self.max_pkt):
             return None
-        if getattr(result, "period_type", None) == "weekly" and (
-            not result.entries or not kwargs.get("males") or not kwargs.get("females")
-        ):
-            raise SearchUnavailable("周榜缺少番剧或角色数据，保留原榜")
+        if getattr(result, "period_type", None) == "weekly":
+            # HeatStore 仅写入正分角色，非空列表也可能在入库时变为空榜。
+            if not result.entries or not all(
+                any(e.score > 0 for e in kwargs.get(group) or ()) for group in ("males", "females")
+            ):
+                raise SearchUnavailable("周榜缺少番剧或角色数据，保留原榜")
         return super().publish_board(result, **kwargs)
 
 
@@ -138,6 +176,8 @@ async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", co
     keys = _quarters(start, end, seasons)
     started = time.monotonic()
     store = _GuardedStore(max_pkt)
+    store.recheck_weekly = period == "weekly" and not force
+    store.since = since
     done = set() if force else _completed(store.db_path, period, since, max_pkt)
     success, skipped, failed = [], [], []
     speed, streak, packets = concurrency, 0, 0
@@ -161,6 +201,11 @@ async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", co
                     try:
                         options = {} if cutoff_ts is None else {"cutoff_ts": cutoff_ts}
                         result = await engine.run_season(season, period_type=period, **options)
+                    except _AlreadyPublished as exc:
+                        packets += exc.args[0]
+                        skipped.append(season)
+                        print(prefix, "跳过，搜索期间已有合格周榜发布", flush=True)
+                        break
                     except SearchUnavailable as exc:
                         # 无首屏时引擎只在异常消息中附带 outcomes。
                         match = re.search(r"""['"]packet['"]:\s*(\d+)""", str(exc))
@@ -172,8 +217,8 @@ async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", co
                         print(prefix, "失败", type(exc).__name__, str(exc), flush=True)
                         break
                     else:
-                        stats = result.stats
-                        pkt = stats.get("outcomes", {}).get("packet", 0)
+                        stats = result.stats if isinstance(result.stats, dict) else {}
+                        pkt = _packet_count(stats)
                         packets += pkt
                         reason = f"pkt={pkt}，视频={stats.get('merged_videos', 0)}"
                         if _healthy(stats, max_pkt):

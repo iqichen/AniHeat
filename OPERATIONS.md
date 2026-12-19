@@ -1,37 +1,40 @@
-# AniHeat 运维指南
+# AniHeat 3.0 运维
 
-项目与仓库名为 `AniHeat`，热度引擎为 AniHeat Engine，续作预测模型为 Kizashi。npm 包、服务、Linux 账户和路径使用 `aniheat`。
+## 组件和目录
 
-从 2.8.0 起，项目环境变量统一使用 `ANIHEAT_` 前缀。升级时同步修改服务环境和 `alert.env` 中的旧前缀，保留原值。数据库覆盖项为 `ANIHEAT_ANIME_DB`、`ANIHEAT_WEB_DB` 和 `ANIHEAT_TRAFFIC_DB`。
+网站负责热度榜和查询。AniDB 提供公共资料、图片及 Python 访问库。AniEcho 运行 Kizashi 并发布预测。AniDB 是私有依赖，三者的仓库均不包含生产数据和凭据。
 
-代理订阅刷新使用 `proxy/systemd/aniheat-proxy-refresh.service` 和同名 `.timer`。安装到 `/etc/systemd/system/` 后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now aniheat-proxy-refresh.timer`，确保只有一套刷新定时器运行。
-
-在项目根目录运行。生产服务器只安装 `requirements.lock.txt` 中的运行依赖，训练和标注工具留在本地。
-
-| 命令 | 作用 |
+| 路径 | 用途 |
 | --- | --- |
-| `python -m scripts.pack` | 执行 npm ci、类型检查和前端构建，生成 `cache/aniheat.tar.gz`。不打包数据库、配置凭据或采集缓存 |
-| `python -m scripts.snapshot` | 在线备份主库和封面库，验证完整性、外键、模型和模拟榜标志，附上三份配置。输出目录属于私有数据 |
-| `python -m scripts.maintenance.health_check` | 检查名单和基础数据。重名或外站字段缺失会列为警告 |
-| `python -m backend.web.cover_store --previews` | 从本地原图补齐列表小图，不请求外站 |
-| `python -m scripts.weekly --day 2026-12-16` | 按北京时间当天 04:00 截止投稿，用采集时的累计互动量补跑。成功后会切换当前榜，请在隔离副本按日期从早到晚运行，验收后发布 |
-| `python -m scripts.weekly --check` | 只检查北京时间当季的可用目标 |
-| `python -m scripts.weekly` | 最近 30 分钟内已有当季合格周榜则跳过。加 `--force` 可重跑。搜索质量不合格或三榜不完整时保留上一版 |
-| `python -m scripts.check --url https://aniheat.dev` | 验证页面资源、三榜、封面、曲线、档案和匿名访问限制 |
-| `bash scripts/deploy.sh --check` | 在服务器检查依赖、数据和服务。首次安装使用备用端口，已有实例直接验收本机和公网 |
+| ~/aniheat | 网站、热度引擎、.venv 和 proxy |
+| ~/AniHeat | Linux 上指向 ~/aniheat 的同级项目入口 |
+| ~/AniDB | anidb 包、data/anime.db、data/covers.db |
+| ~/aniheat/data | heat.db、榜单配置以及访问统计与运行数据 |
+| ~/AniEcho | 推理程序、私有权重、cache 和 data/echo.db |
 
-周榜使用 7 天衰减参数，投稿超过 7 天仍可能计分。季榜使用 90 天参数。推理服务按北京时间跨日或输入变化重算，计算期间继续使用已发布结果。数据库启用 SQLite WAL，迁移时使用在线快照。
+Python 3.12 环境需要能导入同级 AniDB 下的 anidb 包。开发环境在项目根目录运行 `python -m pip install -r requirements-dev.txt`。Linux 服务按 requirements.lock.txt 安装依赖并配置 AniDB 包路径。自定义目录通过 ANIDB_PATH、ANIHEAT_RESULTS 和 ANIECHO_RESULTS 指向各自的库。不要用 ANIHEAT_ANIME_DB 指向旧版单库。
 
-## 首次部署到 Ubuntu
+## 日常验收
 
-1. 本地生成代码包与数据快照。通过 SSH 分开传输，将代码包解到 `/home/aniheat/aniheat`，快照文件放在该目录的 `data/`。后续更新代码时保留线上业务库，避免覆盖新榜单。
-2. 在服务器项目目录执行 `python3 -m venv .venv` 和 `.venv/bin/python -m pip install -r requirements.lock.txt`。创建仅服务账户可读的 `admin.env`，写入 `ANIHEAT_ADMIN_TOKEN=<随机口令>`。
-3. 使用已有 Cloudflare Tunnel 转发到 `http://127.0.0.1:8765`。采用代理池时，单独配置 `proxy/` 私有订阅和节点，并安装 `proxy/systemd/` 中的服务。模板里的账户和绝对目录须与部署环境一致。
-4. 执行 `bash scripts/deploy.sh --activate`。脚本先在本机 18765 端口验收，再启动网站和定时器。已运行的站点执行此命令只做检查。更新代码后用 `sudo systemctl restart aniheat` 重载，执行 `bash scripts/deploy.sh --check` 验收。
-5. `aniheat-weekly.timer` 每天北京时间 04:00 调用周榜脚本。用 `systemctl list-timers aniheat-weekly.timer` 查看下一次时间，用 `journalctl -u aniheat-weekly.service` 检查结果。
+在项目根目录使用虚拟环境。预览模式关闭后台采集。管理验收只允许在服务器通过回环地址执行。
 
-## GitHub 收录范围
+```sh
+python -m scripts.maintenance.health_check
+python -m scripts.weekly --check
+python -m scripts.check_local
+python -m scripts.check --admin
+python -m scripts.check --url https://aniheat.dev
+systemctl status aniheat aniecho --no-pager
+systemctl list-timers aniheat-weekly.timer aniheat-proxy-refresh.timer --no-pager
+```
 
-提交源代码、测试、运维脚本、无密钥的服务模板、依赖清单与锁文件、前端公共资源，以及当前模型的两份轻量参数。只加载可信的模型文件。更换模型时同步检查 `.gitignore` 中的许可文件名。
+aniheat-weekly.timer 在北京时间 04:00 触发周榜，采集质量不足时保留上次结果。aniecho.service 由 [AniEcho](https://github.com/iqichen/AniEcho) 提供，监听跨日和资料变化。停用 AniEcho 时，网站继续读取上批预测。可在 AniEcho 目录用 `python -m kizashi` 发布一次。
 
-`secrets/`、`data/`、`docs/`、`cache/`、环境文件、代理订阅和身份、完整训练产物、依赖目录、构建输出及部署包留在本地或服务器。发布前用 `git status --short --untracked-files=all` 和 `git diff --cached --stat` 核对。
+## 更新与回退
+
+1. 使用 `python -m scripts.pack` 构建 cache/aniheat.tar.gz。此包仅含网站和热度引擎运行文件。AniDB 库与 AniEcho 推理程序独立交付，权重只从可信渠道安装。
+2. 升级前保存代码、systemd 单元和一致性快照。使用 `python -m scripts.snapshot` 备份四个业务库及配置，另行备份 traffic.db 与 web.db。每个 SQLite 文件独立备份，需要同一时点时先停写。
+3. 在隔离目录和备用端口执行检查，确认当前榜单、预测批次、图片与管理员访问。更新代码时保留线上数据、平台凭据、代理身份和管理员环境文件。禁止使用开发快照直接覆盖线上历史。
+4. 模板位于 scripts/systemd 和 AniEcho/systemd。按目录调整文件权限，检查 systemd 沙箱内数据库是否可读。运行中的实例使用 `bash scripts/deploy.sh --check` 验收。需要回退时恢复配套的代码、数据和服务单元，保留切换后新增的流量与业务数据。
+
+代码发布与线上部署分开执行。Git 推送不会自动触发服务器更新。

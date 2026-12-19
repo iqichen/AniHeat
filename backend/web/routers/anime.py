@@ -4,7 +4,7 @@ import json
 
 from fastapi import APIRouter, Query, Path
 
-from kizashi.inference.service import service
+from ..echo import service
 
 from backend.lib import timeutil
 from ..cover_store import localize
@@ -147,6 +147,10 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
     aid, bid, ip_id = anime["anime_id"], anime["bgm_id"], anime["ip_id"]
     meta = repo.get_latest_curve_meta()
     with database(repo.db_path) as con:
+        release = con.execute("SELECT heat_date,heat_season,basis AS heat_basis,evidence_url AS heat_source "
+                              "FROM heat_calendar WHERE anime_id=?", (aid,)).fetchone()
+        if release:
+            anime.update(dict(release))
         ip = con.execute("SELECT * FROM ip WHERE ip_id=?", (ip_id,)).fetchone()
         ip = record(ip) if ip else None
         if ip:
@@ -203,6 +207,7 @@ def matches(con, table, key, term, limit):
     selected = [key, *names, *fields]
     if table == "anime":
         names.append("name_en")
+    exact_name = " OR ".join(f"{name} = :q COLLATE NOCASE" for name in names)
     conditions = [f"CAST({key} AS TEXT)=:q"]
     conditions.extend(f"instr(lower({name}),lower(:q))" for name in names)
     conditions.append(f"CAST({identity} AS TEXT) IN (SELECT entity_id FROM allowed)")
@@ -210,7 +215,13 @@ def matches(con, table, key, term, limit):
     rows = con.execute(f"""
         WITH allowed AS ({_ALLOWED_ALIASES} AND instr(lower(a.term),lower(:q)))
         SELECT {','.join(selected)} FROM "{table}" WHERE {active} ({' OR '.join(conditions)})
-        ORDER BY (CAST({key} AS TEXT)=:q) DESC, {key}, {identity} LIMIT :n
+        ORDER BY CASE
+            WHEN CAST({key} AS TEXT)=:q THEN 0
+            WHEN {exact_name} THEN 1
+            WHEN CAST({identity} AS TEXT) IN (
+                SELECT entity_id FROM allowed WHERE term = :q COLLATE NOCASE
+            ) THEN 2
+            ELSE 3 END, {key}, {identity} LIMIT :n
     """, {"q": term, "n": limit, "kind": kind})
     return [record(r) for r in rows]
 

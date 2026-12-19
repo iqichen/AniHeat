@@ -60,11 +60,25 @@ AniHeat Engine 直接统计 B 站上的二创、解说与讨论投稿，尽量�
 - **等待曲线会随时间动态更新**：刚完结没官宣很正常；随着完结天数增加，如果一直没有消息，剩余概率会平滑回落，同时保留多年后“文艺复兴”的远期可能。页面中的「未来 30 天 / 90 天」代表模型估计的近期官宣窗口。
 - **实测参考**：在历史验证集中，高概率预测整体表现稳定（详见页面内的历史验证记录）。所有预测均基于公开数据估算，**仅供参考，实际制作与播出安排请以官方消息为准**。
 
-> 对应源码：[训练代码](kizashi/training/) · [推理与曲线](kizashi/inference/) · [模型权重](kizashi/weights/)
+> [AniEcho](https://github.com/iqichen/AniEcho) 独立训练和发布 Kizashi 预测。AniHeat 读取已发布的预测摘要和曲线。
 
 ---
 
+## 本地开发
+
+AniHeat 3.0 使用 Python 3.12、Node.js 和 SQLite。网站需要独立的 AniDB Python 包和业务数据。AniDB 是私有依赖，公开仓库不包含数据库、模型权重或运行凭据。前端可独立安装依赖和构建。
+
+在 AniHeat 目录运行以下命令。后端步骤要求有权限访问同级 AniDB 目录，已准备公共资料库和榜单库。预测展示还需要 AniEcho 发布的数据。
+
+```sh
+npm ci --prefix frontend
+npm run build --prefix frontend
+python -m pip install -r requirements.txt
+python serve.py --preview --port 8766
+```
+
+打开 [本地预览](http://127.0.0.1:8766)。部署、路径与健康检查见 [运维指南](OPERATIONS.md)。
+
 ## 开源与许可
 
-- 本仓库的原创源代码采用 [Apache License 2.0](LICENSE) 开源（涵盖 AniHeat Engine、Kizashi 训练与推理代码及前后端），开发者可直接查阅源码或参考 [运维指南](OPERATIONS.md)。
-- [Kizashi 模型权重](kizashi/weights/README.md) 单独管理，未随源码授予 Apache-2.0 许可；AniHeat 标志与图标不在源码许可范围内。
+本仓库的原创代码采用 [Apache License 2.0](LICENSE)。AniHeat 标志和图标保留品牌权利。模型权重单独管理。

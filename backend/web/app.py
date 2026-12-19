@@ -9,7 +9,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException
 
-from kizashi.inference.service import service as curve_service
 from backend.heat import HeatScheduler, HeatStore, init_v2_schema
 from backend.version import APP_VERSION
 
@@ -31,7 +30,6 @@ def create_app(*, enable_background: bool = True):
                 scheduler = HeatScheduler(store=store)
                 await scheduler.start()
                 app.state.heat_scheduler = scheduler
-                curve_service.start()
                 task = asyncio.create_task(asyncio.to_thread(rebuild, startup=True))
             yield
         finally:

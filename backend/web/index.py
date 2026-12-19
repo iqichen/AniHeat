@@ -1,7 +1,7 @@
 import logging
 
 from .shared import repo
-from kizashi.inference.service import service
+from .echo import service
 
 
 def rebuild(*, startup=False):
@@ -13,7 +13,7 @@ def rebuild(*, startup=False):
         if not startup:
             raise
         logging.exception("启动时读取季度榜单失败")
-    # The watcher owns startup. Manual rebuilds serialize with that same publisher.
+    # Refresh status only. AniEcho controls publication.
     if not startup:
-        result["curve"] = service.check(force=True)
+        result["curve"] = service.status()
     return result

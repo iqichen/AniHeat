@@ -7,10 +7,12 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from kizashi.version import MODEL_NAME
+from backend.version import APP_VERSION
 
 
-def check(base, *, admin=False):
+def check(base, *, admin=False, preview=False):
+    if preview and (admin or not re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+", base)):
+        raise ValueError("预览检查仅适用于本机非管理员模式")
     def fetch(path, *, token=None):
         headers = {"Authorization": "Bearer " + token} if token else {}
         headers["User-Agent"] = "AniHeat-Health/1.0"
@@ -27,7 +29,9 @@ def check(base, *, admin=False):
     if not assets or not all(fetch(asset) for asset in assets):
         raise RuntimeError("前端资源缺失")
     meta = fetch("/api/meta")
-    if meta["modelVersion"] != MODEL_NAME or not meta["stats"]["modelCount"]:
+    if meta.get("appVersion") != APP_VERSION:
+        raise RuntimeError("服务版本与当前代码不同")
+    if meta["modelVersion"] != meta["model"].get("file") or not meta["stats"]["modelCount"]:
         raise RuntimeError("模型快照与权重不一致")
     stage = fetch("/api/aura/stage?period=weekly")
     if not all(stage["top15"].get(k) for k in ("anime", "male", "female")):
@@ -48,7 +52,9 @@ def check(base, *, admin=False):
     try:
         fetch("/api/admin/session")
     except HTTPError as err:
-        if err.code != 401:
+        if preview and err.code == 503 and json.load(err).get("code") == "admin_disabled":
+            print("本地预览未配置管理员口令")
+        elif err.code != 401:
             raise
     else:
         raise RuntimeError("匿名访问后台未被拒绝")
@@ -67,12 +73,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8765")
     parser.add_argument("--admin", action="store_true")
+    parser.add_argument("--preview", action="store_true", help="允许本地预览未配置管理口令")
     parser.add_argument("--wait", type=int, default=0)
     args = parser.parse_args()
     until = time.monotonic() + args.wait
     while True:
         try:
-            check(args.url.rstrip("/"), admin=args.admin)
+            check(args.url.rstrip("/"), admin=args.admin, preview=args.preview)
             return
         except (OSError, RuntimeError) as exc:
             if time.monotonic() >= until:

@@ -9,10 +9,11 @@ from datetime import date
 from pathlib import Path
 
 from backend.db_v2.v2_schema import season_key
+from anidb import CATALOG, facts
 from backend.lib import db, timeutil
 
 from .models import AliasProfile, AnimeTarget, BoardResult, ScoredEntry
-from .schema import read_only, read_write
+from .schema import ranking_inputs, read_write
 from .scoring import derive_search_terms, extract_movie_signals, movie_core, normalize, valid_movie_primary
 
 
@@ -67,10 +68,11 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
         terms = tuple(dict.fromkeys((*terms, ip, *ip_aliases)))
     terms = tuple(s for s in terms if normalize(s) not in blocked and (not is_film or movie_core(s)))
     return AnimeTarget(row["anime_id"], row["bgm_id"], row["ip_id"], ip, title,
-                       row["name_jp"] or row["ip_jp"] or "", kind, _date(row["start_date"]),
-                       row["season"] or "", movie, terms,
+                       row["name_jp"] or row["ip_jp"] or "", kind, _date(row.get("heat_date", row["start_date"])),
+                       row.get("heat_season", row["season"]) or "", movie, terms,
                        extract_movie_signals(title, ip) if movie else (), row.get("ban_status") or "none",
-                       is_sensitive=bool(row["is_sensitive"]), ip_aliases=tuple(ip_aliases))
+                       is_sensitive=bool(row["is_sensitive"]), ip_aliases=tuple(ip_aliases),
+                       heat_basis=row.get("heat_basis"))
 
 
 class HeatStore:
@@ -78,12 +80,13 @@ class HeatStore:
         self.db_path = Path(db_path or db.ANIME_DB)
 
     def _targets(self, condition: str, args: tuple) -> list[AnimeTarget]:
-        with read_only(self.db_path) as con:
+        with ranking_inputs(self.db_path) as con:
             rows = con.execute(f"""
-                SELECT a.*, i.name_cn AS ip_name, i.name_jp AS ip_jp,
+                SELECT a.*, h.heat_date, h.heat_season, h.basis AS heat_basis,
+                       i.name_cn AS ip_name, i.name_jp AS ip_jp,
                        (SELECT count(*) FROM anime x WHERE x.ip_id=a.ip_id) AS works
-                FROM anime a JOIN ip i USING(ip_id) WHERE {condition}
-                ORDER BY a.start_date IS NULL, a.start_date, a.anime_id
+                FROM anime a JOIN ip i USING(ip_id) JOIN heat_calendar h USING(anime_id) WHERE {condition}
+                ORDER BY h.heat_date IS NULL, h.heat_date, a.anime_id
             """, args)
             targets = []
             ip_terms = {}
@@ -107,13 +110,13 @@ class HeatStore:
             return targets
 
     def load_season_targets(self, season: str) -> list[AnimeTarget]:
-        return self._targets("a.season=?", (season_key(season),))
+        return self._targets("h.heat_season=?", (season_key(season),))
 
     def character_targets(self, season: str) -> list[AnimeTarget]:
         key = season_key(season)
         return self._targets("""
-            a.season=? OR (a.is_ongoing=1 AND
-                (a.season <= ? OR (a.season IS NULL AND date(a.start_date) < date(? || '-01', '+3 months'))))
+            h.heat_season=? OR (a.is_ongoing=1 AND
+                (h.heat_season <= ? OR (h.heat_season IS NULL AND date(h.heat_date) < date(? || '-01', '+3 months'))))
         """, (key, key, key))
 
     def load_ip_target(self, ip_id_or_anime_id: str | int | None, *,
@@ -134,23 +137,23 @@ class HeatStore:
         return next((t for t in rows if t.anime_id == int(key)), rows[0] if rows else None)
 
     def ip_dates(self, ip_id: str) -> list[str]:
-        with read_only(self.db_path) as con:
+        with ranking_inputs(self.db_path) as con:
             return sorted({day for r in con.execute(
-                "SELECT DISTINCT start_date FROM anime WHERE ip_id=? AND start_date IS NOT NULL",
+                "SELECT DISTINCT heat_date FROM anime JOIN heat_calendar USING(anime_id) WHERE ip_id=?",
                 (ip_id,)) if (day := _date(r[0]))})
 
     def pending_ips(self, fresh_days: int, ids: set[str] | None = None) -> list[str]:
-        with read_only(self.db_path) as con:
+        with ranking_inputs(self.db_path) as con:
             rows = con.execute("""
-                SELECT ip_id, max(substr(a.start_date,1,10)) AS last_start
-                FROM anime a JOIN ip USING(ip_id)
-                WHERE a.is_sensitive=0 AND date(a.start_date) IS NOT NULL AND substr(a.start_date,1,10) <= ?
+                SELECT ip_id, max(substr(h.heat_date,1,10)) AS last_start
+                FROM anime a JOIN ip USING(ip_id) JOIN heat_calendar h USING(anime_id)
+                WHERE a.is_sensitive=0 AND date(h.heat_date) IS NOT NULL AND substr(h.heat_date,1,10) <= ?
                 GROUP BY ip_id ORDER BY last_start DESC, ip_id
             """, (timeutil.today_str(),)).fetchall()
         pending = {r["ip_id"]: r["last_start"] for r in rows if ids is None or r["ip_id"] in ids}
         if fresh_days > 0 and pending:
             cutoff = timeutil.ts() - fresh_days * 86400
-            with read_only(self.db_path) as con:
+            with ranking_inputs(self.db_path) as con:
                 for row in con.execute("""
                     SELECT ip_id, max(CAST(strftime('%s', captured_at) AS INTEGER)) AS latest FROM ip_metric_snapshot
                     WHERE source='bili_v2' AND bili_heat IS NOT NULL
@@ -163,6 +166,13 @@ class HeatStore:
                         if stamp >= cutoff and timeutil.from_ts(stamp).date().isoformat() >= pending[ip]:
                             del pending[ip]
         return list(pending)
+
+    def _current_for_publish(self, con, result: BoardResult):
+        """在写锁内读取当前榜，供调度复核和本次版本切换使用。"""
+        return con.execute("""
+            SELECT run_id, as_of, status, algorithm_version, created_at, stats_json
+            FROM ranking_run WHERE season=? AND period_type=? AND is_current=1
+        """, (result.season, result.period_type)).fetchone()
 
     def publish_board(self, result: BoardResult, males: Sequence[ScoredEntry] | None = None,
                       females: Sequence[ScoredEntry] | None = None, *,
@@ -178,10 +188,7 @@ class HeatStore:
         now = timeutil.iso()
         with read_write(self.db_path) as con:
             con.execute("BEGIN IMMEDIATE")
-            current = con.execute("""
-                SELECT run_id, as_of, status FROM ranking_run
-                WHERE season=? AND period_type=? AND is_current=1
-            """, (season, period)).fetchone()
+            current = self._current_for_publish(con, result)
             current_stamp = timeutil.parse(current["as_of"]) if current else None
             promote = current_stamp is None or stamp >= current_stamp
             base_run = None
@@ -228,6 +235,8 @@ class HeatStore:
                     DELETE FROM ranking_run
                     WHERE season=? AND period_type='seasonal' AND is_current=0 AND run_id<>?
                 """, (season, run))
+            if Path(self.db_path).resolve() == CATALOG:
+                facts.record_videos(con, run)
             return run
 
     @staticmethod
@@ -242,6 +251,19 @@ class HeatStore:
         if not rows:
             return 0
         before = con.total_changes
+        if con.execute("PRAGMA table_info(fact_claim)").fetchone():
+            for aid, cid, _, _ in rows:
+                if not con.execute("SELECT 1 FROM appearance WHERE anime_id=? AND char_id=?", (aid, cid)).fetchone():
+                    evidence = con.execute("""
+                        SELECT v.bvid FROM ranking_top_video v JOIN ranking_run r USING(run_id)
+                        JOIN ranking_entry e USING(run_id,entity_type,entity_id)
+                        WHERE e.anime_id=? AND e.char_id=? AND r.is_current=1 AND v.bvid<>''
+                        ORDER BY r.as_of DESC, v.position LIMIT 1
+                    """, (aid, cid)).fetchone()
+                    if evidence:
+                        facts.submit(con, "appearance", f"{aid}/{cid}", "relation", "bili_inferred",
+                                     f"https://www.bilibili.com/video/{evidence[0]}")
+            return con.total_changes - before
         con.executemany(
             "INSERT OR IGNORE INTO appearance(anime_id,char_id,has_cv,bgm_relation) VALUES(?,?,?,?)",
             rows,
@@ -279,6 +301,9 @@ class HeatStore:
                         old = previous.get((kind, str(e.char_id))) if e.char_id is not None else None
                         self._write_entry(con, run_id, kind, self._with_delta(e, old))
 
+            if Path(self.db_path).resolve() == CATALOG:
+                facts.record_videos(con, run_id)
+
     @staticmethod
     def _write_entry(con, run_id: int, kind: str, e: ScoredEntry) -> None:
         entity_id = e.anime_id if kind == "anime" else e.char_id
@@ -299,16 +324,20 @@ class HeatStore:
     def append_ip_heat(self, ip_id: str, heat: int, *, quality: str = "measured",
                        source: str = "bili_v2", batch_id: str | None = None) -> int:
         with read_write(self.db_path) as con:
-            return con.execute("""
-                INSERT INTO ip_metric_snapshot(ip_id,captured_at,source,bili_heat,quality,batch_id)
+            table = "heat.ip_heat" if self.db_path.resolve() == CATALOG else "ip_metric_snapshot"
+            if table == "heat.ip_heat" and not con.execute("SELECT 1 FROM ip WHERE ip_id=?", (ip_id,)).fetchone():
+                raise ValueError("未知 IP")
+            return con.execute(f"""
+                INSERT INTO {table}(ip_id,captured_at,source,bili_heat,quality,batch_id)
                 VALUES(?,?,?,?,?,?)
             """, (ip_id, timeutil.now().isoformat(timespec="microseconds"), source,
                   heat, quality, batch_id)).lastrowid
 
     def get_latest_ip_heat(self, ip_id: str, max_age_hours: float | None = None) -> dict | None:
-        with read_only(self.db_path) as con:
-            row = con.execute("""
-                SELECT * FROM ip_metric_snapshot WHERE ip_id=? AND bili_heat IS NOT NULL
+        with ranking_inputs(self.db_path) as con:
+            table = "heat.ip_heat" if self.db_path.resolve() == CATALOG else "ip_metric_snapshot"
+            row = con.execute(f"""
+                SELECT * FROM {table} WHERE ip_id=? AND bili_heat IS NOT NULL
                 AND quality IN ('measured','confirmed_empty','rule_override')
                 ORDER BY julianday(captured_at) DESC, rowid DESC LIMIT 1
             """, (ip_id,)).fetchone()
@@ -327,11 +356,11 @@ class HeatStore:
         """, (kind, str(key))).fetchall()
 
     def list_aliases(self, entity_type, entity_id) -> list[dict]:
-        with read_only(self.db_path) as con:
+        with ranking_inputs(self.db_path) as con:
             return [dict(r) for r in self._aliases(con, entity_type, entity_id)]
 
     def denied_terms(self, ip_id, anime_id) -> tuple[str, ...]:
-        with read_only(self.db_path) as con:
+        with ranking_inputs(self.db_path) as con:
             return tuple(r[0] for r in con.execute("""
                 SELECT term FROM alias WHERE verdict='deny' AND (
                     (entity_type='ip' AND entity_id=?) OR (entity_type='anime' AND entity_id=?))
@@ -385,7 +414,7 @@ class HeatStore:
 
     def get_alias_profile(self, entity_key: str) -> AliasProfile | None:
         kind, key = entity_key.split(":", 1)
-        with read_only(self.db_path) as con:
+        with ranking_inputs(self.db_path) as con:
             return self._profile(con, kind, key)
 
     def save_alias_profile(self, profile: AliasProfile) -> None:

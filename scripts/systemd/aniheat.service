@@ -1,5 +1,5 @@
 [Unit]
-Description=AniHeat web and prediction service
+Description=AniHeat web and ranking service
 After=network-online.target
 Wants=network-online.target
 
@@ -16,7 +16,7 @@ UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/home/aniheat/aniheat/data /home/aniheat/aniheat/cache /home/aniheat/aniheat/proxy
+ReadWritePaths=/home/aniheat/aniheat/data /home/aniheat/aniheat/cache /home/aniheat/aniheat/proxy /home/aniheat/AniDB/data
 
 [Install]
 WantedBy=multi-user.target

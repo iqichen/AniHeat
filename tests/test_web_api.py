@@ -1,26 +1,33 @@
 """Integration tests against the installed AniHeat V2 database."""
 from contextlib import closing
-from datetime import date
 from unittest.mock import Mock
 import sqlite3
 
-import numpy as np
 import pytest
+from tests.snapshots import seed_curves
 from fastapi.testclient import TestClient
 
 from backend.lib import db, timeutil
 from backend.web import auth
 from backend.web.app import create_app
 from backend.web.shared import database, repo
-from backend.web.windows import forecast
+
 
 
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
     # 在副本里设置可预测的快照，不依赖后台建模进度，也不修改宿主数据库。
     target = tmp_path_factory.mktemp("web") / "anime.db"
-    with database(repo.db_path) as source, closing(sqlite3.connect(target)) as dest:
+    with database(repo.db_path) as source, closing(sqlite3.connect(target, uri=True)) as dest:
         source.backup(dest)
+        from anidb import HEAT
+        from anidb.migrate import DETAIL
+        dest.executescript(DETAIL)
+        dest.execute("ATTACH ? AS boards", (HEAT.as_uri() + "?mode=ro",))
+        for table in ("ranking_run","ranking_entry","ranking_top_video","char_screen"):
+            dest.execute(f"CREATE TABLE main.{table} AS SELECT * FROM boards.{table}")
+        from anidb.migrate import product_schema
+        dest.executescript(product_schema("echo").split("CREATE TABLE echo_meta")[0])
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(repo, "db_path", target)
         with TestClient(create_app(enable_background=False)) as connection:
@@ -28,7 +35,7 @@ def client(tmp_path_factory):
             item = next(r for r in board["rows"] if r["bgm_id"] and r["ip_id"])
             others = [r for r in board["rows"] if r["bgm_id"] and r["bgm_id"] != item["bgm_id"]]
             other, completed = others[:2]
-            repo.upsert_curve_snapshots("2099-01-01", "test", [
+            seed_curves(repo, "2099-01-01", "test", [
                 dict(bgm_id=item["bgm_id"], ip_id=item["ip_id"], status="pending",
                      announced=0, p_total=0.8, p_remain=0.7, p_next_30=0.1,
                      p_next_90=0.3, window_prob=0.2, window_start="2099-02-01",
@@ -264,10 +271,10 @@ def test_snapshot_batch_lookup_and_index(tmp_path, monkeypatch):
             con.set_trace_callback(trace.append)
             yield con
 
-    monkeypatch.setattr(repository, "open_v2", traced)
+    monkeypatch.setattr("tests.snapshots.open_v2", traced)
     index = repository.HeatIndexRepository(path)
     rows = [dict(bgm_id=i, p_total=.5, announced=0, status="pending") for i in range(1, 21)]
-    assert index.upsert_curve_snapshots("2026-12-15", "test", rows, replace_batch=True) == 20
+    assert seed_curves(index, "2026-12-15", "test", rows, replace_batch=True) == 20
     assert len([sql for sql in trace if sql.lstrip().upper().startswith("SELECT")]) == 1
 
 
@@ -326,7 +333,7 @@ def test_curve_date_sort(client, tmp_path, monkeypatch, sort, expected):
             (4, early, late, .6), (5, None, "", .99), (6, "", None, .99)]
     with open_v2(path) as con:
         con.executemany("INSERT INTO anime(bgm_id, start_date) VALUES (?, ?)", [r[:2] for r in rows])
-    repo.upsert_curve_snapshots("2026-12-15", "test", [
+    seed_curves(repo, "2026-12-15", "test", [
         dict(bgm_id=bid, announce_date=ann, p_total=prob, announced=1, status="announced")
         for bid, _, ann, prob in rows
     ])
@@ -356,21 +363,6 @@ def test_curve(client):
     assert len(data["items"]) == data["total"] == 2
     assert data["model"] == get(client, "/api/curve/model")
     assert all(row["status"] == "pending" for row in data["items"])
-
-
-def test_conditional_window_includes_last_day():
-    survival = np.full(366, 0.5)
-    survival[30:] = 0.45
-    survival[90:] = 0.4
-    survival[336:] = 0.3
-    survival[365] = 0.1
-    today = date(2026, 1, 1)
-    row = forecast(today, survival, 2 / 3)
-    assert row["p_next_30"] == pytest.approx(0.05 * 0.8 / 0.6)
-    assert row["p_next_90"] == pytest.approx(0.1 * 0.8 / 0.6)
-    assert row["window_prob"] == pytest.approx(0.3 * 0.8 / 0.6)
-    assert (date.fromisoformat(row["window_start"]) - today).days == 336
-    assert (date.fromisoformat(row["window_end"]) - today).days == 365
 
 
 @pytest.mark.parametrize("url", ["/api/talk/posts", "/api/nope", "/api/talk/me"])
@@ -467,7 +459,7 @@ def test_traffic_migration(monkeypatch, tmp_path):
 
 
 def test_cover_store(client, monkeypatch):
-    from backend.web import cover_store
+    from anidb import covers as cover_store
 
     with database(repo.db_path) as con:
         aid, miss = [r[0] for r in con.execute(
@@ -505,7 +497,7 @@ def test_cover_store(client, monkeypatch):
 @pytest.mark.parametrize("url", ["http://lain.bgm.tv/a", "https://s4.anilist.co.example.org/x",
                                   "https://s4.anilist.co@localhost/x", "https://api.bgm.tv:81/"])
 def test_cover_rejects_untrusted_source(url):
-    from backend.web.cover_store import _download
+    from anidb.covers import _download
 
     with pytest.raises(ValueError):
         _download(url)
@@ -522,40 +514,3 @@ def test_forecast_context():
     for source, state in (("model", "ready"), ("prior_only", "prior_only")):
         curve = dict(status="pending", prediction_source=source, p_remain=0.0)
         assert forecast_context(meta, curve)["forecast_state"] == state
-
-
-def test_atomic_curve_publication(tmp_path, monkeypatch):
-    from backend.db_v2.v2_schema import init_v2_db, open_v2
-    from backend.heat_index.repository import HeatIndexRepository
-    from kizashi.inference import service as runtime
-
-    path = tmp_path / "anime.db"
-    init_v2_db(path)
-    with open_v2(path) as con:
-        con.execute("INSERT INTO anime(anime_id,bgm_id) VALUES (1,101),(2,102)")
-    monkeypatch.setattr(runtime, "ANIME_DB", path)
-    monkeypatch.setattr(runtime, "_load_by_bgm", lambda: {})
-    service = runtime.CurveService()
-    index = HeatIndexRepository(db_path=path)
-    item = dict(bgm_id=101, completed=False, announced=False, announce_date=None, p_total=.8,
-                p_start=.8, p_remain=.6, today_day=1, start_date="2026-01-01", end_date="2026-01-02",
-                prediction_source="model", forecast=dict(p_remain=.6, p_next_30=.2, p_next_90=.3,
-                window_prob=.25, window_start="2026-02-01", window_end="2026-03-02"))
-    done = dict(item, bgm_id=102, completed=True, p_remain=None)
-    result = dict(today="2026-01-02", items=[item, done], series=[[.8, .6], [.8, .6]])
-    service._publish(result, "first")
-    snapshot = index.get_curve_snapshot(101)
-    detail = service.detail_payload(101)
-    for key in ("generation_id", "as_of", "model_version", "prediction_source", "p_remain"):
-        assert snapshot[key] == detail[key]
-    assert snapshot["p_next_30"] == .2
-    finished = index.get_curve_snapshot(102)
-    assert finished["status"] == "completed" and service.detail_payload(102)["series"]["day"] == []
-    assert all(finished[k] is None for k in ("p_remain", "p_next_30", "p_next_90", "window_prob",
-                                             "window_start", "window_end"))
-    broken = dict(result, items=[item, dict(done, bgm_id=999)])
-    with pytest.raises(KeyError):
-        service._publish(broken, "failed")
-    assert service.key == index.get_curve_snapshot(101)["generation_id"] == "first"
-    service._publish(dict(result, items=[item], series=[[.8, .6]]), "second")
-    assert index.get_curve_snapshot(102) is None and service.detail_payload(102) is None

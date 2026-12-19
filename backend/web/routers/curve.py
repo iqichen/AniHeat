@@ -4,22 +4,24 @@ from typing import Literal
 
 from fastapi import APIRouter, Query
 
-from kizashi.version import model_info
-from kizashi.inference.service import service
+from ..echo import model_info
+from ..echo import service
 
 from ..cover_store import localize
 from ..shared import ApiResponse, database, fail, record, repo, season_key
 
 router = APIRouter(prefix="/api/curve")
+# record() returns null for completed titles. Sort by that public value before pagination.
+_TOTAL = "CASE WHEN c.status='completed' THEN NULL ELSE c.p_total END DESC NULLS LAST"
 _SORTS = {
     "pRemain": "c.p_remain DESC NULLS LAST",
-    "pTotal": "c.p_total DESC NULLS LAST",
+    "pTotal": _TOTAL,
     "pNext90": "c.p_next_90 DESC NULLS LAST",
     "pNext30": "c.p_next_30 DESC NULLS LAST",
     "announceDate": ("CASE WHEN c.announce_date IS NULL OR c.announce_date='' THEN 1 ELSE 0 END, "
-                     "c.announce_date DESC, c.p_total DESC"),
+                     f"c.announce_date DESC, {_TOTAL}"),
     "startDate": ("CASE WHEN a.start_date IS NULL OR a.start_date='' THEN 1 ELSE 0 END, "
-                  "a.start_date DESC, c.p_total DESC"),
+                  f"a.start_date DESC, {_TOTAL}"),
 }
 
 
@@ -35,10 +37,11 @@ def ranked(status, sort, year, q, limit, offset, season=""):
         args.append(status)
     if status == "pending":
         where.append("c.prediction_source IS NOT 'prior_only'")
+    q = q.strip()
     if q:
         where.append("""(instr(lower(a.name_cn),lower(?)) OR instr(lower(a.name_jp),lower(?))
-                      OR CAST(a.bgm_id AS TEXT)=?)""")
-        args.extend([q.strip()] * 3)
+                      OR instr(lower(a.name_en),lower(?)) OR CAST(a.bgm_id AS TEXT)=?)""")
+        args.extend([q] * 4)
     if year:
         where.append("substr(a.start_date,1,4)=?")
         args.append(str(year))
@@ -46,6 +49,8 @@ def ranked(status, sort, year, q, limit, offset, season=""):
         where.append("a.season=?")
         args.append(season)
     with database(repo.db_path) as con:
+        # A same-day re-publication can replace this batch between the count and the page.
+        con.execute("BEGIN")
         source = "FROM curve_snapshot c JOIN anime a ON a.anime_id = c.anime_id"
         source += " WHERE " + " AND ".join(where)
         result["total"] = con.execute("SELECT count(*) " + source, args).fetchone()[0]

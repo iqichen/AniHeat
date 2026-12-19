@@ -123,9 +123,10 @@ def board(season: str, type: Literal["anime", "male", "female"] = "anime",
 @router.get("/trend")
 def trend(ipId: str = "", charId: int | None = Query(None, gt=0, lt=2**63),
           period: Literal["seasonal", "weekly"] = "seasonal"):
-    if bool(ipId.strip()) == (charId is not None):
+    ipId = ipId.strip()
+    if bool(ipId) == (charId is not None):
         fail(400, "invalid_target", "请指定一个 IP 或角色")
-    rows = repo.get_ip_history(ipId.strip(), period) if ipId.strip() else repo.get_char_history(charId, period)
+    rows = repo.get_ip_history(ipId, period) if ipId else repo.get_char_history(charId, period)
     items = [record(r) for r in rows]
     work = None
     if charId and not items:

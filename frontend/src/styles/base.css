@@ -297,8 +297,11 @@
   background: rgb(5 6 12 / .20);
 }
 .search-dropdown {
-  max-height: min(72dvh, 520px); overflow-y: auto; overscroll-behavior: contain;
+  max-height: min(72dvh, 520px); overflow: hidden;
   padding: 0; border: 0; border-radius: var(--radius-panel); background: transparent;
+}
+.search-results {
+  max-height: calc(min(72dvh, 520px) - 56px); overflow-y: auto; overscroll-behavior: contain;
 }
 .search-drop-top { position: relative }
 .search-drop-top .global-search .searchbox {

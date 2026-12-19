@@ -38,6 +38,7 @@ class AnimeTarget:
     is_sensitive: bool = False
     ip_aliases: tuple[str, ...] = ()
     sibling_movie_subtitles: tuple[str, ...] = ()
+    heat_basis: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

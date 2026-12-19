@@ -5,6 +5,7 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
+from tests.snapshots import seed_curves
 from fastapi.testclient import TestClient
 
 from backend.db_v2 import kizashi_queries
@@ -16,7 +17,7 @@ from backend.lib import db
 from backend.version import HEAT_ALGO
 from backend.web.app import create_app
 from backend.web.shared import repo
-from kizashi.inference import build, service
+
 
 
 @pytest.fixture
@@ -81,28 +82,6 @@ def test_health_check_groups_gaps_and_checks_board_links(catalog, monkeypatch, c
         assert health_check._check(con) == 0
 
 
-def test_kizashi_single_db(catalog, monkeypatch):
-    with db.read_only(catalog) as con:
-        assert db.is_v2(con)
-        assert [r[1] for r in con.execute("PRAGMA database_list")] == ["main"]
-        assert not con.execute("SELECT 1 FROM sqlite_temp_master WHERE type='view'").fetchone()
-        assert {r["anime_id"] for r in kizashi_queries.load_kizashi_inference_rows(con)} == {7, 8}
-        assert [r["anime_id"] for r in kizashi_queries.load_kizashi_training_rows(con)] == [7]
-    base = dict(bgm_id=701, mal_id=99, name_cn="星海", name_jp="星海JP",
-                start_date="2026-07-01", end_date="2026-09-30",
-                s2_announce_date=None, status="unannounced")
-    assert build.load_rows(catalog) == [base]
-    assert build.load_train_rows(catalog) == [dict(
-        base, anime_drive="C", mal_member=100, mal_score=8.5, source="漫画",
-        studio=["A", "B"], streaming=[], tags=["科幻"], pixiv_illusts=0, bili_heat=321.0)]
-    monkeypatch.setattr(service, "_ANIME_DB", catalog)
-    monkeypatch.setattr(service, "_BY_BGM", None)
-    monkeypatch.setattr(service, "_BY_BGM_MTIME", None)
-    extra = service._load_by_bgm()[701]
-    assert extra.keys() == service._EXTRA_EMPTY.keys()
-    assert (extra["mal_score"], extra["bgm_votes"], extra["tags"]) == (8.5, 0, ["科幻"])
-
-
 def test_alias_board_and_web(catalog, monkeypatch):
     store = HeatStore(catalog)
     store.save_alias("ip", "ip:z", "禁用词", verdict="deny")
@@ -118,7 +97,7 @@ def test_alias_board_and_web(catalog, monkeypatch):
     store.publish_board(BoardResult("2026-07", "seasonal", "2026-10-01", 90, HEAT_ALGO,
                                     [entry], {}, {}))
     index = HeatIndexRepository(db_path=catalog)
-    index.upsert_curve_snapshots("2026-10-01", "test", [
+    seed_curves(index, "2026-10-01", "test", [
         dict(bgm_id=701, ip_id="ip:z", announced=0, status="pending", p_total=0.8,
              p_remain=0.6, window_prob=0.2, window_start="2026-10-02", window_end="2026-10-31"),
         dict(anime_id=8, announced=0, status="pending", p_total=0.3)])
@@ -256,7 +235,7 @@ def test_profile_metrics_and_unranked_character(catalog, monkeypatch):
 
 
 def test_anilist_cover_sync(catalog, monkeypatch):
-    from backend.web import cover_store as covers
+    from anidb import covers
     from unittest.mock import Mock
 
     monkeypatch.setattr(repo, "db_path", catalog)
@@ -284,7 +263,7 @@ def test_anilist_cover_sync(catalog, monkeypatch):
 
 
 def test_anilist_cover_pages_and_retry(monkeypatch):
-    from backend.web import cover_store as covers
+    from anidb import covers
     from unittest.mock import Mock
 
     slow = Mock(status_code=429, headers={"Retry-After": "7"})
