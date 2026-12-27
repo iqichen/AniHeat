@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import aiohttp
 
@@ -8,6 +9,11 @@ from backend.version import USER_AGENT
 from backend.lib import node_pool
 
 from .models import SearchOutcome, SearchResult
+
+
+def _page_number(data, field):
+    value = str(data.get(field)) if isinstance(data, dict) else ""
+    return int(value) if value.isdecimal() and len(value) <= 9 else None
 
 
 class BiliSearchClient:
@@ -62,7 +68,12 @@ class BiliSearchClient:
         params = dict(keyword=keyword, page=page, order=order, search_type="video",
                       page_size=42, duration=0, tids=bili.zone_tid(), pubtime_begin_s=begin,
                       pubtime_end_s=end)
-        return await self._request(params, priority)
+        result = await self._request(params, priority)
+        # The shared task owns the retry. Keep the original query, cutoff and priority.
+        if result.outcome != SearchOutcome.ERROR or result.reason not in ("timeout", "offline", "local_proxy"):
+            return result
+        await asyncio.sleep(0.5)
+        return replace(await self._request(params, priority), retry_reason=result.reason)
 
     async def _request(self, params: dict, priority: int) -> SearchResult:
         from backend.lib import bili
@@ -80,8 +91,13 @@ class BiliSearchClient:
                 identity = bili.current_ident.set(await bili.node_identity(node))
                 data = await bili.bili_search_api(params)
             kind = bili.classify_search_response(data, params["page"])
-            raw_pages = data.get("numPages") if isinstance(data, dict) else None
-            pages = int(raw_pages) if str(raw_pages).isdecimal() and len(str(raw_pages)) <= 9 else None
+            pages = _page_number(data, "numPages")
+            if params["search_type"] == "video":
+                returned = _page_number(data, "page")
+                wrong_page = kind == "videos" and returned is not None and returned != params["page"]
+                contradictory = kind == "past_last" and pages == 0 and _page_number(data, "numResults")
+                if wrong_page or contradictory:
+                    return SearchResult(SearchOutcome.ERROR, [], pages, "分页信息矛盾", reason="invalid_page")
             count = True
             if kind == "videos":
                 rows = data if isinstance(data, list) else data["result"]
@@ -93,24 +109,35 @@ class BiliSearchClient:
                             item = bili.enrich_video(video)
                         except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
                             continue
-                        if isinstance(item, dict) and item.get("bvid"):
+                        if isinstance(item, dict) and isinstance(item.get("bvid"), str) and item["bvid"].strip():
                             enriched.append(item)
                     videos = enriched
+                    # Do not shorten a mixed page: its length also controls pagination.
+                    if not any(v.get("title") and v.get("pubdate") and v.get("play") is not None for v in videos):
+                        videos = []
                 if not videos:
-                    return SearchResult(SearchOutcome.ERROR, [], pages, "无有效搜索记录")
+                    count = False
+                    return SearchResult(SearchOutcome.ERROR, [], pages, "无有效搜索记录", reason="invalid_rows")
                 return SearchResult(SearchOutcome.VIDEOS, videos, pages)
             if kind in ("no_result", "past_last"):
                 return SearchResult(SearchOutcome.EMPTY, [], pages)
             ok, error = False, kind
             bili.rotate_after_packet(node)
-            return SearchResult(SearchOutcome.PACKET, [], pages, kind)
+            return SearchResult(SearchOutcome.PACKET, [], pages, kind, reason=kind)
         except Exception as exc:
             kind = bili.search_error_kind(exc)
-            error = f"{kind}: {exc}"
+            if getattr(exc, "status", None) is not None and kind in ("timeout", "offline"):
+                # An HTTP response can mention a timeout without being a transport failure.
+                kind = "api"
+            elif node.proxy and bili._local_proxy_refused(exc):
+                pool.local_outage()
+                kind = "local_proxy"
+            # Transport exceptions may include a proxy URL or credentials.
+            error = kind
             ok = kind == "csrf"
             count = kind in ("blocked", "timeout", "offline")
             outcome = SearchOutcome.BANNED if ok else SearchOutcome.ERROR
-            return SearchResult(outcome, [], error=error)
+            return SearchResult(outcome, [], error=error, reason=kind)
         finally:
             if identity is not None:
                 bili.current_ident.reset(identity)

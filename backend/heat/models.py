@@ -18,6 +18,8 @@ class SearchResult:
     videos: list[dict]
     num_pages: int | None = None
     error: str = ""
+    reason: str = ""
+    retry_reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)

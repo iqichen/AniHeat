@@ -31,6 +31,24 @@ class SearchUnavailable(RuntimeError):
     """所有有效搜索均失败，不能将本次结果记作零热度。"""
 
 
+def _note_page(health, result, stage, query, anime_id=None):
+    """Count logical pages, including a shared search once for each work it covers."""
+    health["pages"] += 1
+    failed = result.outcome not in (SearchOutcome.VIDEOS, SearchOutcome.EMPTY)
+    if result.retry_reason:
+        retries = health["retries"]
+        retries[result.retry_reason] = retries.get(result.retry_reason, 0) + 1
+        health["recovered"] += int(not failed)
+    if failed:
+        reason = result.reason or result.outcome.value
+        failures = health["failures"]
+        failures[reason] = failures.get(reason, 0) + 1
+        if len(health["examples"]) < 12:
+            term, order, page = query
+            health["examples"].append(dict(stage=stage, anime_id=anime_id, term=term[:64],
+                                           order=order, page=page, reason=reason))
+
+
 def _record(raw: dict) -> VideoRecord | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("bvid"), str) or not raw["bvid"].strip():
         return None
@@ -110,11 +128,13 @@ class HeatEngine:
         specific: dict[int, tuple[str, SearchResult]] = {}
         first_outcomes = {t.anime_id: Counter() for t in targets}
         outcomes = Counter()
+        health = dict(pages=0, retries={}, recovered=0, failures={}, examples=[])
         sem = asyncio.Semaphore(self.concurrency)
 
         async def page(t: AnimeTarget, term: str, order: str, n: int) -> tuple[SearchResult, float]:
             begin, end = windows[t.anime_id]
             result = await self._search(sem, term, order, n, begin, end)
+            _note_page(health, result, "anime", (term, order, n), t.anime_id)
             outcomes[result.outcome.value] += 1
             if n == 1 and order in ("click", "pubdate"):
                 first_outcomes[t.anime_id][result.outcome.value] += 1
@@ -200,7 +220,7 @@ class HeatEngine:
 
         def reject_incomplete(reason):
             error = SearchUnavailable if outcomes["packet"] or outcomes["error"] else RuntimeError
-            raise error(f"{reason}，拒绝写入零热度 {dict(outcomes)}")
+            raise error(f"{reason}，拒绝写入零热度 {dict(outcomes)}，失败分类 {health['failures']}")
 
         if targets and not any(t.search_terms for t in targets):
             raise ValueError("没有可用搜索词")
@@ -220,14 +240,18 @@ class HeatEngine:
             reject_incomplete("BILI_INCOMPLETE 搜索不完整")
         gaps = {str(aid): dict(c) for aid, c in first_outcomes.items() if aid not in winners}
         stats = dict(targets=len(targets), sensitive=len(sensitive), deep=len(deep), videos=len(videos),
-                     outcomes=dict(outcomes), missing_first_pages=len(gaps), missing_work_outcomes=gaps)
+                     outcomes=dict(outcomes), missing_first_pages=len(gaps), missing_work_outcomes=gaps,
+                     search_health=health)
         return entries, baseline, stats, videos, {aid: matched[aid] for aid in matched if aid in winners}
 
-    async def _supplement(self, plan, videos, begin, end, *, observed=None, starts=None):
+    async def _supplement(self, plan, videos, begin, end, *, observed=None, starts=None,
+                          health=None, stage="character"):
         sem = asyncio.Semaphore(self.concurrency)
         queries = {q: (starts or {}).get(q[0], begin) for q in plan}
         results = await asyncio.gather(*(self._search(sem, *q, lower, end) for q, lower in queries.items()))
         for query, result in zip(queries, results):
+            if health is not None:
+                _note_page(health, result, stage, query)
             if observed is not None:
                 observed[query] = result.outcome.value
             if result.outcome != SearchOutcome.VIDEOS:
@@ -282,8 +306,9 @@ class HeatEngine:
         stats["lead_days"] = PREMIERE_LEAD_DAYS
         stats["window_basis"] = "quarter" if weekly else "premiere"
 
-        async def supplement(queries):
-            return await self._supplement(queries, videos, begin, eval_ts, observed=observed, starts=term_starts)
+        async def supplement(queries, stage):
+            return await self._supplement(queries, videos, begin, eval_ts, observed=observed, starts=term_starts,
+                                          health=stats["search_health"], stage=stage)
 
         def character_pool():
             return (v for v in videos.values() if v.pubdate >= begin)
@@ -298,7 +323,7 @@ class HeatEngine:
                                  merge_identities=False, **params)
             plan = roster.search_plan(rough, weekly, anime_scores=anime_scores, selected=selected)
             if plan:
-                stats["character_outcomes"] = await supplement(plan)
+                stats["character_outcomes"] = await supplement(plan, "character")
                 index.update(character_pool())
 
         # 反哺的 Top 30、UP 数、归属全部冻结在原补搜池，避免简称间接改变门槛。
@@ -314,7 +339,7 @@ class HeatEngine:
         stats["short_queries"] = len(extra)
         stats["short_outcomes"] = {}
         if extra:
-            stats["short_outcomes"] = await supplement(extra)
+            stats["short_outcomes"] = await supplement(extra, "short")
             index.update(character_pool())
         males, females = roster.score(index, drop_zero=True, **params)
         # 不挤占探索名额。只对临时前十尚未查过的规范词补查一次。
@@ -322,7 +347,7 @@ class HeatEngine:
         stats["stage_queries"] = len(check)
         stats["stage_outcomes"] = {}
         if check:
-            stats["stage_outcomes"] = await supplement(check)
+            stats["stage_outcomes"] = await supplement(check, "top10")
             index.update(character_pool())
             males, females = roster.score(index, drop_zero=True, **params)
         stats["stage_coverage"] = {}

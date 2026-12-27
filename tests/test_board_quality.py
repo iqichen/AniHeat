@@ -106,6 +106,9 @@ def test_work_request_failures_keep_outcomes_separate_from_valid_empty_results()
         works, {w.anime_id: (1, NOW) for w in works}, 7, NOW, 0, False))
     assert stats["missing_first_pages"] == 2
     assert stats["missing_work_outcomes"] == {"10": {"banned": 1}, "11": {"error": 1}}
+    health = stats["search_health"]
+    assert health["failures"] == {"banned": 1, "error": 1}
+    assert {e["anime_id"] for e in health["examples"]} == {10, 11}
 
 
 @pytest.fixture
@@ -138,7 +141,7 @@ def test_one_extra_pass_keeps_discovery_slots_baseline_and_never_follows_newcome
         if term == "星之旅":
             return SearchResult(SearchOutcome.VIDEOS, [clip(i, 100) for i in range(1, 11)])
         if term == "人物07":
-            return SearchResult(SearchOutcome.VIDEOS, [clip(7, 100), clip(11, 10**6)])
+            return SearchResult(SearchOutcome.VIDEOS, [clip(7, 100), clip(11, 10**6)], retry_reason="timeout")
         if term == "人物08":
             return SearchResult(SearchOutcome.PACKET, [])
         if term == "人物09":
@@ -153,6 +156,11 @@ def test_one_extra_pass_keeps_discovery_slots_baseline_and_never_follows_newcome
     assert all(primary.count(f"人物{i:02}") == 1 for i in [*range(1, 11), 13, 14, 15, 16])
     assert "人物11" not in primary
     assert result.stats["stage_queries"] == 4
+    health = result.stats["search_health"]
+    assert health["pages"] == client.search_videos.await_count
+    assert health["retries"] == {"timeout": 1} and health["recovered"] == 1
+    assert {(e["stage"], e["term"], e["page"]) for e in health["examples"]} == {
+        ("top10", "人物08", 1), ("top10", "人物09", 1)}
     assert result.stats["stage_outcomes"] == {"videos": 1, "packet": 1, "banned": 1, "empty": 1}
     coverage = result.stats["stage_coverage"]
     assert (coverage["7"], coverage["8"], coverage["9"], coverage["11"]) == (

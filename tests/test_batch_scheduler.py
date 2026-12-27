@@ -48,6 +48,7 @@ def test_healthy_checks_each_search_stage_and_main_videos():
                  missing_first_pages=10, videos=1, merged_videos=2)
     assert batch._healthy(stats, 10)
     for change in (dict(outcomes={"packet": 8, "error": 3}),
+                   dict(outcomes={"packet": 8, "error": 2, "banned": 1}),
                    dict(character_outcomes={"packet": 2, "error": 9}),
                    dict(character_outcomes={"error": "1"}), dict(missing_first_pages=11),
                    dict(videos=0), dict(merged_videos=0)):

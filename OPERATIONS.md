@@ -43,6 +43,12 @@ systemctl list-timers aniheat-weekly.timer aniheat-proxy-refresh.timer --no-page
 
 aniheat-weekly.timer 在北京时间 04:00 触发周榜，采集质量不足时保留上次结果。aniecho.service 由 [AniEcho](https://github.com/iqichen/AniEcho) 提供，监听跨日和资料变化。停用 AniEcho 时，网站继续读取上批预测。可在 AniEcho 目录用 `python -m kizashi` 发布一次。
 
+## 周榜采集检查
+
+用 `journalctl -u aniheat-weekly.service -n 40` 查看最近一次采集。每个搜索页在连接失败或超时后最多补试一次，共享同一请求的任务一起等待。正常无结果、翻过末页和平台拒绝均不触发单页补试。
+
+已发布批次的 `ranking_run.stats_json` 在 `search_health` 中记录逻辑页数、补试原因、恢复页数、最终失败分类和最多 12 条失败样例。同一页覆盖多部作品时按作品分别统计。排查漏榜时先看 `missing_work_outcomes`，再按样例中的作品编号、检索词、排序和页码核对。旧批次没有这些字段时沿用原统计。
+
 ## 更新与回退
 
 1. 使用 `python -m scripts.pack` 构建 cache/aniheat.tar.gz。此包仅含网站和热度引擎运行文件。AniDB 库与 AniEcho 推理程序独立交付，权重只从可信渠道安装。

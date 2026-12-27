@@ -57,8 +57,8 @@ def _healthy(stats, max_pkt):
     for outcomes in _search_stages(stats):
         if not isinstance(outcomes, dict):
             return False
-        packet, error = outcomes.get("packet", 0), outcomes.get("error", 0)
-        if any(type(n) is not int or n < 0 for n in (packet, error)) or packet + error > max_pkt:
+        errors = [outcomes.get(key, 0) for key in ("packet", "error", "banned")]
+        if any(type(n) is not int or n < 0 for n in errors) or sum(errors) > max_pkt:
             return False
     missing = stats.get("missing_first_pages", 0)
     merged = stats.get("merged_videos")
@@ -219,6 +219,11 @@ async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", co
                         break
                     else:
                         stats = result.stats if isinstance(result.stats, dict) else {}
+                        health = stats.get("search_health")
+                        if health:
+                            print(prefix, f"搜索 {health['pages']} 页，补请求 {health['retries']}，"
+                                  f"恢复 {health['recovered']} 页，失败 {health['failures']}，"
+                                  f"缺首屏作品 {stats['missing_first_pages']}", flush=True)
                         pkt = _packet_count(stats)
                         packets += pkt
                         reason = f"pkt={pkt}，视频={stats.get('merged_videos', 0)}"
