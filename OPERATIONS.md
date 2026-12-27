@@ -14,9 +14,22 @@
 
 Python 3.12 环境需要能导入同级 AniDB 下的 anidb 包。开发环境在项目根目录运行 `python -m pip install -r requirements-dev.txt`。Linux 服务按 requirements.lock.txt 安装依赖并配置 AniDB 包路径。自定义目录通过 ANIDB_PATH、ANIHEAT_RESULTS 和 ANIECHO_RESULTS 指向各自的库。不要用 ANIHEAT_ANIME_DB 指向旧版单库。
 
+## 本地预览
+
+在 AniHeat 根目录运行。前端可以单独构建。启动网站还需要上述 AniDB 包、资料库和榜单库，显示预测需要 AniEcho 发布的数据。
+
+```sh
+npm ci --prefix frontend
+npm run build --prefix frontend
+python -m pip install -r requirements.txt
+python serve.py --preview --port 8766
+```
+
+打开 [本地预览](http://127.0.0.1:8766)。预览模式关闭后台采集。
+
 ## 日常验收
 
-在项目根目录使用虚拟环境。预览模式关闭后台采集。管理验收只允许在服务器通过回环地址执行。
+在项目根目录使用虚拟环境。管理验收只允许在服务器通过回环地址执行。
 
 ```sh
 python -m scripts.maintenance.health_check
