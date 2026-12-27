@@ -4,7 +4,7 @@ import type { Detail } from "../../api/types"
 import { formatHeatScore, formatNumber, formatSeason, formatTitle } from "../../lib/format"
 import { favorites } from "../../lib/history"
 import { Cover } from "../../ui/Cover"
-import { prediction } from "../kizashi/forecast"
+import { isThreeYearModel, prediction } from "../kizashi/forecast"
 
 export function ProfileHeader({ data, back }: { data: Detail; back: () => void }) {
   const { anime, curve, heatHistory } = data
@@ -62,7 +62,7 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
           {best.score == null ? <span className="blocked-label">B站屏蔽</span> : <strong className="kpi-val">{formatHeatScore(best.score)}</strong>}
         </div>}
         {hasProb && <div className="kpi-item kpi-end">
-          <div className="kpi-label"><span>剩余概率</span></div>
+          <div className="kpi-label"><span>{isThreeYearModel(curve?.modelVersion) ? "未来三年官宣" : "剩余概率"}</span></div>
           <strong className="kpi-val kpi-mint">{prediction(curve, "pRemain")}</strong>
         </div>}
       </div>}

@@ -5,7 +5,6 @@ import pytest
 from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 
-from anidb.db_v2.kizashi_queries import load_kizashi_inference_rows
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.heat.engine import _window
 from backend.heat.store import HeatStore
@@ -40,8 +39,8 @@ def test_release_is_only_used_for_heat(film, monkeypatch):
         apply(db, compare(db, [('movie', page)]))
     init_v2_db(film)
     with open_v2(film, readonly=True) as db:
-        row, = load_kizashi_inference_rows(db)
-        assert (row["start_date"], row["season"]) == ("2019-01-12", "2019-01")
+        row = db.execute("SELECT start_date, end_date, season FROM anime WHERE anime_id=1").fetchone()
+        assert tuple(row) == ("2019-01-12", "2019-01-12", "2019-01")
     assert not store.load_season_targets("2019-01")
     assert not store.character_targets("2019-01")
     target, = store.load_season_targets("2019-07")

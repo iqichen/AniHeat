@@ -6,7 +6,7 @@ type Subject = Named & Cover & { animeId: number; bgmId: Num; season: string | n
 export type CurveStatus = "pending" | "announced" | "completed"
 export type ForecastState = "ready" | "airing_no_end_date" | "missing_metadata" | "prior_only"
   | "computing" | "announced" | "completed" | "unavailable"
-type PredictionSource = "model" | "prior_only" | null
+type PredictionSource = "model" | "prior_only" | "observed" | null
 type ForecastContext = {
   forecastState: ForecastState; predictionSource: PredictionSource; airingStatus: string | null
 }
@@ -58,6 +58,7 @@ export type Board = Omit<Season, "capturedAt" | "indexedAt"> & {
 } & ({ boardType: "anime"; rows: BoardRow[] } | { boardType: "male" | "female"; rows: CharRow[] })
 export type ModelMetrics = {
   auc?: Num; brier?: Num; logloss?: Num; ece10?: Num
+  ece?: Num; brier30?: Num; brier90?: Num; jointLogloss?: Num
   nTrain?: Num; nOof?: Num; pos?: Num; nFeat?: Num; score?: Num
   time23Auc?: Num; time23Logloss?: Num; time23Ece10?: Num
   recent25Auc?: Num; recent25Ece10?: Num
@@ -85,6 +86,7 @@ export type Anchors = { todayDay: Num; endDay: Num; announceDay: Num; startDate:
 export type Points = { day: number[]; p: number[] }
 export type Series = Points & Anchors
 export type CurveDetail = Anchors & {
+  announceDate?: string | null
   generationId: string; predictionSource: PredictionSource; asOf: string; modelVersion: string
   status: "ok"; series: Points; bgmId: number; announced: boolean; completed: boolean
   pStart: Num; pTotal: Num; pRemain: Num; today: string

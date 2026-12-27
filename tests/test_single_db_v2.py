@@ -8,7 +8,6 @@ import pytest
 from tests.snapshots import seed_curves
 from fastapi.testclient import TestClient
 
-from backend.db_v2 import kizashi_queries
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.heat import AliasResolver, HeatStore
 from backend.heat.models import BoardResult, ScoredEntry, TopVideoEvidence
@@ -63,7 +62,7 @@ def test_health_check_groups_gaps_and_checks_board_links(catalog, monkeypatch, c
     monkeypatch.setattr(health_check, "bans", lambda: {})
     with open_v2(catalog) as con:
         con.executescript("""
-            UPDATE anime SET name_jp='星海JP', mal_id=101, in_kizashi=0 WHERE anime_id=8;
+            UPDATE anime SET name_jp='星海JP', mal_id=101 WHERE anime_id=8;
             INSERT INTO anime_metric_snapshot(anime_id,captured_at,source,mal_members,quality)
             VALUES (8,'2026-09-01','mal',10,'observed'),(8,'2026-09-02','mal',12,'observed');
             INSERT INTO ranking_run(run_id,season,period_type,period_key,as_of,half_days,algorithm_version,created_at)
@@ -77,9 +76,12 @@ def test_health_check_groups_gaps_and_checks_board_links(catalog, monkeypatch, c
         output = capsys.readouterr().out
         assert "1 条代表视频缺少榜单条目" in output
         assert "同榜日文名重复「星海JP」" in output
-        assert "模型样本外 1 部作品有 mal_id，缺 mal_score" in output
+        assert "1 部作品有 mal_id，缺 mal_score" in output
+        assert "模型样本" not in output
         con.execute("DELETE FROM ranking_top_video WHERE entity_id=9")
         assert health_check._check(con) == 0
+    monkeypatch.setattr(health_check, "ANIME_DB", catalog)
+    assert health_check.main() == 0
 
 
 def test_alias_board_and_web(catalog, monkeypatch):

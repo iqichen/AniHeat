@@ -1,4 +1,4 @@
-"""数据体检：settled.json、tuning.json + data/anime.db 交叉检查，只读，不改任何东西。
+"""只读核查 settled.json、tuning.json、AniDB 公共资料和 AniHeat 热度榜。
 
 用法：python -m scripts.maintenance.health_check          # 打印问题清单，有 ERROR 时退出码 1
 检查项：
@@ -8,7 +8,7 @@
   W 同榜重复日文名、缺失外部编号和指标
   W 不同番 / 不同角色之间别名或名字撞车
   W 角色 ip_id 与出场番的 ip_id 不一致；anime 缺 mal_id
-  W 空 IP、播出日期倒置、未完结入训、续作日期与证据缺口
+  W 空 IP、播出日期倒置、续作日期与证据缺口
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ import collections
 import json
 import sys
 
-from anidb.db_v2.kizashi_queries import load_latest_metrics
-from backend.db_v2.v2_schema import open_v2
+from anidb import open_catalog
+from anidb.db_v2.metrics import load_latest_metrics
 from backend.lib import timeutil
 from backend.lib.db import ANIME_DB, SETTLED_JSON
 
@@ -29,26 +29,21 @@ def _norm(s: str) -> str:
 
 
 def main() -> int:
-    with open_v2(ANIME_DB, readonly=True) as con:
+    with open_catalog(ANIME_DB, heat=True) as con:
         return _check(con)
 
 
 def _catalog_warnings(con, today):
-    """汇总需人工核查的事实。避免把暂缺证据当成错误标签或改写入训标记。"""
+    """汇总共享资料中需人工核查的事实。暂缺证据只作提醒。"""
     checks = [
         ("无作品的 IP", "SELECT ip_id FROM ip WHERE NOT EXISTS "
          "(SELECT 1 FROM anime a WHERE a.ip_id=ip.ip_id) ORDER BY ip_id"),
-        ("结束早于开播", "SELECT anime_id FROM anime WHERE date(end_date)<date(start_date) "
-         "ORDER BY in_kizashi DESC, anime_id"),
-        ("入训标记但缺完结日或尚未到完结日", "SELECT anime_id FROM anime WHERE in_kizashi=1 "
-         "AND (date(end_date) IS NULL OR date(end_date)>:today) ORDER BY anime_id"),
-        ("入训续作正例缺官宣日或官宣日在未来",
-         "SELECT anime_id FROM anime JOIN sequel_label USING(anime_id) "
-         "WHERE in_kizashi=1 AND status IN ('sequel','announced') "
+        ("结束早于开播", "SELECT anime_id FROM anime WHERE date(end_date)<date(start_date) ORDER BY anime_id"),
+        ("续作缺官宣日或官宣日在未来",
+         "SELECT anime_id FROM sequel_label WHERE status IN ('sequel','announced') "
          "AND (date(s2_announce_date) IS NULL OR date(s2_announce_date)>:today) ORDER BY anime_id"),
-        ("入训续作正例缺证据链接",
-         "SELECT anime_id FROM anime JOIN sequel_label USING(anime_id) "
-         "WHERE in_kizashi=1 AND status IN ('sequel','announced') "
+        ("续作缺证据链接",
+         "SELECT anime_id FROM sequel_label WHERE status IN ('sequel','announced') "
          "AND trim(coalesce(evidence_url,''))='' ORDER BY anime_id"),
     ]
     for label, query in checks:
@@ -152,10 +147,9 @@ def _check(con):
             continue
         fields = tuple(k for k in ("mal_score", "mal_members") if r[k] is None)
         if fields:
-            gaps[bool(item["in_kizashi"]), fields] += 1
-    for (included, fields), count in sorted(gaps.items()):
-        scope = "模型样本内" if included else "模型样本外"
-        W(f"{scope} {count} 部作品有 mal_id，缺 {'、'.join(fields)}")
+            gaps[fields] += 1
+    for fields, count in sorted(gaps.items()):
+        W(f"{count} 部作品有 mal_id，缺 {'、'.join(fields)}")
 
     for t, items in (("ERROR", errs), ("WARN", warns)):
         print(f"== {t} {len(items)}")

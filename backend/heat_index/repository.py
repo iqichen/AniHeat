@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from anidb import CATALOG, HEAT
-from anidb.db_v2.kizashi_queries import load_latest_metrics
+from anidb.db_v2.metrics import load_latest_metrics
 from backend.db_v2.v2_schema import season_key
 from backend.heat.schema import read_only
 from backend.lib import db, timeutil

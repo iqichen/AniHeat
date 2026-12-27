@@ -5,9 +5,9 @@ import { dateAt, nearest, samples } from "./forecast"
 const left = 32, right = 306, top = 12, bottom = 132, width = 316
 const y = (p: number) => bottom - p * (bottom - top)
 
-export function CurveChart({ series, children }: { series: Series; children?: ReactNode }) {
+export function CurveChart({ series, threeYear = false, children }: { series: Series; threeYear?: boolean; children?: ReactNode }) {
   const id = "fill" + useId().replace(/[^a-z0-9]/gi, "")
-  const points = useMemo(() => samples(series), [series])
+  const points = useMemo(() => samples(series, threeYear), [series, threeYear])
   const [index, setIndex] = useState<number | null>(null)
   const first = points[0]?.d ?? 0
   const last = points[points.length - 1]?.d ?? first
@@ -19,12 +19,14 @@ export function CurveChart({ series, children }: { series: Series; children?: Re
   const current = Math.min(index ?? points.length - 1, points.length - 1)
   const { d, p } = points[current]
   const date = dateAt(series.startDate, d)
-  const readout = (date ? date + " · " : "") + "第 " + d + " 天"
+  const days = d - (series.endDay ?? 0)
+  const readout = (date ? date + " · " : "") +
+    (threeYear ? (days ? `完结后 ${days} 天` : "完结日") : "第 " + d + " 天")
   const value = (p * 100).toFixed(2) + "%"
   const anchors = [
-    { day: 0, label: "开播", color: "var(--color-aura)" },
+    { day: threeYear ? null : 0, label: "开播", color: "var(--color-aura)" },
     { day: series.endDay, label: "完结", color: "var(--color-gold)" },
-    { day: series.todayDay, label: "今日", color: "var(--color-kizashi)" },
+    { day: threeYear && series.announceDay != null ? null : series.todayDay, label: "今日", color: "var(--color-kizashi)" },
     { day: series.announceDay, label: "官宣", color: "var(--color-fall)" }
   ]
   function pick(e: PointerEvent<SVGSVGElement>) {
@@ -34,8 +36,8 @@ export function CurveChart({ series, children }: { series: Series; children?: Re
     setIndex(nearest(points, first + (px - left) / (right - left) * span))
   }
   return <><div className="curve-chart">
-    <div className="curve-read"><span>{readout}</span><strong><small>剩余</small> {value}</strong></div>
-    <svg viewBox="0 0 316 146" role="slider" aria-label="剩余续作概率历史"
+    <div className="curve-read"><span>{readout}</span><strong><small>{threeYear ? "此后三年" : "剩余"}</small> {value}</strong></div>
+    <svg viewBox="0 0 316 146" role="slider" aria-label={threeYear ? "各时点未来三年的续作官宣概率回算" : "剩余续作概率历史"}
       tabIndex={0} aria-valuemin={0} aria-valuemax={points.length - 1}
       aria-valuenow={current} aria-valuetext={readout + " " + value}
       onKeyDown={e => {

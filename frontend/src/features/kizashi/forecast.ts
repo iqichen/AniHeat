@@ -11,10 +11,16 @@ export type Metric = "pTotal" | "pRemain" | "pNext30" | "pNext90"
 export const metrics: Record<Metric, string> = {
   pTotal: "总概率", pRemain: "剩余概率", pNext30: "未来 30 天", pNext90: "未来 90 天"
 }
+export const threeYearMetrics = { ...metrics, pTotal: "完结后三年", pRemain: "未来三年" }
+
+// 列表返回版本号，单部作品的快照返回包含版本号的完整模型名。
+export function isThreeYearModel(version?: string | null) {
+  return typeof version === "string" && /^v?3\.0(?:kizashi|$)/i.test(version)
+}
 
 export function outcome(c?: ForecastSummary | null) {
   if (c?.status === "completed") return "已完结"
-  if (c?.announced || c?.status === "announced") return "已官宣"
+  if (c?.announced || c?.status === "announced" || c?.predictionSource === "observed") return "已官宣"
   return ""
 }
 
@@ -33,14 +39,15 @@ export function dateAt(start: string | null, day: number) {
     ? target.toISOString().slice(0, 10) : ""
 }
 
-export function samples(s?: Series | null) {
+export function samples(s?: Series | null, threeYear = false) {
   if (!Array.isArray(s?.day) || !Array.isArray(s?.p)) return []
   const limit = (n: number | null) => n != null && Number.isSafeInteger(n) ? n : Infinity
-  const last = Math.min(limit(s.todayDay), limit(s.announceDay))
+  const first = threeYear ? Math.max(0, limit(s.endDay)) : 0
+  const last = Math.min(limit(s.todayDay), limit(s.announceDay) - (threeYear ? 1 : 0))
   const points = new Map<number, number>()
   for (let i = 0; i < Math.min(s.day.length, s.p.length); i++) {
     const d = s.day[i], p = s.p[i]
-    if (Number.isSafeInteger(d) && d >= 0 && d <= last && Number.isFinite(p) && p >= 0 && p <= 1) {
+    if (Number.isSafeInteger(d) && d >= first && d <= last && Number.isFinite(p) && p >= 0 && p <= 1) {
       points.set(d, p)
     }
   }
