@@ -15,7 +15,7 @@ export const threeYearMetrics = { ...metrics, pTotal: "完结后三年", pRemain
 
 // 列表返回版本号，单部作品的快照返回包含版本号的完整模型名。
 export function isThreeYearModel(version?: string | null) {
-  return typeof version === "string" && /^v?3\.[01](?:kizashi|$)/i.test(version)
+  return typeof version === "string" && /^v?3\.[012](?:kizashi|$)/i.test(version)
 }
 
 export function outcome(c?: ForecastSummary | null) {
