@@ -27,6 +27,8 @@ def _summary(row, kind, blocked):
         item.update(forecast_context(row, item["curve"]))
         return decorate(item, blocked)
     item.update(gender=row["gender"], char_id=row["char_id"], char_raw=row["char_raw"], anime_raw=row["anime_raw"])
+    if "BILI_BLOCKED" in item["flags"]:
+        return decorate(item, blocked)
     return item
 
 

@@ -17,9 +17,9 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
       anime.season ? formatSeason(anime.season) : anime.startDate,
     anime.episodes != null && anime.episodes > 0 && `全 ${anime.episodes} 话`
   ].filter(Boolean).join(" · ")
-  const ranked = heatHistory.filter(r => r.score != null)
+  const ranked = heatHistory.filter(r => r.score != null || r.flags?.includes("BILI_BLOCKED"))
   const best = ranked.filter(r => r.season === (anime.heatSeason ?? anime.season))
-    .sort((a, b) => b.score! - a.score!)[0] ?? ranked.at(-1)
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1))[0] ?? ranked.at(-1)
   const hasProb = curve?.pRemain != null && data.forecastState === "ready"
   const ratings = [
     anime.bgmScore != null && ["Bangumi", formatNumber(anime.bgmScore)],
@@ -59,7 +59,7 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
             <span>{best.season === anime.season ? "季度热度" : "最近热度"}</span>
             {best.rank != null && <b className="kpi-rank">#{best.rank}</b>}
           </div>
-          <strong className="kpi-val">{formatHeatScore(best.score)}</strong>
+          {best.score == null ? <span className="blocked-label">B站屏蔽</span> : <strong className="kpi-val">{formatHeatScore(best.score)}</strong>}
         </div>}
         {hasProb && <div className="kpi-item kpi-end">
           <div className="kpi-label"><span>剩余概率</span></div>

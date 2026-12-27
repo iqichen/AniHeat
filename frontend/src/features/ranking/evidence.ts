@@ -1,10 +1,14 @@
 import type { TopVideo } from "../../api/types"
 
 export type EvidenceMetrics = {
-  seasonPct?: number; historyPct?: number
-  videoCount?: number; upCount?: number; score?: number
+  seasonPct?: number | null; historyPct?: number | null
+  videoCount?: number | null; upCount?: number | null; score?: number | null
   rankDelta?: number | null; scoreChangePct?: number | null; flags?: string[]
   charId?: number | null
+}
+
+export function isBlocked(row?: { flags?: string[] }) {
+  return row?.flags?.includes("BILI_BLOCKED") === true
 }
 
 // Shares come from the scoring run and already use the entry's full score.

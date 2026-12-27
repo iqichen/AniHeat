@@ -32,8 +32,8 @@ export type TopVideo = {
 }
 type Ranked = {
   animeId: Num; bgmId: Num; ipId: string | null; nameCn: string | null; coverUrl: string | null
-  rank: number; rankDelta: Num; score: number; scoreChangePct: Num; seasonPct: number
-  historyPct: number; videoCount: number; upCount: number; topVideos: TopVideo[]; flags: string[]
+  rank: number; rankDelta: Num; score: Num; scoreChangePct: Num; seasonPct: Num
+  historyPct: Num; videoCount: Num; upCount: Num; topVideos: TopVideo[]; flags: string[]
 }
 export type StageAnime = Ranked & ForecastContext & {
   titleRaw: string; banLabel: string; curve: ForecastSummary | null

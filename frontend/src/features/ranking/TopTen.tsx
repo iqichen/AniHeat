@@ -6,6 +6,7 @@ import { animeLink, useEntryState } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
 import { Cover } from "../../ui/Cover"
 import { VideoEvidence } from "./VideoEvidence"
+import { isBlocked } from "./evidence"
 
 type Row = BoardRow | CharRow
 
@@ -22,6 +23,7 @@ export function Delta({ value, isNew = false }: { value: number | null; isNew?: 
 function RankRow({ row, season, period }: { row: Row; season: string; period: Period }) {
   const openCharacter = useCharacter()
   const character = "charRaw" in row
+  const blocked = isBlocked(row)
   const key = character ? "char:" + row.charId : "anime:" + row.animeId
   const [open, setOpen] = useEntryState(["rank", season, period, key, row.rank].join(":"), false)
   const [mounted, setMounted] = useState(open)
@@ -33,9 +35,9 @@ function RankRow({ row, season, period }: { row: Row; season: string; period: Pe
     <Cover url={row.coverUrl} />
     <div className="rank-name">
       <strong title={title}>{title}</strong>
-      <small title={character ? row.animeRaw : undefined}>{character ? row.animeRaw || "所属作品未知" : formatNumber(row.videoCount) + " 条投稿"}</small>
+      <small title={character ? row.animeRaw : undefined}>{character ? row.animeRaw || "所属作品未知" : blocked ? "人工补录" : formatNumber(row.videoCount) + " 条投稿"}</small>
     </div>
-    <div className="rank-score"><strong>{formatHeatScore(row.score)}</strong>{period === "weekly" && <Delta value={row.rankDelta} isNew={Array.isArray(row.flags) && row.flags.includes("NEW")} />}</div>
+    <div className="rank-score">{blocked ? <span className="blocked-label">B站屏蔽</span> : <strong>{formatHeatScore(row.score)}</strong>}{period === "weekly" && <Delta value={row.rankDelta} isNew={Array.isArray(row.flags) && row.flags.includes("NEW")} />}</div>
   </>
   return <li data-rank={row.rank} value={row.rank}>
     <div className="rank-line">

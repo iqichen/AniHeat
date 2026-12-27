@@ -7,6 +7,7 @@ import { formatHeat, formatHeatScore, formatNumber, formatSeason, formatTitle } 
 import { animeLink } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
 import { query } from "../../api/http"
+import { isBlocked } from "../ranking/evidence"
 
 export function Characters({ rows }: { rows: RecordRow[] }) {
   const openCharacter = useCharacter()
@@ -20,7 +21,7 @@ export function Characters({ rows }: { rows: RecordRow[] }) {
         <Cover url={row.coverUrl} />
         <strong>{formatTitle(row)}</strong>
         <small>{row.gender === "F" ? "女榜" : row.gender === "M" ? "男榜" : "角色榜"} #{row.bestRank ?? row.rank}</small>
-        <b>{formatHeatScore(row.score ?? row.bestScore)}</b>
+        <b>{row.score === null ? "B站屏蔽" : formatHeatScore(row.score ?? row.bestScore)}</b>
       </button>)}
     </div>
   </section>
@@ -46,7 +47,7 @@ export function Peers({ data }: { data: Detail }) {
         <Cover url={row.coverUrl} />
         <div>
           <div className="peer-title"><strong>{formatTitle(row)}</strong>{active && <small>当前</small>}</div>
-          <b className="peer-score">{formatHeatScore(row.score)}</b>
+          <b className="peer-score">{isBlocked(row) ? "B站屏蔽" : formatHeatScore(row.score)}</b>
           {row.score != null && max > 0 && <div className="peer-track" aria-hidden="true">
             <MeterFill value={row.score} max={max} />
           </div>}
@@ -129,7 +130,7 @@ function History({ label, rows, board }: { label: string; rows: RecordRow[]; boa
         {row.rank != null && <b>#{row.rank}</b>}
         <div><strong>{formatTitle(row)}</strong>
           {row.season && <small>{formatSeason(row.season)}</small>}</div>
-        {row.score != null && <span>{formatHeatScore(row.score)}</span>}
+        {isBlocked(row) ? <span className="blocked-label">B站屏蔽</span> : row.score != null && <span>{formatHeatScore(row.score)}</span>}
       </a>
     })}
   </Fold>

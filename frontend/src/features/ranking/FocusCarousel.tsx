@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { formatHeatScore, formatTitle } from "../../lib/format"
+import { isBlocked } from "./evidence"
 import type { Period } from "../../api/types"
 import { animeLink, useEntryState } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
@@ -202,10 +203,10 @@ export function FocusCarousel({ rows, season, period, topScore, label, active, o
                 {animeSub && <span className="focus-anime">{animeSub}</span>}
               </div>
               <div className="focus-score-row">
-                <strong>{formatHeatScore(row.score)}</strong>
+                {isBlocked(row) ? <span className="blocked-label">B站屏蔽</span> : <strong>{formatHeatScore(row.score)}</strong>}
                 {period === "weekly" && <Delta value={row.rankDelta} isNew={"flags" in row && Array.isArray(row.flags) && row.flags.includes("NEW")} />}
               </div>
-              {topScore > 0 && <span className="heat-track focus-heat" aria-hidden="true">
+              {row.score != null && topScore > 0 && <span className="heat-track focus-heat" aria-hidden="true">
                 <MeterFill value={row.score} max={topScore} />
               </span>}
               <button type="button" className="focus-evidence-btn"
@@ -218,7 +219,7 @@ export function FocusCarousel({ rows, season, period, topScore, label, active, o
                   if (!isCurrent) { go(idx); setEvidenceOpen(true) }
                   else setEvidenceOpen(v => !v)
                 }}>
-                <span>B 站热度明细</span>
+                <span>{isBlocked(row) ? "补录说明" : "B 站热度明细"}</span>
                 <ChevronDown size={13} />
               </button>
             </div>

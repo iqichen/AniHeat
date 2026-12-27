@@ -7,10 +7,11 @@ import { animeLink } from "../../lib/router"
 import BottomSheet from "../../ui/BottomSheet"
 import { Cover } from "../../ui/Cover"
 import { VideoEvidence } from "../ranking/VideoEvidence"
+import { isBlocked } from "../ranking/evidence"
 import type { Target } from "./CharacterProvider"
 import "./character.css"
 
-type Point = RecordRow & { season: string; rank: number; score: number }
+type Point = RecordRow & { season: string; rank: number; score: number | null }
 
 function trendAxis(values: number[], ranking: boolean) {
   const min = ranking ? Math.min(...values) : 0
@@ -44,9 +45,10 @@ function Trend({ rows, active, setSelected }: {
     if (!held) timeout.current = window.setTimeout(() => setShowReading(false), 2200)
   }
   const row = rows[active]
-  const ranking = metric === "rank"
+  const canPlotScores = rows.every(r => r.score != null)
+  const ranking = !canPlotScores || metric === "rank"
   const reading = ranking ? `第 ${row.rank} 名` : `热度 ${formatHeatScore(row.score)}`
-  const values = rows.map(r => ranking ? r.rank : Math.round(r.score))
+  const values = rows.map(r => ranking ? r.rank : Math.round(r.score!))
   const ticks = trendAxis(values, ranking)
   const labels = ticks.map(t => ranking ? "#" + t : formatHeat(t))
   const leftEdge = Math.max(...labels.map(label => label.length)) * 7 + 18
@@ -65,7 +67,7 @@ function Trend({ rows, active, setSelected }: {
     <div className="character-tabs">
       <strong>历季趋势</strong>
       <button aria-pressed={ranking} onClick={() => { setMetric("rank"); revealReading() }}>排名</button>
-      <button aria-pressed={!ranking} onClick={() => { setMetric("score"); revealReading() }}>热度</button>
+      {canPlotScores && <button aria-pressed={!ranking} onClick={() => { setMetric("score"); revealReading() }}>热度</button>}
     </div>
     <div className="character-plot">
       {showReading && <div className="character-reading" style={{
@@ -123,7 +125,7 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
   const rows = (Array.isArray(trend.data?.rows) ? trend.data.rows : []).filter((r): r is Point =>
     typeof r?.season === "string" && /^\d{4}-(01|04|07|10)$/.test(r.season) &&
     r.rank != null && Number.isSafeInteger(r.rank) && r.rank > 0 &&
-    r.score != null && Number.isFinite(r.score) && r.score >= 0)
+    (isBlocked(r) || (r.score != null && Number.isFinite(r.score) && r.score >= 0)))
   const weekly = period === "weekly"
   const index = rows.findIndex(r => r.season === (selected ?? season))
   const active = index < 0 ? rows.length - 1 : index
@@ -158,7 +160,7 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
     {rows.slice().reverse().map(r => {
       const { bgmId } = r
       const content = <><b>#{r.rank}</b><span>{formatSeason(r.season)}<small>{typeof r.animeRaw === "string" && r.animeRaw}</small></span>
-        {formatHeatScore(r.score)}</>
+        {isBlocked(r) ? <span className="blocked-label">B站屏蔽</span> : formatHeatScore(r.score)}</>
       return bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0
         ? <a className="character-season" key={r.season} onClick={close} href={animeLink(bgmId)}>{content}<ChevronRight size={15} /></a>
         : <div key={r.season} className="character-season">{content}</div>

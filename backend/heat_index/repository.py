@@ -116,6 +116,8 @@ _STAGE_PICK = " UNION ALL ".join(
 
 
 def _percentile(dist, score):
+    if score is None:
+        return None
     if len(dist) <= 1:
         return 1.0
     return (bisect_left(dist, score) + bisect_right(dist, score) - 1) * .5 / (len(dist) - 1)
@@ -164,6 +166,8 @@ def _history(con, scores, kind, condition, params, period, *, batch=None, covers
     """, params)
     for row in rows:
         row["historyPct"] = _percentile(scores[row.pop("distribution")], row["score"])
+        if kind != "all" and row["score"] is None:
+            row["flags"] = ["BILI_BLOCKED"]
     return rows
 
 
@@ -199,7 +203,7 @@ class HeatIndexRepository:
                 SELECT e.score FROM ranking_run b JOIN ranking_entry e USING(run_id)
                 WHERE b.period_type=? AND b.is_current=1 AND b.status<>'draft' AND e.entity_type=?
             """
-            scores = {kind: sorted(row[0] for row in con.execute(sql, (period, kind)))
+            scores = {kind: sorted(row[0] for row in con.execute(sql, (period, kind)) if row[0] is not None)
                       for kind in _STAGE_KINDS}
             if version == self._score_version():
                 self._score_cache[period] = (key, scores)

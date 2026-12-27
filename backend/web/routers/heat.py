@@ -65,6 +65,9 @@ def hall():
 
 def decorate(row, bans=None):
     item = record(row)
+    if "BILI_BLOCKED" in item.get("flags", ()):
+        item["banLabel"] = "B站屏蔽"
+        return item
     bid = item.get("bgm_id")
     if bid:
         status = manual_lists.ban_status(bid) if bans is None else bans.get(int(bid))

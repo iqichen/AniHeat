@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronDown, Play } from "lucide-react"
 import type { Period, TopVideo } from "../../api/types"
 import { formatHeat, formatNumber, formatPercent } from "../../lib/format"
-import { emptyReason, rankChange, videoSummary, type EvidenceMetrics } from "./evidence"
+import { emptyReason, isBlocked, rankChange, videoSummary, type EvidenceMetrics } from "./evidence"
 
 function direction(value: number | null) {
   return !value ? undefined : value > 0 ? "rise" : "fall"
@@ -42,6 +42,9 @@ function Method({ weekly }: { weekly: boolean }) {
 export function VideoEvidence({ videos, metrics, period }: {
   videos?: TopVideo[] | null; metrics?: EvidenceMetrics; period?: Period
 }) {
+  if (isBlocked(metrics)) return <div className="evidence">
+    <p>受 B 站屏蔽影响，无法完整统计当季投稿。此条人工补录至第 10 名，不显示热度。</p>
+  </div>
   const { clips, total, ranked } = videoSummary(videos)
   const count = metrics?.videoCount
   if (!metrics && !clips.length) return null
