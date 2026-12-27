@@ -139,6 +139,26 @@ def test_numbered_chapters_need_the_right_number_when_subtitle_is_shared():
         assert (entry.score > 0) is expected
 
 
+@pytest.mark.parametrize("caption,tags,expected", [
+    ("星海纪元剧场版首映现场", "", True),
+    ("归途城观后感", "星海纪元", True),
+    ("故人归来预售开启", "星海纪元", True),
+    ("星海纪元归途城漫画结局", "电影", False),
+    ("归途城观后感", "其他系列", False),
+    ("星海纪元 第二章首映", "", False),
+    ("另一部电影的首映", "星海纪元,归途城", False),
+])
+def test_only_unambiguous_chapter_one_accepts_cinema_captions(caption, tags, expected):
+    film = target("剧场版 星海纪元 归途城篇 第一章 故人归来", "星海纪元")
+    video = _record(raw(caption, tag=tags))
+    opts = dict(half_days=90, eval_ts=100)
+    (entry,), _ = score_season_pool([film], {1: [video]}, **opts)
+    assert (entry.score > 0) is expected
+    sequel = replace(film, sibling_movie_titles=("星海纪元归途城篇第二章",))
+    (entry,), _ = score_season_pool([sequel], {1: [video]}, **opts)
+    assert entry.score == 0
+
+
 def test_conflicting_tags_do_not_turn_a_series_clip_into_a_film_announcement():
     t = replace(target("剧场版 物怪 火鼠", "物怪"), sibling_movie_subtitles=("唐伞",))
     for title, expected in [("怪化猫活动", False), ("怪化猫 火鼠", True), ("火鼠与唐伞", True)]:

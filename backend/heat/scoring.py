@@ -40,6 +40,7 @@ _FILM_SPELLINGS = {
 _LOCALIZED_FILM_NAMES = {"游戏人生": "nogamenolife", "ssss古立特": "ssss电光超人", "阿松": "おそ松さん"}
 _CHARACTER_TITLES = {("龙珠超", "布罗利")}
 _CHAPTER = re.compile(r"第([一二三四五六七八九十]|\d+)章")
+_CINEMA = re.compile(r"首映|观影|影院|上映|票房|预售|观后感|IMAX|刚看完", re.I)
 _CHAPTER_NUMBER = {word: str(i) for i, word in enumerate("一二三四五六七八九十", 1)}
 _STRUCTURE = re.compile(
     r"第[一二三四五六七八九十百零〇\d]+(?:部分|[季期部幕弹弾章篇话回])|"
@@ -493,9 +494,21 @@ def _exact_movie_match(video: VideoRecord, target: AnimeTarget) -> bool:
     subtitle = _subtitle_hit(target, fields, core, video.title)
     chapters = _chapters(normalize(target.title))
     if chapters and (not subtitle or _shared_chapter_core(target, core)):
-        # A generic movie tag cannot give every numbered installment full credit.
-        return bool(chapters.intersection(_chapters(" ".join(fields)))) and (
-            subtitle or _film_context(target, fields) or _film_variant(target, fields))
+        mentioned = _chapters(" ".join(fields))
+        if mentioned:
+            return bool(chapters & mentioned) and (
+                subtitle or _film_context(target, fields) or _film_variant(target, fields))
+        # Only the first, still unambiguous chapter can omit its number.
+        # Require film context in the caption itself, never just a tag cloud.
+        if chapters != {"1"} or any(_chapters(s) for s in target.sibling_movie_titles):
+            return False
+        caption = fields[0]
+        if not (_FILM_RE.search(caption) or _CINEMA.search(caption)) or not _film_context(target, fields):
+            return False
+        parts = _CHAPTER.split(normalize(target.title))
+        return _film_context(target, (caption,)) or any(
+            len(key := movie_core(part, target.ip_name).removesuffix("篇")) >= 3 and key in caption
+            for part in parts[::2])
     if subtitle and (normalize(target.ip_name), core) in _CHARACTER_TITLES:
         # The name can describe the character in unrelated editions. Retain
         # broad IP credit, but require the film title or a movie marker to anchor.

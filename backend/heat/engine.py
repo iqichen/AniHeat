@@ -340,7 +340,7 @@ class HeatEngine:
                for kind, rows in (("male", males), ("female", females))},
         }
         stats["merged_videos"] = len(videos)
-        stats["scoring_revision"] = "20261226-c8"
+        stats["scoring_revision"] = "20261227-c9"
         if dump_cache is not None:
             path = dump_cache if dump_cache.suffix == ".json" else dump_cache / f"{season}-{period_type}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
