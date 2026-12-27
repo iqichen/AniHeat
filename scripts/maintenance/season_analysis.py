@@ -1,10 +1,12 @@
 """从季榜 JSON 缓存离线重算体检证据，不发布榜单。"""
 import json
 from collections import defaultdict
+from datetime import date
 from pathlib import Path
 
 from backend.db_v2.v2_schema import open_v2, season_key
 from backend.heat.character import CharacterHeatEngine
+from backend.heat.engine import _begin
 from backend.heat.models import VideoRecord
 from backend.heat.scoring import normalize, score_season_pool
 from backend.heat.store import HeatStore
@@ -36,8 +38,12 @@ def run_season(label):
     params = dict(half_days=data["half_days"], eval_ts=data["eval_ts"], top_k_videos=len(data["videos"]))
     targets = [t for t in store.load_season_targets(season) if t.is_sensitive or t.anime_id in matched]
     anime, baseline = score_season_pool(targets, matched, **params)
-    males, females = CharacterHeatEngine(store.db_path).score_season(
-        season, pool, baseline=baseline, anime_scores={e.anime_id: e.score for e in anime}, **params)
+    roster = CharacterHeatEngine(store.db_path).load_season(season)
+    if data.get("window_basis") == "premiere":
+        roster.set_windows({int(k): v for k, v in data["windows"].items()},
+                           _begin(date.fromisoformat(season + "-01")), data["eval_ts"])
+    males, females = roster.score(
+        pool, baseline=baseline, anime_scores={e.anime_id: e.score for e in anime}, **params)
     aliases = defaultdict(list)
     with open_v2(store.db_path, readonly=True) as con:
         for kind, key, term in con.execute("SELECT entity_type, entity_id, term FROM alias WHERE verdict='allow'"):

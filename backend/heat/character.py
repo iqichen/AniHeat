@@ -5,7 +5,7 @@ import json
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
 from itertools import islice
 
@@ -289,6 +289,23 @@ class CharacterRoster:
     queries: dict[int, str]
     official: dict[int, set[str]]
     shorts: dict[int, set[str]]
+    work_starts: dict[int, int] = field(default_factory=dict)
+    char_starts: dict[int, int] = field(default_factory=dict)
+
+    def set_windows(self, windows, fallback, end):
+        """每季新建一次名单。共用检索词从最早出演开始，命中后按作品分别过滤。"""
+        self.work_starts = {aid: windows[aid][0] if aid in windows else fallback for aid in self.targets}
+        self.char_starts = {}
+        for aid, cid in self.terms:
+            lower = self.work_starts[aid]
+            self.char_starts[cid] = min(lower, self.char_starts.get(cid, lower))
+        self.queries = {cid: term for cid, term in self.queries.items() if self.char_starts[cid] <= end}
+        starts = {}
+        for cid, term in self.queries.items():
+            lower = self.char_starts[cid]
+            for word in (term, *self.shorts.get(cid, ())):
+                starts[word] = min(lower, starts.get(word, lower))
+        return starts
 
     @cached_property
     def _contexts(self):
@@ -365,6 +382,8 @@ class CharacterRoster:
     def _short_hits(self, index, cid):
         for word in self.shorts.get(cid, ()):
             for i in index.tagged.get(word, ()):
+                if index.videos[i].pubdate < self.char_starts.get(cid, 0):
+                    continue
                 if not index.contains(i, self.official[cid]):
                     continue
                 # 同条投稿内的简称有多个候选时，不靠简称补分或补搜。
@@ -425,6 +444,8 @@ class CharacterRoster:
             side_ips = {targets[aid].ip_id for aid in explicit}
             matched = defaultdict(set)
             for (aid, cid), standalone in candidates[i].items():
+                if pool[i].pubdate < self.work_starts.get(aid, 0):
+                    continue
                 if context and aid not in context:
                     continue
                 if targets[aid].ip_id in side_ips and aid not in explicit:

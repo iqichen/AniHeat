@@ -54,6 +54,18 @@ def test_distinct_mentions_required_for_nested_names_and_ambiguous_suffixes(cast
     assert _entries(cast, [video]).keys() == ids
 
 
+def test_shared_pool_obeys_each_premiere_for_names_and_shorts(cast):
+    cast.queries = {6: "炼狱杏寿郎", 8: "异界寿郎", 9: "菜月昴"}
+    starts = cast.set_windows({1: (100, 100), 2: (110, 100)}, 80, 100)
+    assert starts["寿郎"] == 80 and starts["杏寿郎"] == 100 and starts["菜月昴"] == 100
+    before = _video("星之旅 炼狱杏寿郎", "杏寿郎", pubdate=99)
+    assert not cast.short_plan(VideoIndex([before]), [6], [], eval_ts=100)
+    assert not _entries(cast, [before])
+    assert _entries(cast, [replace(before, pubdate=100)])[6].video_count == 1
+    assert _entries(cast, [_video("常青树 异界寿郎", pubdate=80)])[8].video_count == 1
+    assert not _entries(cast, [_video("星之旅 外传 菜月昴")])
+
+
 def test_ambiguous_suffixes_do_not_trigger_additional_search(cast):
     index = VideoIndex([_video("星之旅", "寿郎", "Ｔ细胞", "杏寿郎")])
     assert cast.short_plan(index, [3, 4, 6, 7, 8], []) == [("杏寿郎", "click", 1)]

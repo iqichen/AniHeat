@@ -47,7 +47,7 @@ def test_release_is_only_used_for_heat(film, monkeypatch):
     target, = store.load_season_targets("2019-07")
     assert store.character_targets("2019-07") == [target]
     assert store.ip_dates("ip") == [target.start_date] == ["2019-07-12"]
-    assert _window(target, date(2019, 7, 1), 1600000000)[0] == timeutil.day_start(date(2019, 4, 2)).timestamp()
+    assert _window(target, date(2019, 7, 1), 1600000000)[0] == timeutil.day_start(date(2019, 6, 12)).timestamp()
     monkeypatch.setattr(repo, "db_path", film)
     with TestClient(create_app(enable_background=False)) as client:
         a = client.get("/api/anime/100").json()["anime"]

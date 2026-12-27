@@ -482,7 +482,8 @@ def test_premiere_window(first):
     start = date(2026, 7, 1)
     target = replace(_target(1, "星海"), start_date=first)
     end = 1_783_500_000
-    assert _window(target, start, end) == (timeutil.day_start(date(2026, 4, 2)).timestamp(), end)
+    expected = {"2026-06-03": date(2026, 5, 4), "2026-08-01": date(2026, 7, 2)}.get(first, date(2026, 6, 1))
+    assert _window(target, start, end) == (timeutil.day_start(expected).timestamp(), end)
     weekly_start = date(2026, 5, 4) if first == "2026-06-03" else date(2026, 6, 1)
     assert _window(target, start, end, weekly=True) == (timeutil.day_start(weekly_start).timestamp(), end)
 
@@ -490,7 +491,7 @@ def test_premiere_window(first):
 def test_reviewed_discussion_keeps_its_own_anchor_across_year_boundary():
     target = replace(_target(1, "星海"), start_date="2026-01-15", heat_basis="bili_discussion")
     start = date(2026, 1, 1)
-    assert _window(target, start, 1_783_500_000)[0] == timeutil.day_start(date(2025, 10, 17)).timestamp()
+    assert _window(target, start, 1_783_500_000)[0] == timeutil.day_start(date(2025, 12, 16)).timestamp()
     assert _window(target, start, 1_783_500_000, weekly=True)[0] == timeutil.day_start(date(2025, 12, 16)).timestamp()
 
 
@@ -510,7 +511,7 @@ def test_engine_memory_merge_and_publish(tmp_path, monkeypatch, period, extra):
             INSERT INTO alias(entity_type,entity_id,term,term_norm,origin,verdict,match_mode)
             VALUES('char','1','蕾姆','蕾姆','manual','allow','bare_ok');
         """)
-    first_day = date(2026, 6, 1) if period == "weekly" else date(2026, 4, 2)
+    first_day = date(2026, 6, 1)
     lower = int(timeutil.day_start(first_day).timestamp())
     original = dict(bvid="pv", title="星之旅 蕾姆 山田", play=100, pubdate=lower, duration="0:15", mid=1)
     additions = [dict(original, bvid=str(i), title="蕾姆", mid=i, play=10000) for i in range(2, 6)]
@@ -527,7 +528,8 @@ def test_engine_memory_merge_and_publish(tmp_path, monkeypatch, period, extra):
     client.search_videos.side_effect = search
     engine = HeatEngine(db_path=path, client=client)
     result = asyncio.run(engine.run_season("2026-07", period_type=period, dump_cache=tmp_path))
-    assert result.stats["lead_days"] == (30 if period == "weekly" else 90)
+    assert result.stats["lead_days"] == 30
+    assert result.stats["window_basis"] == ("quarter" if period == "weekly" else "premiere")
     calls = client.search_videos.await_args_list
     assert all(c.kwargs["begin_s"] == lower and c.kwargs["end_s"] == now for c in calls)
     assert {c.args[0] for c in calls} == {"星之旅", "蕾姆", "星之旅 山田"}

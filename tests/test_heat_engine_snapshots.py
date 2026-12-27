@@ -189,6 +189,7 @@ def test_cache_keeps_anime_snapshot_separate_from_supplement_and_role_window(tmp
     store, client = Mock(), AsyncMock()
     store.load_season_targets.return_value = [series]
     roster = Mock(queries=["角色名"])
+    roster.set_windows.return_value = {"角色名": begin}
     roster.score.return_value = ([], [])
     roster.search_plan.return_value = [("角色名", "click", 1)]
     roster.short_plan.return_value = []
@@ -205,8 +206,10 @@ def test_cache_keeps_anime_snapshot_separate_from_supplement_and_role_window(tmp
     store.publish_board.assert_not_called()
     cache = json.loads((tmp_path / "2026-07-seasonal.json").read_text(encoding="utf8"))
     pool, matched = _pools(cache)
-    assert [v.play for v in roster.score.call_args.args[0].videos] == [1000]
-    assert [v.play for v in pool] == [1000] and [v.play for v in matched[1]] == [100, 50]
+    assert cache["window_basis"] == "premiere"
+    assert cache["character_begin"] == _begin(date(2026, 3, 20))
+    assert [v.play for v in roster.score.call_args.args[0].videos] == [1000, 50]
+    assert [v.play for v in pool] == [1000, 50] and [v.play for v in matched[1]] == [100, 50]
     replay, baseline = score_season_pool([series], matched, eval_ts=now, half_days=90)
     assert result.entries == replay and result.baseline == baseline
     cache.pop("matched_overrides")
