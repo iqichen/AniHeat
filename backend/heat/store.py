@@ -42,7 +42,8 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
     filter_primary = is_film or (not kind and row.get("ip_order") is None)
     primary = None
     blocked = {normalize(r["term"]) for r in aliases if r["verdict"] == "deny"}
-    manual, auto, ip_aliases = [], [], []
+    main = not is_film and row.get("ip_order") is not None
+    manual, auto, fallback, ip_aliases = [], [], [], []
     for r in aliases:
         term = r["term"]
         if r["verdict"] != "allow" or normalize(term) in blocked:
@@ -58,21 +59,45 @@ def _target(row: dict, aliases: list) -> AnimeTarget:
             if movie_core(term):
                 ip_aliases.append(term)
             continue
-        (manual if r["origin"] == "manual" else auto).append(term)
+        if main and r["origin"] == "anilist":
+            fallback.append(term)
+        else:
+            (manual if r["origin"] == "manual" else auto).append(term)
     if normalize(ip) not in blocked and not re.search(r"[\u3040-\u30ff]", ip):
-        auto.append(ip)
+        # Reserve the series name ahead of imported translations. Primary
+        # and manual terms still win, and the four-query limit is unchanged.
+        auto.insert(0 if main else len(auto), ip)
+    auto.extend(fallback)
     primary = primary or title
     terms = derive_search_terms(title if movie else primary, ip, auto, manual, movie,
                                 movie_primary=primary)
     if movie:
         terms = tuple(dict.fromkeys((*terms, ip, *ip_aliases)))
+    # Unnumbered editions can share a search term with an ongoing main series.
+    # Only narrow attribution when the catalog also supplies a distinct subtitle.
+    side_signals = ()
+    if not is_film and row.get("ongoing_main") and normalize(title).startswith(normalize(ip)):
+        core = movie_core(title, ip).removesuffix("的故事")
+        if len(core) >= 3 and core not in blocked:
+            side_signals = (core,)
+            native = (row["name_jp"] or "").strip()
+            key = normalize(native)
+            if key and key not in blocked and key not in {normalize(ip), normalize(row["ip_jp"])}:
+                terms = tuple(dict.fromkeys((*terms, native)))
+                # A review can use the local series name with the original subtitle.
+                prefix, _, suffix = native.rpartition(" ")
+                if prefix and len(suffix) >= 5 and normalize(row["ip_jp"]).startswith(normalize(prefix)):
+                    key = normalize(suffix)
+                if key and key not in blocked:
+                    side_signals += (key,)
     terms = tuple(s for s in terms if normalize(s) not in blocked and (not is_film or movie_core(s)))
     return AnimeTarget(row["anime_id"], row["bgm_id"], row["ip_id"], ip, title,
                        row["name_jp"] or row["ip_jp"] or "", kind, _date(row.get("heat_date", row["start_date"])),
                        row.get("heat_season", row["season"]) or "", movie, terms,
                        extract_movie_signals(title, ip) if movie else (), row.get("ban_status") or "none",
                        is_sensitive=bool(row["is_sensitive"]), ip_aliases=tuple(ip_aliases),
-                       heat_basis=row.get("heat_basis"))
+                       heat_basis=row.get("heat_basis"), blocked_terms=tuple(sorted(blocked)),
+                       side_signals=side_signals, cast_names=() if main else None)
 
 
 class HeatStore:
@@ -84,6 +109,10 @@ class HeatStore:
             rows = con.execute(f"""
                 SELECT a.*, h.heat_date, h.heat_season, h.basis AS heat_basis,
                        i.name_cn AS ip_name, i.name_jp AS ip_jp,
+                       a.ip_order IS NULL AND EXISTS (
+                           SELECT 1 FROM anime m WHERE m.ip_id=a.ip_id AND m.ip_order IS NOT NULL
+                               AND m.is_ongoing=1 AND m.season <= h.heat_season
+                       ) AS ongoing_main,
                        (SELECT count(*) FROM anime x WHERE x.ip_id=a.ip_id) AS works
                 FROM anime a JOIN ip i USING(ip_id) JOIN heat_calendar h USING(anime_id) WHERE {condition}
                 ORDER BY h.heat_date IS NULL, h.heat_date, a.anime_id
@@ -105,9 +134,23 @@ class HeatStore:
                             if _is_film(row["type"]) and row["name_cn"]]
                     own = movie_core(target.title, target.ip_name)
                     siblings = {movie_core(title, target.ip_name) for title in films[key]} - {"", own}
-                    target = replace(target, sibling_movie_subtitles=tuple(sorted(siblings)))
+                    # The unstripped titles distinguish numbered chapters and
+                    # short fragments that are unsafe as standalone exclusions.
+                    full = {normalize(title) for title in films[key]}
+                    full = {s for s in full if s and s not in normalize(target.title)}
+                    target = replace(target, sibling_movie_subtitles=tuple(sorted(siblings)),
+                                     sibling_movie_titles=tuple(sorted(full, key=lambda s: (-len(s), s))))
                 targets.append(target)
-            return targets
+            names = {t.ip_id: set() for t in targets if t.cast_names is not None}
+            if names:
+                for ip, name in con.execute("""
+                    SELECT ip_id,name_cn FROM character WHERE status='active'
+                    AND ip_id IN (SELECT value FROM json_each(?))
+                """, (_json(list(names)),)):
+                    if len(key := normalize(name)) >= 2:
+                        names[ip].add(key)
+            return [replace(t, cast_names=tuple(sorted(names[t.ip_id])))
+                    if t.cast_names is not None else t for t in targets]
 
     def load_season_targets(self, season: str) -> list[AnimeTarget]:
         return self._targets("h.heat_season=?", (season_key(season),))
@@ -440,10 +483,12 @@ class HeatStore:
     @classmethod
     def _save_profile(cls, con, p, *, manual):
         kind, key = ("anime", p.anime_id) if p.anime_id is not None else ("ip", p.ip_id)
-        # 自动刷新只替换解析器拥有的精确匹配词，保留其它来源、匹配模式和人工否决。
+        # Only replace Bilibili's primary on refresh. A missing suggestion
+        # must not remove older aliases or a manually reviewed decision.
         con.execute("""
             DELETE FROM alias WHERE entity_type=? AND entity_id=? AND match_mode='exact'
-              AND ((origin IN ('bili','moegirl') AND verdict='allow') OR (? AND origin='manual'))
+              AND ((origin='bili' AND verdict='allow')
+                   OR (? AND (origin='manual' OR (origin='moegirl' AND verdict='allow'))))
         """, (kind, str(key), manual))
         if p.primary_source in ("bili", "moegirl") or (manual and p.primary_source == "manual"):
             cls._put_alias(con, kind, key, p.primary_name, p.primary_source, "allow", "exact", p.updated_at)

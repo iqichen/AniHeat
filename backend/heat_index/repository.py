@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 from bisect import bisect_left, bisect_right
+from contextlib import contextmanager
 from pathlib import Path
 
+from anidb import CATALOG, HEAT
 from anidb.db_v2.kizashi_queries import load_latest_metrics
 from backend.db_v2.v2_schema import season_key
 from backend.heat.schema import read_only
@@ -20,11 +23,20 @@ _CURVE_FIELDS = (
     "window_end", "window_prob", "announced", "announce_date", "status",
 )
 _CURVE_SELECT = ", ".join("c." + name for name in ("as_of", "model_version", *_CURVE_FIELDS))
+# Use the (as_of, model_version, anime_id) index twice: the last available
+# version for this day, then the explicitly selected version if it exists.
 _LATEST = """
-    SELECT as_of, model_version FROM curve_snapshot
-    WHERE as_of=coalesce((SELECT value FROM echo_meta WHERE key='active_day'),(SELECT max(as_of) FROM curve_snapshot))
-    ORDER BY (model_version=(SELECT value FROM echo_meta WHERE key='curve_active_version')) DESC,
-             model_version DESC LIMIT 1
+    SELECT chosen_day AS as_of, coalesce((
+        SELECT model_version FROM curve_snapshot
+        WHERE as_of=chosen_day AND model_version=(SELECT value FROM echo_meta WHERE key='curve_active_version')
+        LIMIT 1
+    ), fallback) AS model_version
+    FROM (
+        SELECT as_of AS chosen_day, model_version AS fallback FROM curve_snapshot
+        WHERE as_of=coalesce((SELECT value FROM echo_meta WHERE key='active_day'),
+                             (SELECT max(as_of) FROM curve_snapshot))
+        ORDER BY model_version DESC LIMIT 1
+    )
 """
 
 
@@ -44,6 +56,21 @@ _V2_BOARDS = """
 """
 
 
+def file_stamp(path):
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        return None
+    # Atomic restoration can preserve both the previous size and its timestamp.
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def latest_curve_meta(con) -> tuple[str, str] | None:
+    """在调用方的读事务内选取发布批次，供列表和详情核对。"""
+    row = con.execute(_LATEST).fetchone()
+    return tuple(row) if row else None
+
+
 def _decode(row):
     return {k.removesuffix("_json"): json.loads(v) if k.endswith("_json") else v
             for k, v in dict(row).items()}
@@ -59,7 +86,7 @@ def _ranks(kind):
                e.entity_type, e.entity_id, e.video_count, e.up_count, e.rank_delta,
                e.score_change_pct, e.flags_json,
                CASE e.entity_type WHEN 'char_m' THEN 'M' WHEN 'char_f' THEN 'F' END AS gender,
-               e.char_id,
+               e.char_id, a.name_cn, a.cover_url,
                e.title AS char_raw, coalesce(a.name_cn,a.name_jp,'') AS anime_raw,
                CASE WHEN e.anime_id IS NULL THEN 'unresolved' ELSE 'exact' END AS match_status
         FROM ranking_run b JOIN ranking_entry e USING(run_id)
@@ -79,6 +106,7 @@ def _rows(con, sql, params=()):
 
 
 _STAGE_KINDS = {"anime": "anime", "char_m": "male", "char_f": "female"}
+_ENTITY_TYPES = {group: entity for entity, group in _STAGE_KINDS.items()}
 # Each branch can stop at its own LIMIT on ix_entry_rank before any joins.
 _STAGE_PICK = " UNION ALL ".join(
     f"""SELECT * FROM (SELECT * FROM ranking_entry
@@ -93,27 +121,43 @@ def _percentile(dist, score):
     return (bisect_left(dist, score) + bisect_right(dist, score) - 1) * .5 / (len(dist) - 1)
 
 
-def _history(con, scores, kind, condition, params, period):
+def _counts(con, rid):
+    counts = dict.fromkeys(_STAGE_KINDS.values(), 0)
+    for entity, size in con.execute("""
+        SELECT entity_type, count(*) FROM ranking_entry WHERE run_id=? GROUP BY entity_type
+    """, (rid,)):
+        counts[_STAGE_KINDS[entity]] = size
+    return counts
+
+
+def _history(con, scores, kind, condition, params, period, *, batch=None, covers=None):
     """仅查询所需条目，用同一读事务的已发布分布计算同分中位秩。"""
-    params = (period, *params)
+    if batch is None:
+        batch = latest_curve_meta(con) or (None, None)
+    params = (period, *batch, *params)
     view = _ranks(kind)
+    cover_join = ""
     if kind == "all":
         details = """r.entity_type, r.entity_id, r.title_raw AS title, r.title_raw, r.gender,
                      r.char_id, r.char_raw, r.anime_raw, r.video_count, r.up_count,
-                     r.rank_delta, r.score_change_pct, r.flags_json"""
+                     r.rank_delta, r.score_change_pct, r.flags_json AS flags"""
+        if covers == "anime":
+            details += ", r.cover_url, r.name_cn"
+        elif covers in ("male", "female"):
+            details += ", ch.cover_url"
+            cover_join = "LEFT JOIN character ch ON ch.char_id=r.char_id"
     elif kind == "anime":
         details = "r.title_raw"
     else:
         details = "r.gender, r.char_id, r.char_raw, r.anime_raw"
     # SQL 片段仅来自本模块常量，所有查询值均用参数传入。
     rows = _rows(con, f"""
-        WITH latest AS ({_LATEST})
         SELECT r.season, r.captured_at, r.board_id, r.rank, r.anime_id, r.bgm_id, r.ip_id,
             {details}, r.score, r.season_pct, r.match_status, r.entity_type AS distribution,
             {_CURVE_SELECT}, c.prediction_source, c.generation_id
         FROM {view} r
-        LEFT JOIN latest l ON 1=1
-        LEFT JOIN curve_snapshot c ON c.as_of=l.as_of AND c.model_version=l.model_version
+        {cover_join}
+        LEFT JOIN curve_snapshot c ON c.as_of=? AND c.model_version=?
                                    AND c.anime_id=r.anime_id
         WHERE {condition}
         ORDER BY r.season, r.rank
@@ -128,25 +172,37 @@ class HeatIndexRepository:
         self.db_path = Path(db_path or db.ANIME_DB)
         self._score_cache = {}
 
-    def _scores(self, con, period, runs=None):
-        # Published runs are immutable. Replacing any season invalidates all three distributions.
+    def _score_version(self):
+        path = HEAT if self.db_path == CATALOG or Path(self.db_path).resolve() == CATALOG else self.db_path
+        return path, file_stamp(path), file_stamp(f"{path}-wal")
+
+    @contextmanager
+    def _ranking_snapshot(self):
+        # Character boards can be republished under the same run_id. Capture
+        # the file version before acquiring a snapshot, never just afterwards.
+        version = self._score_version()
+        with read_only(self.db_path) as con:
+            yield con, version
+
+    def _scores(self, con, period, version, runs=None):
         if runs is None:
             runs = con.execute("""
                 SELECT run_id FROM ranking_run
                 WHERE period_type=? AND is_current=1 AND status<>'draft'
             """, (period,))
-        key = (self.db_path, tuple(sorted(r["run_id"] for r in runs)))
+        key = (version, tuple(sorted(r["run_id"] for r in runs)))
         previous, scores = self._score_cache.get(period, (None, None))
-        if previous != key:
-            scores = {kind: [] for kind in _STAGE_KINDS}
-            for kind, value in con.execute("""
-                SELECT e.entity_type, e.score FROM ranking_run b JOIN ranking_entry e USING(run_id)
-                WHERE b.period_type=? AND b.is_current=1 AND b.status<>'draft'
-            """, (period,)):
-                scores[kind].append(value)
-            for values in scores.values():
-                values.sort()
-            self._score_cache[period] = (key, scores)
+        if previous != key or version != self._score_version():
+            # Read numeric scores from each indexed (run_id, entity_type) range
+            # without transferring or decoding thousands of duplicate type strings.
+            sql = """
+                SELECT e.score FROM ranking_run b JOIN ranking_entry e USING(run_id)
+                WHERE b.period_type=? AND b.is_current=1 AND b.status<>'draft' AND e.entity_type=?
+            """
+            scores = {kind: sorted(row[0] for row in con.execute(sql, (period, kind)))
+                      for kind in _STAGE_KINDS}
+            if version == self._score_version():
+                self._score_cache[period] = (key, scores)
         return scores
 
     def get_stage(self, season: str | None = None, period: str = "seasonal", *, limit: int = 15) -> dict | None:
@@ -155,7 +211,7 @@ class HeatIndexRepository:
             raise ValueError(period)
         if not 1 <= limit <= 15:
             raise ValueError("舞台每榜仅支持 1 至 15 条")
-        with read_only(self.db_path) as con:
+        with self._ranking_snapshot() as (con, revision):
             runs = con.execute("""
                 SELECT b.run_id, b.season, b.as_of, b.created_at, b.period_type FROM ranking_run b
                 WHERE b.is_current=1 AND b.status<>'draft'
@@ -175,15 +231,10 @@ class HeatIndexRepository:
                     return None
             period = run["period_type"]
             rid = run["run_id"]
-            counts = dict.fromkeys(_STAGE_KINDS.values(), 0)
-            for entity, size in con.execute("""
-                SELECT entity_type, count(*) FROM ranking_entry WHERE run_id=? GROUP BY entity_type
-            """, (rid,)):
-                counts[_STAGE_KINDS[entity]] = size
+            counts = _counts(con, rid)
 
-            batch = con.execute(_LATEST).fetchone()
-            day, version = batch or (None, None)
-            scores = self._scores(con, period, weekly if period == "weekly" else seasonal)
+            day, version = latest_curve_meta(con) or (None, None)
+            scores = self._scores(con, period, revision, weekly if period == "weekly" else seasonal)
             groups = {name: [] for name in counts}
             selected = {}
             rows = con.execute(f"""
@@ -243,44 +294,56 @@ class HeatIndexRepository:
             """, (season, season_key(season) if season else None, max(0, limit)))]
 
     def get_boards(self, season: str, period: str = "seasonal") -> dict | None:
+        return self._read_boards(season, period)
+
+    def _read_boards(self, season, period, *, group=None, with_covers=False):
         """同一读快照中选定版本，历史百分位仅在同周期、同榜种内计算。"""
         if period not in ("seasonal", "weekly"):
             raise ValueError(period)
         key = season_key(season)
-        with read_only(self.db_path) as con:
+        with self._ranking_snapshot() as (con, revision):
             run = con.execute(_RUNS + """
                 WHERE season=? AND period_type=? AND is_current=1 AND status<>'draft'
             """, (key, period)).fetchone()
             if not run:
                 return None
             rid = run["run_id"]
-            groups = {"anime": [], "male": [], "female": []}
+            groups = {name: [] for name in _STAGE_KINDS.values()}
+            # 单榜只读取所选类型的条目和投稿，另外两榜只计数。
+            args = (rid,)
+            condition = "r.board_id=?"
+            video_sql = "SELECT * FROM ranking_top_video WHERE run_id=?"
+            if group is not None:
+                condition += " AND r.entity_type=?"
+                video_sql += " AND entity_type=?"
+                args = (rid, _ENTITY_TYPES[group])
             evidence = {}
-            for video in con.execute("SELECT * FROM ranking_top_video WHERE run_id=? ORDER BY position", (rid,)):
+            for video in con.execute(video_sql + " ORDER BY entity_type, entity_id, position", args):
                 evidence.setdefault((video["entity_type"], str(video["entity_id"])), []).append(dict(video))
-            for row in _history(con, self._scores(con, period), "all", "r.board_id=?", (rid,), period):
-                entry = _decode(row)
+            batch = latest_curve_meta(con) or (None, None)
+            for entry in _history(con, self._scores(con, period, revision), "all", condition, args, period,
+                                  batch=batch, covers=group if with_covers else None):
+                entry["flags"] = json.loads(entry["flags"])
                 entry["run_id"] = rid
                 entry["top_videos"] = evidence.get((entry["entity_type"], entry["entity_id"]), [])
-                group = {"anime": "anime", "char_m": "male", "char_f": "female"}[entry["entity_type"]]
-                if group == "anime":
+                name = _STAGE_KINDS[entry["entity_type"]]
+                if name == "anime":
                     for field in ("gender", "char_id", "char_raw", "anime_raw"):
                         entry.pop(field)
                 else:
                     entry.pop("title_raw")
-                groups[group].append(entry)
-            # 与榜单行使用同一读事务，避免快照更新时标错模型批次。
-            batch = con.execute(_LATEST).fetchone()
-            return dict(_decode(run), curve_as_of=batch[0] if batch else None,
-                        curve_model_version=batch[1] if batch else None,
+                groups[name].append(entry)
+            counts = _counts(con, rid) if group is not None else {k: len(v) for k, v in groups.items()}
+            return dict(_decode(run), curve_as_of=batch[0], curve_model_version=batch[1],
                         board_id=rid, captured_at=run["as_of"], indexed_at=_indexed_at(run),
-                        **groups, **{f"{k}_count": len(v) for k, v in groups.items()})
+                        **groups, **{f"{k}_count": size for k, size in counts.items()})
 
-    def get_board(self, season: str, board_type: str = "anime", period: str = "seasonal") -> dict | None:
+    def get_board(self, season: str, board_type: str = "anime", period: str = "seasonal",
+                  *, with_covers: bool = False) -> dict | None:
         key = board_type.lower()
         if key not in _TYPES:
             raise ValueError(f"未知榜单类型 {board_type}")
-        board = self.get_boards(season, period)
+        board = self._read_boards(season, period, group=_TYPES[key], with_covers=with_covers)
         if not board:
             return None
         rows = board[_TYPES[key]]
@@ -289,17 +352,17 @@ class HeatIndexRepository:
         return dict(board, board_type=board_type, rows=rows)
 
     def get_anime_history(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
-        with read_only(self.db_path) as con:
-            return _history(con, self._scores(con, period), "anime", "r.bgm_id=?", (bgm_id,), period)
+        with self._ranking_snapshot() as (con, revision):
+            return _history(con, self._scores(con, period, revision), "anime", "r.bgm_id=?", (bgm_id,), period)
 
     def get_ip_history(self, ip_id: str, period: str = "seasonal") -> list[dict]:
         """按季度、名次返回该 IP 下各番剧的榜单记录。"""
-        with read_only(self.db_path) as con:
-            return _history(con, self._scores(con, period), "anime", "r.ip_id=?", (ip_id,), period)
+        with self._ranking_snapshot() as (con, revision):
+            return _history(con, self._scores(con, period, revision), "anime", "r.ip_id=?", (ip_id,), period)
 
     def get_char_history(self, char_id: int, period: str = "seasonal") -> list[dict]:
-        with read_only(self.db_path) as con:
-            rows = _history(con, self._scores(con, period), "char", "r.char_id=?", (char_id,), period)
+        with self._ranking_snapshot() as (con, revision):
+            rows = _history(con, self._scores(con, period, revision), "char", "r.char_id=?", (char_id,), period)
             # Keep the evidence and ranking rows on the same read transaction.
             by_run = {(r["board_id"], "char_m" if r["gender"] == "M" else "char_f"): r for r in rows}
             for row in rows:
@@ -363,8 +426,7 @@ class HeatIndexRepository:
 
     def get_latest_curve_meta(self) -> tuple[str, str] | None:
         with read_only(self.db_path) as con:
-            row = con.execute(_LATEST).fetchone()
-            return tuple(row) if row else None
+            return latest_curve_meta(con)
 
     def get_golden_windows(self, limit: int = 30) -> list[dict]:
         """最新批次中未官宣且有窗口概率的番，附最近一次上榜信息。"""

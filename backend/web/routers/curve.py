@@ -8,7 +8,7 @@ from ..echo import model_info
 from ..echo import service
 
 from ..cover_store import localize
-from ..shared import ApiResponse, database, fail, record, repo, season_key
+from ..shared import database, fail, record, repo, season_key
 
 router = APIRouter(prefix="/api/curve")
 # record() returns null for completed titles. Sort by that public value before pagination.
@@ -96,12 +96,7 @@ def model():
 
 @router.get("/detail")
 def detail(bgm_id: int):
-    pending = service.pending()
-    if pending:
-        if pending["status"] == "error":
-            fail(503, "curve_unavailable", pending["message"])
-        return ApiResponse(pending, status_code=202)
-    body = service.detail_payload(bgm_id)
+    body = service.detail_payload(bgm_id, require_batch=True)
     if not body:
         fail(404, "curve_not_found", "没有这部番的曲线")
     return body

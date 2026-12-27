@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, lru_cache
 from itertools import islice
 
 from backend.db_v2.v2_schema import season_key
@@ -13,7 +15,8 @@ from backend.lib import timeutil
 
 from .models import AnimeTarget, ScoredEntry, VideoRecord
 from .schema import ranking_inputs
-from .scoring import SEASONAL_HALF_DAYS, SharedTopFive, compute_dynamic_baseline, normalize, raw_contributions
+from .scoring import (SEASONAL_HALF_DAYS, SharedTopFive, compute_dynamic_baseline, normalize,
+                      raw_contributions, unique_videos)
 from .store import HeatStore
 
 
@@ -99,25 +102,49 @@ def _suffixes(name, contexts, denied):
 
 
 class VideoIndex:
-    """共享池只追加 BV。初筛、简称统计、终评复用规范化文本和完整标签倒排表。"""
+    """初筛、简称统计、归属投票和终评使用同一批有效 BV 与标签。"""
 
-    def __init__(self, pool=()):
+    def __init__(self, pool=(), *, eval_ts=None):
+        self._cutoff = eval_ts
+        self._clear()
+        self.update(pool)
+
+    def _clear(self):
+        self._source = []
+        self._ids = set()
+        self._latest = 0
         self.videos = []
         self.titles = []
         self.tags = []
         self.tagged = defaultdict(set)
-        self.update(pool)
 
     def update(self, pool):
-        """pool 按插入顺序保留已索引的前缀，只处理本轮补搜的新视频。"""
-        for v in islice(pool, len(self.videos), None):
+        """传入完整池。通常只索引追加部分，旧记录被替换时同步重建倒排。"""
+        source = list(pool)
+        if len(source) < len(self._source) or any(x is not y for x, y in zip(source, self._source)):
+            self._clear()
+        additions = unique_videos(islice(source, len(self._source), None), eval_ts=self._cutoff)
+        if not self._ids.isdisjoint(additions):
+            self._clear()
+            additions = unique_videos(source, eval_ts=self._cutoff)
+        self._source = source
+        self._ids.update(additions)
+        for v in additions.values():
             i = len(self.videos)
+            self._latest = max(self._latest, v.pubdate)
             self.videos.append(v)
             self.titles.append(normalize(v.title))
             tags = {normalize(tag) for tag in v.tags}
             self.tags.append(tags)
             for tag in tags:
                 self.tagged[tag].add(i)
+
+    def through(self, eval_ts):
+        # 晚于截止日的高播放快照不能挤掉同 BV 的早期有效快照。
+        # 构建索引时显式指定的窗口是上限，补搜不能按当前时间重新放宽。
+        if self._latest <= eval_ts:
+            return self
+        return VideoIndex(self._source, eval_ts=eval_ts)
 
     def contains(self, i, keys):
         title, tags = self.titles[i], self.tags[i]
@@ -130,8 +157,23 @@ def _strip_super(title: str, supers: tuple[str, ...]) -> str:
     return title
 
 
+@lru_cache(maxsize=256)
+def _ascii_name(key):
+    # 原文标点和空格仍能分隔英文词，C.C.、U-1146 等内部标点允许省略。
+    return re.compile(r"(?<![a-z0-9])" + r"[\W_]*".join(key) + r"(?![a-z0-9])")
+
+
+def _title_hit(index, i, key, supers):
+    if key not in _strip_super(index.titles[i], supers):
+        return False
+    if key.isascii():
+        original = unicodedata.normalize("NFKC", index.videos[i].title).casefold()
+        return bool(_ascii_name(key).search(original))
+    return True
+
+
 def _candidates(index, terms, contexts):
-    """单字仅查完整标签。其余词只在含首两个字的标题里补查子串；若词是所属番名/IP名的子串，标题匹配前先剔除番名。"""
+    """完整标签独立命中。标题里的番名和同作其他角色长名不能单独证明短名。"""
     prefixes = defaultdict(list)
     titles = index.titles
     needed = {key[:2] for names in terms.values() for key in names if len(key) > 1}
@@ -139,20 +181,26 @@ def _candidates(index, terms, contexts):
         for prefix in {title[j:j + 2] for j in range(len(title) - 1)} & needed:
             prefixes[prefix].append(i)
 
+    cast = defaultdict(lambda: defaultdict(set))
+    for (aid, cid), names in terms.items():
+        for word in names:
+            if len(word) > 2:
+                cast[aid][word].add(cid)
     candidates = defaultdict(dict)
-    for pair, names in terms.items():
-        ctx_terms = contexts[pair[0]]
+    for (aid, cid), names in terms.items():
         for key, bare in names.items():
             tagged = index.tagged.get(key, set())
             indices = tagged
-            if len(key) > 1:
-                supers = tuple(sorted((c for c in ctx_terms if len(c) > len(key) and key in c),
-                                      key=len, reverse=True))
+            if len(key) > 1 and key[:2] in prefixes:
+                longer = {c for c in contexts[aid] if len(c) > len(key) and key in c}
+                longer.update(w for w, owners in cast[aid].items()
+                              if len(w) > len(key) and key in w and cid not in owners)
+                supers = tuple(sorted(longer, key=lambda w: (-len(w), w)))
                 indices = tagged.union(i for i in prefixes.get(key[:2], ())
-                                       if i not in tagged and key in _strip_super(titles[i], supers))
+                                       if i not in tagged and _title_hit(index, i, key, supers))
             for i in indices:
                 hits = candidates[i]
-                hits[pair] = hits.get(pair, False) or bare
+                hits[aid, cid] = hits.get((aid, cid), False) or bare
     return candidates
 
 
@@ -248,6 +296,18 @@ class CharacterRoster:
                 for aid, t in self.targets.items()}
 
     @cached_property
+    def _version_titles(self):
+        # 同 IP 的别名或共用标题不能证明属于某一版。
+        refs = defaultdict(Counter)
+        for aid, target in self.targets.items():
+            refs[target.ip_id].update(self._contexts[aid])
+        return {
+            aid: {k for k in (normalize(t.title), normalize(t.name_jp))
+                  if len(k) > 1 and refs[t.ip_id][k] == 1 and k != normalize(t.ip_name)}
+            for aid, t in self.targets.items()
+        }
+
+    @cached_property
     def _side_ip_terms(self):
         # 只排除与当季正篇共用的词。没有正篇竞争的 IP 保持原匹配范围。
         main = defaultdict(set)
@@ -290,13 +350,32 @@ class CharacterRoster:
                     plan.append((term, "totalrank", 1) if weekly else (term, "click", 2))
         return plan
 
+    @cached_property
+    def _short_owners(self):
+        owners = defaultdict(set)
+        for cid, words in self.shorts.items():
+            for word in words:
+                owners[word].add(cid)
+        for (_, cid), names in self.terms.items():
+            for word in names:
+                if word in owners:
+                    owners[word].add(cid)
+        return owners
+
     def _short_hits(self, index, cid):
         for word in self.shorts.get(cid, ()):
             for i in index.tagged.get(word, ()):
-                if index.contains(i, self.official[cid]):
-                    yield word, i
+                if not index.contains(i, self.official[cid]):
+                    continue
+                # 同条投稿内的简称有多个候选时，不靠简称补分或补搜。
+                # 主名和显式别名仍由 _candidates 独立匹配。
+                if any(other != cid and index.contains(i, self.official.get(other, ()))
+                       for other in self._short_owners[word]):
+                    continue
+                yield word, i
 
-    def short_plan(self, index, selected, searched):
+    def short_plan(self, index, selected, searched, *, eval_ts=None):
+        index = index.through(timeutil.ts() if eval_ts is None else eval_ts)
         plan = []
         seen = set(searched)
         for cid in selected:
@@ -314,16 +393,17 @@ class CharacterRoster:
               top_k_videos: int = 3, drop_zero: bool = False, include_shorts: bool = True,
               anime_scores: dict[int, float] | None = None) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
         targets, people, terms = self.targets, self.people, self.terms
-        index = pool if isinstance(pool, VideoIndex) else VideoIndex(pool)
+        if eval_ts is None:
+            eval_ts = timeutil.ts()
+        index = pool.through(eval_ts) if isinstance(pool, VideoIndex) else VideoIndex(pool, eval_ts=eval_ts)
         pool = index.videos
         derived = self._self_titled_scores(anime_scores)
         if derived:
             terms = {key: names for key, names in terms.items() if key[1] not in derived}
-        if eval_ts is None:
-            eval_ts = timeutil.ts()
         if baseline is None:
-            baseline = compute_dynamic_baseline([v for v in pool if v.pubdate <= eval_ts])
+            baseline = compute_dynamic_baseline(pool)
         contexts, specific = self._contexts, self._side_contexts
+        main = {aid: words for aid, words in contexts.items() if aid not in specific}
         hits_by_char = defaultdict(set)
         owners = defaultdict(Counter)
         candidates = _candidates(index, terms, contexts)
@@ -333,17 +413,32 @@ class CharacterRoster:
                 if (index.contains(i, shared)
                         and index.contains(i, ("剧场版", "电影", "映画", "大电影", "外传"))):
                     explicit.add(aid)
-            context = explicit | {aid for aid, keys in contexts.items()
-                                  if aid not in specific and index.contains(i, keys)}
+            # 外传仍全部检查，防止同 IP 正篇抢走归属。正篇先查本条命中角色
+            # 的作品；仅裸名且本作无上下文时，才需要检查其他作品是否排斥它。
+            relevant = {aid for aid, _ in candidates[i] if aid in main}
+            context = explicit | {aid for aid in relevant if index.contains(i, main[aid])}
+            if not context:
+                if not any(candidates[i].values()):
+                    continue
+                if any(aid not in relevant and index.contains(i, keys) for aid, keys in main.items()):
+                    continue
             side_ips = {targets[aid].ip_id for aid in explicit}
+            matched = defaultdict(set)
             for (aid, cid), standalone in candidates[i].items():
                 if context and aid not in context:
                     continue
                 if targets[aid].ip_id in side_ips and aid not in explicit:
                     continue
                 if standalone or aid in context:
-                    hits_by_char[cid].add(i)
-                    owners[cid][aid] += 1
+                    matched[cid].add(aid)
+            for cid, aids in matched.items():
+                hits_by_char[cid].add(i)
+                # 同一角色出演同 IP 多部正篇时，完整版本名优先于共用 IP 词。
+                # 只有泛指或同时提到两版时仍保留并列，最终平票沿用默认归属。
+                if len(aids) > 1 and len({targets[aid].ip_id for aid in aids}) == 1:
+                    versions = {aid for aid in aids if index.contains(i, self._version_titles[aid])}
+                    aids = versions or aids
+                owners[cid].update(aids)
 
         # 简称只补视频，不为某部作品投归属票。按池序合并，避免重复计分。
         if include_shorts:

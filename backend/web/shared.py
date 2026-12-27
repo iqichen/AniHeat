@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -9,7 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response
 
-from backend.heat_index.repository import HeatIndexRepository
+from backend.heat_index.repository import HeatIndexRepository, file_stamp
 from anidb import HEAT, ECHO
 from backend.lib import common, db, timeutil
 
@@ -17,10 +16,15 @@ ROOT = Path(common.app_dir())
 repo = HeatIndexRepository(db_path=db.ANIME_DB)
 
 
+@lru_cache(maxsize=512)
+def _camel_key(key: str) -> str:
+    # A board repeats the same small vocabulary of keys across rows and videos.
+    return re.sub(r"_([a-z0-9])", lambda m: m[1].upper(), key)
+
+
 def camel(value):
     if isinstance(value, dict):
-        return {re.sub(r"_([a-z0-9])", lambda m: m[1].upper(), str(k)): camel(v)
-                for k, v in value.items()}
+        return {_camel_key(str(k)): camel(v) for k, v in value.items()}
     if isinstance(value, (tuple, list)):
         return [camel(v) for v in value]
     return value
@@ -29,14 +33,6 @@ def camel(value):
 class ApiResponse(JSONResponse):
     def render(self, content):
         return super().render(camel(content))
-
-
-def _stamp(path):
-    try:
-        info = os.stat(path)
-    except FileNotFoundError:
-        return None
-    return info.st_mtime_ns, info.st_size
 
 
 def published_board(view):
@@ -48,8 +44,8 @@ def published_board(view):
     @wraps(view)
     def serve(*args, **kwargs):
         path = repo.db_path
-        version = (path, *(_stamp(file) for item in (path, HEAT, ECHO)
-                          for file in (item, f"{item}-wal")), _stamp(db.TUNING_JSON),
+        version = (path, *(file_stamp(file) for item in (path, HEAT, ECHO)
+                          for file in (item, f"{item}-wal")), file_stamp(db.TUNING_JSON),
                    timeutil.today_str())
         body = render(version, args, tuple(sorted(kwargs.items())))
         return Response(body, media_type="application/json")

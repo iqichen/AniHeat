@@ -1,10 +1,15 @@
 """Heat V4 角色匹配边界。只用临时库与合成视频。"""
+import asyncio
+from unittest.mock import AsyncMock
+
 import pytest
 
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.heat.character import CharacterHeatEngine, VideoIndex
-from backend.heat.models import VideoRecord
-from backend.heat.store import HeatStore
+from backend.heat.engine import HeatEngine
+from backend.heat.models import SearchOutcome, SearchResult, VideoRecord
+from backend.heat.scoring import compute_video_relevance, score_season_pool, work_weight
+from backend.heat.store import HeatStore, _target
 
 
 @pytest.fixture
@@ -34,6 +39,72 @@ def _video(bvid, title, *tags):
 
 def _roster(store):
     return CharacterHeatEngine(store.db_path).load_season("2026-07")
+
+
+def test_series_search_preserves_primary_manual_and_ip_before_translations():
+    row = dict(ip_name="星之旅", ip_jp="", name_cn="星之旅 第四季 归来篇", name_jp="",
+               type="TV", works=4, ip_order=4, anime_id=1, bgm_id=None, ip_id="a",
+               start_date=None, season="2026-07", is_sensitive=False)
+    aliases = [dict(term=term, origin=origin, verdict="allow", entity_type="anime")
+               for term, origin in [("Star Trip Part IV", "anilist"), ("星之旅 归来", "bili"),
+                                    ("星旅", "manual"), ("星之旅行", "v1_ref")]]
+    assert _target(row, aliases).search_terms == ("星之旅 归来", "星旅", "星之旅", "星之旅行")
+    assert "星之旅" not in _target(row, [*aliases, dict(term="星之旅", verdict="deny")]).search_terms
+
+
+def test_weak_tag_is_downweighted_inside_author_group(store):
+    t = store.load_ip_target(3, by="anime_id")
+    a = _video("a", "星之旅回顾")
+    b = _video("b", "混剪合集", "星之旅周边")
+    assert work_weight(_video("d", "一个梗", "星之旅"), t) == 1
+    assert work_weight(a, t) == work_weight(_video("c", "千早爱音的选择", "星之旅"), t) == 1
+    assert work_weight(b, t) == pytest.approx(1 / 3)
+    (entry,), _ = score_season_pool([t], {3: [a, b, b]}, half_days=90, eval_ts=1,
+                                    baseline={"p0": 0})
+    assert entry.score == pytest.approx(10000 * (1 + 1/9)**.5)
+    assert (entry.video_count, entry.up_count) == (2, 1)
+    assert entry.top_videos[1].contrib_pct == pytest.approx(.1)
+
+
+def test_short_series_winner_also_fetches_specific_term():
+    row = dict(ip_name="死神", ip_jp="", name_cn="死神 千年血战篇", name_jp="",
+               type="TV", works=4, ip_order=4, anime_id=1, bgm_id=None, ip_id="a",
+               start_date=None, season="2026-07", is_sensitive=False)
+    t = _target(row, [])
+    assert work_weight(_video("a", "河南小死神"), t) < 1
+    assert work_weight(_video("b", "《死神》完结"), t) == 1
+    assert work_weight(_video("c", "完结", "死神 千年血战篇"), t) == 1
+    client = AsyncMock()
+
+    async def search(term, **kwargs):
+        v = dict(title=f"《{term}》", mid=1, duration="0:30", pubdate=1, bvid=term,
+                 play=1000 if term == "死神" else 100)
+        return SearchResult(SearchOutcome.VIDEOS, [v], 1)
+
+    client.search_videos.side_effect = search
+    asyncio.run(HeatEngine(client=client)._collect([t], {1: (0, 1)}, 90, 1, 1, False))
+    assert {c.args[0] for c in client.search_videos.call_args_list if c.kwargs["order"] == "totalrank"} == set(t.search_terms)
+
+
+def test_ongoing_mainline_clips_stay_in_character_pool_only(store):
+    with open_v2(store.db_path) as db:
+        db.execute("UPDATE ip SET name_jp='ONE PIECE FILM GOLD' WHERE ip_id='a'")
+        db.execute("UPDATE anime SET name_jp='ONE PIECE HEROINES' WHERE anime_id=2")
+    main, side = [store.load_ip_target(i, by="anime_id") for i in (1, 2)]
+    assert "ONE PIECE HEROINES" in side.search_terms
+    assert compute_video_relevance(_video("a", "航海王 路飞"), main)
+    assert compute_video_relevance(_video("a", "海贼王 特别篇 HEROINES 简评"), side)
+    assert compute_video_relevance(_video("b", "女主角动画", "ONE PIECE HEROINES"), side)
+    assert not compute_video_relevance(_video("c", "其他女英雄们"), side)
+    rows = [dict(bvid="main", title="航海王 路飞", play=999999, pubdate=1, duration="1:00"),
+            dict(bvid="side", title="海贼王外传 女英雄们", play=100, pubdate=1, duration="1:00")]
+    client = AsyncMock()
+    client.search_videos.return_value = SearchResult(SearchOutcome.VIDEOS, rows)
+    entries, baseline, _, videos, matched = asyncio.run(HeatEngine(store, client)._collect(
+        [side], {2: (0, 1)}, 90, 1, 0, False))
+    assert set(videos) == {"main", "side"} and set(matched[2]) == {"side"}
+    assert entries[0].video_count == 1 and baseline["p0"] == 100
+    assert score_season_pool([side], {2: list(videos.values())}, half_days=90, eval_ts=1) == (entries, baseline)
 
 
 def test_guest_needs_show_context_in_both_languages(store):

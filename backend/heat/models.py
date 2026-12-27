@@ -39,6 +39,11 @@ class AnimeTarget:
     ip_aliases: tuple[str, ...] = ()
     sibling_movie_subtitles: tuple[str, ...] = ()
     heat_basis: str | None = None
+    blocked_terms: tuple[str, ...] = ()
+    sibling_movie_titles: tuple[str, ...] = ()
+    side_signals: tuple[str, ...] = ()
+    # None for IP snapshots and editions using separate attribution rules.
+    cast_names: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

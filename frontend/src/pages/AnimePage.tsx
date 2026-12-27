@@ -1,4 +1,4 @@
-import { formatTitle } from "../lib/format"
+import { formatSeason, formatTitle } from "../lib/format"
 import { useEffect } from "react"
 import { Activity, BookOpen, Building2, Flame, Star, type LucideIcon } from "lucide-react"
 import type { Detail } from "../api/types"
@@ -67,6 +67,7 @@ export default function AnimePage({ id, back }: { id: string; back: () => void }
   </div>
   if (!data) return profile.error ? <LoadError error={profile.error} retry={profile.refetch} /> : <Skeleton variant="profile" />
   const { anime, curve, series, topVideos } = data
+  const evidenceSeason = data.heatHistory?.at(-1)?.season
   const version = typeof curve?.modelVersion === "string" ? curve.modelVersion.match(/^v?(\d+\.\d+(?:\.\d+)?)/i)?.[1] : null
   const forecast = data.forecastState
   return <article className="profile">
@@ -84,8 +85,8 @@ export default function AnimePage({ id, back }: { id: string; back: () => void }
         <PredictionSignals data={data} />
       </CurvePanel>
     </section> : null}
-    {!!topVideos.length && <section>
-      <h2>B 站热度明细</h2>
+    {Array.isArray(topVideos) && topVideos.length > 0 && <section>
+      <h2>B 站热度明细{typeof evidenceSeason === "string" && evidenceSeason && " · " + formatSeason(evidenceSeason) + "季榜"}</h2>
       <VideoEvidence videos={topVideos} />
     </section>}
     <Characters rows={data.characterRanks} />

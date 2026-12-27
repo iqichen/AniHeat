@@ -115,43 +115,96 @@
 }
 .probability b { font-weight: 500; margin-left: 3px }
 
-.source { margin-inline: var(--gutter); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; color: var(--color-muted); margin-top: 4px; font-size: var(--size-meta) }
-.source time { font: var(--size-micro) var(--font-mono) }
-.ranking { padding: 9px 5px 10px var(--gutter) }
+.ranking { padding: 4px var(--gutter) 10px }
 .rank-line, .rank-line .rank-target { display: flex; align-items: center }
+.rank-line { gap: 6px }
 .rank-line .rank-target { text-align: left; flex: 1; min-width: 0; gap: 10px; padding-block: 9px; border-radius: var(--radius-thumb) }
-.rank-line .rank-target:focus-visible { outline-offset: 0 }
+.rank-line :focus-visible { outline-offset: 0 }
 .position { flex: none; min-width: 2.4ch; max-width: 18%; overflow-wrap: anywhere; text-align: center; color: var(--color-muted); font: 600 15px var(--font-mono) }
 .rank-line .cover { width: 36px }
-.ranking li:is([data-rank="1"], [data-rank="2"], [data-rank="3"]) .position { color: var(--color-aura) }
-.rank-name, .evidence a > div { min-width: 0; flex: 1 }
-.rank-name strong, .evidence strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4 }
-.rank-name small, .evidence small span { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.ranking [data-rank="1"] .position { color: var(--color-gold) }
+.ranking [data-rank="2"] .position { color: #dce4ff }
+.ranking [data-rank="3"] .position { color: #efb990 }
+.rank-name { min-width: 0; flex: 1 }
+.rank-name strong, .evidence a strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4 }
+.rank-name small, .evidence a small span:first-child { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .rank-name small { margin-top: 3px }
 .rank-score { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 42%; text-align: right; overflow-wrap: anywhere; justify-items: end; gap: 2px }
 .rank-score strong { max-width: 100%; font: 650 var(--size-body) var(--font-mono) }
-.rank-line .icon { color: var(--color-muted) }
-.rank-line button[aria-expanded=true] svg { transform: rotate(180deg); color: var(--color-aura) }
-.fold { display: grid; grid-template-rows: 0fr; opacity: 0 }
+.rank-toggle {
+  width: 50px; gap: 2px; border-radius: var(--radius-thumb);
+  font-size: var(--size-meta); font-weight: 550; color: var(--color-muted);
+}
+.rank-toggle svg { width: 14px; height: 14px }
+.rank-toggle[aria-expanded=true], .rank-toggle:active { background: var(--aura-tint); color: var(--color-aura) }
+.rank-toggle[aria-expanded=true] svg { transform: rotate(180deg) }
+.fold { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 0fr; opacity: 0 }
 .fold[data-open=true] { grid-template-rows: 1fr; opacity: 1 }
 .fold > div { overflow: hidden }
-.evidence { margin: 2px 15px 10px 0; padding: 14px; border-radius: var(--radius-art) }
-.rank-metrics { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin-bottom: 12px }
-.rank-metrics dt { color: var(--color-muted); font-size: var(--size-micro) }
-.rank-metrics > div { min-width: 0; overflow-wrap: anywhere }
-.rank-metrics dd { font: 600 var(--size-body)/1.8 var(--font-mono) }
-.rank-metrics .rise { color: var(--color-rise) }
-.rank-metrics .fall { color: var(--color-fall) }
-.evidence h3 { color: var(--color-muted); font-size: var(--size-meta); margin-bottom: 5px }
-.evidence a { display: flex; align-items: center; gap: 8px; padding: 10px 0; font-size: var(--size-note) }
-.evidence-num {
-  flex: none; width: 18px; text-align: center;
-  font: 700 var(--size-note)/1 var(--font-mono); color: var(--color-aura);
+.evidence {
+  margin: 2px 0 10px; padding: 16px 14px 6px; border-radius: var(--radius-art);
+  overflow-wrap: anywhere; text-align: left;
+}
+.rank-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); text-align: center }
+.rank-metrics > div + div { border-left: 1px solid var(--rim) }
+.rank-metrics dt { color: var(--color-muted); font-size: var(--size-meta) }
+.rank-metrics dd { margin-top: 4px; font: 650 15px/1.25 var(--font-mono) }
+.rank-change {
+  margin: 10px 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--rim);
+  color: var(--color-muted); font-size: var(--size-meta); text-align: center;
+}
+.rank-change span { display: inline-block; max-width: 100% }
+.evidence-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px }
+.evidence-head h3 { color: var(--color-ink); font-size: var(--size-note) }
+.evidence-head b { color: var(--color-aura); font-size: var(--size-note) }
+.evidence-bar {
+  display: flex; height: 6px; overflow: hidden; background: var(--rim);
+  border-radius: var(--radius-pill); margin: 8px 0 4px;
+}
+.evidence [data-index="1"] { --share-color: var(--color-aura) }
+.evidence [data-index="2"] { --share-color: var(--color-kizashi) }
+.evidence [data-index="3"] { --share-color: var(--color-gold) }
+.evidence-bar i { background: var(--share-color) }
+.evidence a {
+  container-type: inline-size; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto 16px; gap: 4px 8px;
+  align-items: baseline; padding-block: 11px; font-size: var(--size-note);
 }
 .evidence a + a { border-top: 1px solid var(--soft) }
-.evidence small { display: flex; align-items: center; gap: 5px; margin-top: 5px; white-space: nowrap; font-size: var(--size-micro) }
-.evidence b { max-width: 38%; overflow-wrap: anywhere; text-align: right }
-.evidence b, .evidence a > svg { font-size: var(--size-micro); color: var(--color-aura) }
+.evidence-num {
+  grid-area: 1 / 1; border-radius: 6px; text-align: center; font: 700 var(--size-meta)/20px var(--font-mono);
+  color: var(--share-color); background: color-mix(in srgb, var(--share-color) 14%, transparent);
+}
+.evidence a > div { display: contents }
+.evidence a strong { grid-area: 1 / 2 / 2 / 4 }
+.evidence a small {
+  grid-area: 2 / 2; min-width: 0; display: flex; align-items: center;
+  gap: 2px 8px; white-space: nowrap; font-size: var(--size-meta);
+}
+.video-plays { display: inline-flex; align-items: center; gap: 4px }
+@container (width < 352px) {
+  .evidence a small:has(time) { flex-wrap: wrap }
+  .evidence a small span:first-child:has(+ time) { flex-basis: 100% }
+}
+.evidence a b { grid-area: 2 / 3 / 3 / 5; text-align: right; font: 650 var(--size-note)/1 var(--font-mono) }
+.evidence a > svg { grid-area: 1 / 4; align-self: start; margin-top: 3px; color: var(--color-aura) }
+.evidence-note, .evidence-empty, .evidence-method {
+  font-size: var(--size-meta); line-height: 1.65; color: var(--color-muted);
+}
+.evidence-note { border-top: 1px solid var(--rim); padding-top: 10px }
+.evidence-note span { display: inline-block; max-width: 100% }
+.evidence-empty { padding-bottom: 10px; text-align: center }
+.evidence-method summary {
+  display: flex; align-items: center; gap: 4px; min-height: 44px; cursor: pointer;
+  color: var(--color-aura); list-style: none;
+}
+.evidence-method summary::-webkit-details-marker { display: none }
+.evidence-method[open] summary svg { transform: rotate(180deg) }
+.evidence-method p { padding-bottom: 10px }
+.rank-line > *, .evidence :is(a, summary) { scroll-margin-bottom: calc(94px + var(--safe)) }
+@media (hover: hover) {
+  .rank-toggle:hover { color: var(--color-aura); background: var(--aura-tint) }
+  .rank-target:is([href], button):hover strong, .evidence a:hover strong { color: var(--color-aura) }
+}
 .stage-observe {
   display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px;
   margin: 8px var(--gutter) 0; border-radius: var(--radius-control); color: var(--color-muted);
@@ -476,7 +529,11 @@
 @media (max-width: 360px) {
   .season-pill span { padding-inline: 8px; margin-right: 0 }
   .rank-line .rank-target { gap: 7px }
-  .source { font-size: var(--size-micro) }
+  .rank-line .cover { width: 32px }
+  .rank-line .rank-toggle { width: 44px }
+  .rank-score strong, .rank-metrics dd { font-size: var(--size-note) }
+  .evidence { padding-inline: 10px }
+  .evidence a { column-gap: 6px }
   .podium-grid { gap: 7px }
   .podium-num.medal-1 { font-size: 68px }
   .podium-num { font-size: 46px }

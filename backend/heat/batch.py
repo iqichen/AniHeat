@@ -37,7 +37,8 @@ def _quarters(start, end, seasons):
 
 
 def _search_stages(stats):
-    return stats.get("outcomes"), stats.get("character_outcomes", {}), stats.get("short_outcomes", {})
+    return (stats.get("outcomes"), stats.get("character_outcomes", {}),
+            stats.get("short_outcomes", {}), stats.get("stage_outcomes", {}))
 
 
 def _packet_count(stats):

@@ -51,7 +51,9 @@ export type BoardRow = Omit<StageAnime, "curve" | keyof ForecastContext> & Board
 export type CharRow = StageCharacter & BoardForecast & { gender: "M" | "F"; banLabel: string }
 export type Season = { boardId: number; season: string; capturedAt: string; indexedAt: string; animeCount: number; maleCount: number; femaleCount: number }
 export type Seasons = { seasons: Season[]; currentSeason: string; openSeasons: string[] }
-export type Board = Season & {
+export type Board = Omit<Season, "capturedAt" | "indexedAt"> & {
+  capturedAt?: string | null; indexedAt?: string | null
+  algorithmVersion?: string | null
   curveAsOf: string | null; curveModelVersion: string | null
 } & ({ boardType: "anime"; rows: BoardRow[] } | { boardType: "male" | "female"; rows: CharRow[] })
 export type ModelMetrics = {

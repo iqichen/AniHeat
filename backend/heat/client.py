@@ -133,19 +133,3 @@ class BiliSearchClient:
             async with session.get(url, params=params, proxy=self.proxy) as response:
                 response.raise_for_status()
                 return await response.json(content_type=None)
-
-    async def fetch_tag_use_count(self, tag_name: str) -> int:
-        data = await self.get_json("https://api.bilibili.com/x/tag/info", {"tag_name": tag_name})
-        info = data.get("data") or {}
-        count = info.get("count")
-        uses = count.get("use") if isinstance(count, dict) else count
-        return max(0, int(uses or info.get("use") or 0))
-
-    async def fetch_suggest(self, term: str) -> list[str]:
-        data = await self.get_json("https://s.search.bilibili.com/main/suggest",
-                                   {"term": term, "main_ver": "v1", "func": "suggest", "suggest_type": "accurate"})
-        result = data.get("result") or data.get("data") or []
-        if isinstance(result, dict):
-            result = result.get("tag") or []
-        return [s if isinstance(s, str) else s.get("value") or s.get("name") or ""
-                for s in result if isinstance(s, (str, dict))]

@@ -13,6 +13,18 @@ from backend.lib.db import CACHE_DIR
 OUT_DIR = Path(CACHE_DIR) / "reports"
 
 
+def _pools(data):
+    """Old caches share one BV record. New ones retain per-work conflicts."""
+    videos = {v["bvid"]: VideoRecord(**v) for v in data["videos"]}
+    matched = {}
+    for aid, keys in data["matched"].items():
+        overrides = {v["bvid"]: VideoRecord(**v)
+                     for v in data.get("matched_overrides", {}).get(aid, [])}
+        matched[int(aid)] = [overrides.get(key, videos[key]) for key in keys]
+    begin = data.get("character_begin", 0)
+    return [v for v in videos.values() if v.pubdate >= begin], matched
+
+
 def run_season(label):
     store = HeatStore()
     season = season_key(label)
@@ -20,23 +32,23 @@ def run_season(label):
     if not path.is_file():
         raise FileNotFoundError(f"请先使用 --season {season} --dump-cache --no-publish 导出季榜缓存")
     data = json.loads(path.read_text(encoding="utf8"))
-    pool = [VideoRecord(**v) for v in data["videos"]]
-    videos = {v.bvid: v for v in pool}
-    matched = {int(aid): [videos[key] for key in keys] for aid, keys in data["matched"].items()}
-    params = dict(half_days=data["half_days"], eval_ts=data["eval_ts"], top_k_videos=len(pool))
+    pool, matched = _pools(data)
+    params = dict(half_days=data["half_days"], eval_ts=data["eval_ts"], top_k_videos=len(data["videos"]))
     targets = [t for t in store.load_season_targets(season) if t.is_sensitive or t.anime_id in matched]
     anime, baseline = score_season_pool(targets, matched, **params)
     males, females = CharacterHeatEngine(store.db_path).score_season(
-        season, pool, baseline=baseline, **params)
+        season, pool, baseline=baseline, anime_scores={e.anime_id: e.score for e in anime}, **params)
     aliases = defaultdict(list)
     with open_v2(store.db_path, readonly=True) as con:
         for kind, key, term in con.execute("SELECT entity_type, entity_id, term FROM alias WHERE verdict='allow'"):
             aliases[kind, key].append(term)
-    texts = {v.bvid: normalize(" ".join((v.title, *v.tags))) for v in pool}
+    texts = {(aid, v.bvid): normalize(" ".join((v.title, *v.tags)))
+             for aid, rows in [(None, pool), *matched.items()] for v in rows}
 
     def shares(entry):
         key = ("char", str(entry.char_id)) if entry.char_id is not None else ("ip", entry.ip_id)
-        return {term: sum(v.contrib_pct for v in entry.top_videos if normalize(term) in texts[v.bvid])
+        aid = None if entry.char_id is not None else entry.anime_id
+        return {term: sum(v.contrib_pct for v in entry.top_videos if normalize(term) in texts[aid, v.bvid])
                 for term in aliases[key] if term != entry.title}
 
     return anime, sorted(males + females, key=lambda e: -e.score), shares

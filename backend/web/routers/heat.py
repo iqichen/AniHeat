@@ -78,13 +78,24 @@ def heat_store():
     return HeatStore(db_path=repo.db_path)
 
 
+def _board_rows(rows, *, character=False, preview=False):
+    """封面随榜单在同一读事务取回，沿用原有 JSON 字段顺序。"""
+    bans = manual_lists.bans()
+    items = []
+    for row in rows:
+        item = decorate(row, bans)
+        item["cover_url"] = item.pop("cover_url")
+        if not character:
+            item["name_cn"] = item.pop("name_cn")
+        items.append(item)
+    return localize(items, character=character, preview=preview)
+
+
 def weekly_board(key, limit=50):
-    data = repo.get_board(key, period="weekly")
+    data = repo.get_board(key, period="weekly", with_covers=True)
     if not data:
         fail(404, "weekly_board_not_found", "该季度暂无周榜")
-    bans = manual_lists.bans()
-    rows = [decorate(entry, bans) for entry in data["rows"][:limit]]
-    add_covers(rows)
+    rows = _board_rows(data["rows"][:limit])
     return dict(data, entries=rows, rows=rows)
 
 
@@ -104,17 +115,12 @@ def weekly_runs(season: str = "", limit: int = Query(20, ge=1, le=100)):
 def board(season: str, type: Literal["anime", "male", "female"] = "anime",
           period: Literal["seasonal", "weekly"] = "seasonal"):
     key = season_key(season)
-    data = repo.get_board(key, type, period=period)
+    data = repo.get_board(key, type, period=period, with_covers=True)
     if not data:
         if period == "weekly":
             fail(404, "weekly_board_not_found", "该季度暂无周榜")
         fail(404, "board_not_found", "该季度暂无榜单")
-    bans = manual_lists.bans()
-    data["rows"] = [decorate(r, bans) for r in data["rows"]]
-    if type in ("male", "female"):
-        add_char_covers(data["rows"], preview=True)
-    else:
-        add_covers(data["rows"], preview=True)
+    data["rows"] = _board_rows(data["rows"], character=type in ("male", "female"), preview=True)
     if period == "weekly" and type == "anime":
         data["entries"] = data["rows"]
     return data

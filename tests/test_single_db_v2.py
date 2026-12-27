@@ -89,10 +89,17 @@ def test_alias_board_and_web(catalog, monkeypatch):
     client.search_bangumi_media.return_value = [
         dict(title="禁用词", org_title="星海JP"), dict(title="星海动画", org_title="星海JP")]
     resolver = AliasResolver(store, client)
-    monkeypatch.setattr(resolver, "_redirects", AsyncMock(return_value=(None, [])))
     target, = store.load_season_targets("2026-07")
     assert asyncio.run(resolver.resolve(target)).primary_name == "星海动画"
     assert [a["term"] for a in store.list_aliases("anime", 7)] == ["星海动画"]
+    store.save_alias("anime", 7, "星海前篇", origin="moegirl")
+    client.search_bangumi_media.return_value = [dict(title="星海新版", org_title="星海JP")]
+    assert asyncio.run(resolver.resolve(target, force=True)).primary_name == "星海新版"
+    assert {r["term"] for r in store.list_aliases("anime", 7)} == {"星海前篇", "星海新版"}
+    client.get_json.assert_not_called()
+    client.fetch_suggest.assert_not_called()
+    client.search_bangumi_media.return_value = [dict(title="星海动画", org_title="星海JP")]
+    asyncio.run(resolver.resolve(target, force=True))
     entry = ScoredEntry(7, 701, "ip:z", "星海", 10, 1, 1.0, 1, 1)
     store.publish_board(BoardResult("2026-07", "seasonal", "2026-10-01", 90, HEAT_ALGO,
                                     [entry], {}, {}))

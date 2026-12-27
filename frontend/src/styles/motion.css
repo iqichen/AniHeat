@@ -63,7 +63,7 @@
   .dock a[aria-current] svg { animation: dock-lift 230ms ease-out }
 
   .season-pill svg, .profile-more summary svg, .archive-more svg,
-  .focus-evidence-btn svg, .rank-line button svg { transition: transform .2s var(--ease-aura) }
+  .focus-evidence-btn svg, .rank-toggle svg, .evidence-method summary svg { transition: transform .2s var(--ease-aura) }
   .season-wheel { scroll-behavior: smooth }
   .season-dropdown, .search-dropdown { animation: season-drop .18s var(--ease-aura) }
   .season-backdrop::backdrop, .search-backdrop::backdrop { animation: shade .18s }
@@ -74,6 +74,8 @@
   .focus-stage.dragging :is(.focus-track, .focus-slide) { transition: none }
   .focus-dots i { transition: transform .22s var(--ease-aura) }
   .fold { transition: grid-template-rows .3s var(--ease-aura), opacity .22s }
+  /* A quick Tab must scroll to the link's final position above the dock. */
+  .fold:focus-within { transition: none }
   .sheet[open] { animation: rise-sheet .32s var(--ease-aura) }
   .sheet[open]::backdrop { animation: shade .24s }
 }

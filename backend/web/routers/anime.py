@@ -4,10 +4,10 @@ import json
 
 from fastapi import APIRouter, Query, Path
 
-from ..echo import service
-
+from backend.heat_index.repository import latest_curve_meta
 from backend.lib import timeutil
 from ..cover_store import localize
+from ..echo import same_batch, service
 from ..shared import database, fail, record, repo
 
 router = APIRouter(prefix="/api")
@@ -39,7 +39,8 @@ def forecast_context(meta, curve):
     elif not all(meta.get(k) for k in ("bgm_id", "mal_id", "start_date", "end_date")):
         state = "missing_metadata"
     else:
-        state = "computing" if (service.pending() or {}).get("status") == "computing" else "unavailable"
+        # This site only reads published snapshots. No job state is available to poll.
+        state = "unavailable"
     return dict(forecast_state=state, prediction_source=source, airing_status=airing)
 
 
@@ -145,8 +146,9 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
         fail(404, "anime_not_found", "没有这部番")
     anime = localize([record(row)])[0]
     aid, bid, ip_id = anime["anime_id"], anime["bgm_id"], anime["ip_id"]
-    meta = repo.get_latest_curve_meta()
     with database(repo.db_path) as con:
+        con.execute("BEGIN")
+        meta = latest_curve_meta(con)
         release = con.execute("SELECT heat_date,heat_season,basis AS heat_basis,evidence_url AS heat_source "
                               "FROM heat_calendar WHERE anime_id=?", (aid,)).fetchone()
         if release:
@@ -181,12 +183,10 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
                 SELECT anime_id, bgm_id, name_cn, name_jp, studio, cover_url FROM anime
                 WHERE season=? AND anime_id<>? ORDER BY bgm_id, anime_id LIMIT 10
             """, (anime["season"], aid))])
-    detail = service.detail_payload(bid) if (bid and "series" in include.split(",")) else None
+    detail = service.detail_payload(bid) if (bid and curve and "series" in include.split(",")) else None
     series = None
     context = forecast_context({**anime, **dict(label or {})}, curve)
-    if detail and detail.get("generation_id") and detail["generation_id"] != (curve or {}).get("generation_id"):
-        detail = None
-    if detail and detail.get("series") is not None:
+    if detail and same_batch(detail, curve) and detail.get("series") is not None:
         series = dict(detail["series"])
         for key in ("today_day", "end_day", "announce_day", "start_date"):
             series[key] = detail.get(key, series.get(key))

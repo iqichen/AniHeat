@@ -5,7 +5,6 @@ import asyncio
 import re
 from difflib import SequenceMatcher
 from html import unescape
-from time import monotonic
 
 from backend.lib import timeutil
 
@@ -13,9 +12,6 @@ from .client import BiliSearchClient
 from .models import AliasProfile, AnimeTarget
 from .scoring import normalize
 from .store import HeatStore
-
-_WIKI = "https://zh.moegirl.org.cn/api.php"
-_NOISE = re.compile(r"角色|漫画|轻小说|中学校|剧场版|列表|消歧义|模板|分类|[ぁ-ヿ가-힣]|[:：()（）]")
 
 
 def _similar(a: str, b: str) -> bool:
@@ -32,32 +28,6 @@ class AliasResolver:
                  *, db_path=None):
         self.store = store or HeatStore(db_path=db_path)
         self.client = client or BiliSearchClient()
-        self._lock = asyncio.Lock()
-        self._next = 0.0
-
-    async def _wiki(self, **params):
-        async with self._lock:
-            await asyncio.sleep(max(0, self._next - monotonic()))
-            self._next = monotonic() + 1
-        return await self.client.get_json(_WIKI, dict(params, format="json"))
-
-    async def _redirects(self, name_jp: str) -> tuple[str | None, list[str]]:
-        results = await self._wiki(action="opensearch", search=name_jp, limit=5)
-        if not isinstance(results, list) or len(results) < 2 or not isinstance(results[1], list):
-            raise RuntimeError("萌娘百科 opensearch 返回异常")
-        for title in results[1]:
-            intro = await self._wiki(action="query", titles=title, prop="extracts",
-                                     exintro=1, explaintext=1, redirects=1)
-            for page in intro.get("query", {}).get("pages", {}).values():
-                if normalize(name_jp) not in normalize(page.get("extract", "")):
-                    continue
-                canonical = str(page.get("title") or title).strip()
-                links = await self._wiki(action="query", titles=canonical,
-                                         prop="redirects", rdlimit=50)
-                reds = [r["title"].strip() for p in links.get("query", {}).get("pages", {}).values()
-                        for r in p.get("redirects", []) if r.get("ns", 0) == 0]
-                return canonical, reds
-        return None, []
 
     async def resolve(self, target: AnimeTarget, *, force: bool = False) -> AliasProfile:
         key = f"anime:{target.anime_id}"
@@ -89,23 +59,14 @@ class AliasResolver:
                     raw_id = str(row.get("season_id") or "")
                     sid = int(raw_id) if raw_id.isdecimal() and len(raw_id) <= 18 else None
                     break
-        moe_title, candidates = await self._redirects(jp) if normalize(jp) else (None, [])
-        if (source not in ("manual", "bili") and moe_title and normalize(moe_title) not in denied
-                and not _NOISE.search(moe_title)):
-            primary, source = moe_title, "moegirl"
-        seen = {normalize(s) for s in (*manual, *blocked, primary, jp)}
-        aliases = []
-        for cand in candidates:
-            norm = normalize(cand)
-            if norm in seen or len(norm) < 2 or _NOISE.search(cand) or not re.search(r"[\u4e00-\u9fff]", cand):
-                continue
-            seen.add(norm)
-            if await self.client.fetch_tag_use_count(cand) < 50:
-                continue
-            if any(_similar(_plain(s), primary) for s in await self.client.fetch_suggest(cand)):
-                aliases.append(cand)
+        # A redirect or search suggestion alone does not justify another query.
+        # Leave secondary names to the catalog's reviewed alias list.
         profile = AliasProfile(target.ip_id, target.anime_id, jp, primary, source,
-                               tuple(aliases), manual, blocked, sid, timeutil.iso())
+                               (), manual, blocked, sid, timeutil.iso())
+        if old and normalize(old.primary_name) not in denied and primary == old.primary_name and sid == old.bili_season_id:
+            return old
+        if source != "bili":
+            return profile
         return self.store.save_resolved_profile(profile)
 
 
