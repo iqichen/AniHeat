@@ -104,8 +104,9 @@ function ModelInfo({ data, close }: { data?: Predictions; close: () => void }) {
     <div className="model-glossary">
       {threeYear ? <>
         <p><b>完结后三年</b>在完结日结束时，估计随后 1095 天内首次官宣续作的概率。季度榜按此排序。</p>
-        <p><b>未来三年</b>截至预测日仍未官宣，从次日起再看 1095 天。只有完结日的三年概率经过长期回测，等待期间的数值由模型滚动推算。</p>
+        <p><b>未来三年</b>截至预测日仍未官宣，从次日起再看 1095 天。等待期间的概率由模型滚动推算。</p>
         <p><b>未来 30 / 90 天</b>从预测日次日起，在对应期限内首次官宣的概率。推荐窗口取这 90 天内概率最高的一个 30 天区间。</p>
+        {m?.top15Precision != null && <p><b>TOP15 命中率</b>每季首日按未来三年概率取前 15 名，统计随后三年内官宣的席位比例。同一作品可跨季重复上榜。</p>}
         <p><b>历史回算</b>新版模型从完结日起重算过去各时点，官宣当天停止。完结当日或更早已官宣的作品只展示结果。</p>
       </> : <>
         <p><b>剩余概率</b>至今未官宣的作品，今后获得续作的可能性。</p>
@@ -123,7 +124,11 @@ function ModelInfo({ data, close }: { data?: Predictions; close: () => void }) {
           {(m?.auc ?? model?.auc) != null && (
             <div><span>{threeYear ? "完结日三年回测 AUC" : "折外整体 AUC (OOF)"}</span><b className="hi">{(m?.auc ?? model?.auc)!.toFixed(4)}</b></div>
           )}
-          {threeYear ? <>
+          {threeYear && m?.top15Precision != null ? <>
+            {m.brier != null && <div><span>完结日三年 Brier</span><b>{m.brier.toFixed(5)}</b></div>}
+            {m.brier30 != null && <div><span>未来 30 天 Brier</span><b>{m.brier30.toFixed(6)}</b></div>}
+            <div><span>TOP15 三年命中率</span><b>{(100 * m.top15Precision).toFixed(2)}%（{m.top15Hits}/{m.top15Slots} 席）</b></div>
+          </> : threeYear ? <>
             {m?.pos != null && <div><span>三年内官宣</span><b>{m.pos} 部</b></div>}
             {m?.ece != null && <div><span>三年校准误差 ECE</span><b>{(m.ece * 100).toFixed(2)}%</b></div>}
             {m?.brier30 != null && m.brier90 != null && (
