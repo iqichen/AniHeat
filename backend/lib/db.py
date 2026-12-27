@@ -5,7 +5,9 @@ from __future__ import annotations
 
 # ===== app_paths：公共路径。ANIHEAT_ANIME_DB：测试用库副本，设了以后网站、跑榜、热度写回、续作曲线都读写这一份。
 import os
+from pathlib import Path
 
+from backend.db_v2.scope import apply_scope
 from backend.db_v2.v2_schema import open_v2
 from backend.version import DB_SCHEMA_VERSION
 from anidb import CATALOG
@@ -49,6 +51,8 @@ def read_only(path: str = ANIME_DB, timeout: float = 5, rows: bool = False) -> I
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
     with open_v2(path, readonly=True, timeout=timeout) as con:
+        if Path(path).resolve() == CATALOG:
+            apply_scope(con)
         if not rows:
             con.row_factory = None
         yield con

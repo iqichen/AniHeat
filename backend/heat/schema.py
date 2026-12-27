@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 
+from backend.db_v2.scope import apply_scope
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.lib import db
 
@@ -36,7 +37,7 @@ def read_write(db_path=None):
 
 @contextmanager
 def read_only(db_path=None):
-    with open_v2(_path(db_path), readonly=True) as con:
+    with db.read_only(_path(db_path), rows=True) as con:
         con.execute("BEGIN")
         yield con
 
@@ -48,9 +49,6 @@ def ranking_inputs(db_path=None):
     path = _path(db_path)
     with open_catalog(path, heat=True) as con:
         if path.resolve() == CATALOG:
-            con.execute("""CREATE TEMP VIEW anime AS
-                SELECT a.* FROM main.anime a JOIN heat.eligible_anime USING(anime_id)""")
-            con.execute("""CREATE TEMP VIEW character AS
-                SELECT c.* FROM main.character c JOIN heat.eligible_character USING(char_id)""")
+            apply_scope(con, ranking_inputs=True)
         con.execute("BEGIN")
         yield con
