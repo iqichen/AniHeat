@@ -39,6 +39,41 @@ def _entries(cast, pool, **kwargs):
             for e in board}
 
 
+@pytest.mark.parametrize("main,alt,name,other", [
+    (7588, 7592, "江户川柯南", "工藤新一"),
+    (7604, 9646, "赤井秀一", "冲矢昴"),
+])
+def test_ranking_merges_valid_videos_before_shared_credit(cast, main, alt, name, other):
+    for cid, title in [(main, name), (alt, other)]:
+        cast.people[cid] = dict(name_cn=title, gender="M", anime_id=1, bgm_char_id=cid)
+        cast.terms[1, cid] = {title: True}
+        cast.official[cid] = {"星之旅"}
+        cast.queries[cid] = title
+    cast.shorts[alt] = {other[-2:]}
+    pool = [_video(name + other + " 一条瑛", other[-2:], "星之旅"),
+            _video(other, bvid="B", mid=2),
+            _video("星之旅", other[-2:], bvid="C", mid=3),
+            _video("常青树 " + other, bvid="D")]
+    rough = cast.score(pool, eval_ts=100, merge_identities=False, drop_zero=True)
+    assert {e.char_id for e in rough[0]} == {main, alt, 1}
+    assert {name, other} <= {q[0] for q in cast.search_plan(rough, False)}
+    final = _entries(cast, pool)
+    assert final.keys() == {main, 1}
+    assert final[main].title == name and final[main].up_count == 3
+    assert {v.bvid for v in final[main].top_videos} == {"A", "B", "C"}
+    # 同一批稿只挂在一个角色编号上，主角和同稿其他人的贡献都应一致。
+    cast.terms[1, main].update(cast.terms.pop((1, alt)))
+    cast.shorts[main] = cast.shorts.pop(alt)
+    del cast.people[alt]
+    assert _entries(replace(cast), pool) == final
+
+
+def test_alternate_only_season_keeps_valid_candidate(cast):
+    cast.people[7592] = dict(name_cn="工藤新一", gender="M", anime_id=1, bgm_char_id=3455)
+    cast.terms[1, 7592] = {"工藤新一": True}
+    assert _entries(cast, [_video("工藤新一")]).keys() == {7592}
+
+
 @pytest.mark.parametrize("video,ids", [
     (_video("一条瑛二"), {2}),
     (_video("一条瑛二和一条瑛"), {1, 2}),

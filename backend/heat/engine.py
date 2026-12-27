@@ -294,7 +294,8 @@ class HeatEngine:
         observed = {}
         if windows and roster.queries:
             # 锁定原有补搜名单，简称不参与抢占名额。
-            rough = roster.score(index, include_shorts=False, top_k_videos=0, **params)
+            rough = roster.score(index, include_shorts=False, top_k_videos=0,
+                                 merge_identities=False, **params)
             plan = roster.search_plan(rough, weekly, anime_scores=anime_scores, selected=selected)
             if plan:
                 stats["character_outcomes"] = await supplement(plan)
@@ -304,7 +305,7 @@ class HeatEngine:
         appearance_boards = ((), ())
         if publish and not weekly:
             appearance_boards = roster.score(index, include_shorts=False, drop_zero=True,
-                                             top_k_videos=0, **params)
+                                             top_k_videos=0, merge_identities=False, **params)
 
         # Skip only requests that already covered the full character window.
         searched = {(term, "click", 1) for t in targets if not t.is_sensitive
@@ -340,7 +341,7 @@ class HeatEngine:
                for kind, rows in (("male", males), ("female", females))},
         }
         stats["merged_videos"] = len(videos)
-        stats["scoring_revision"] = "20261227-c9"
+        stats["scoring_revision"] = "20261227-c10"
         if dump_cache is not None:
             path = dump_cache if dump_cache.suffix == ".json" else dump_cache / f"{season}-{period_type}.json"
             path.parent.mkdir(parents=True, exist_ok=True)

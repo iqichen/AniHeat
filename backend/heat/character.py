@@ -20,6 +20,13 @@ from .scoring import (SEASONAL_HALF_DAYS, SharedTopFive, compute_dynamic_baselin
 from .store import HeatStore
 
 
+# 只合并榜位。资料、出场记录和各自的搜索词仍使用原始 char_id。
+RANKING_IDENTITIES = {
+    7592: 7588,  # 工藤新一 → 江户川柯南
+    9646: 7604,  # 冲矢昴 → 赤井秀一
+}
+
+
 SELF_TITLED_COEFFICIENTS: dict[int, float] = {
     11613: 0.60,  # 尼古喵喵
     10682: 0.50,  # 哥布林杀手
@@ -410,8 +417,11 @@ class CharacterRoster:
     def score(self, pool: list[VideoRecord] | VideoIndex, *, eval_ts: int | None = None,
               half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
               top_k_videos: int = 3, drop_zero: bool = False, include_shorts: bool = True,
-              anime_scores: dict[int, float] | None = None) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
+              anime_scores: dict[int, float] | None = None,
+              merge_identities: bool = True) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
         targets, people, terms = self.targets, self.people, self.terms
+        identities = {alt: main for alt, main in RANKING_IDENTITIES.items()
+                      if merge_identities and main in people and alt in people}
         if eval_ts is None:
             eval_ts = timeutil.ts()
         index = pool.through(eval_ts) if isinstance(pool, VideoIndex) else VideoIndex(pool, eval_ts=eval_ts)
@@ -451,7 +461,8 @@ class CharacterRoster:
                 if targets[aid].ip_id in side_ips and aid not in explicit:
                     continue
                 if standalone or aid in context:
-                    matched[cid].add(aid)
+                    # 各身份独立通过作品、日期和上下文校验后，同一 BV 只投一次票。
+                    matched[identities.get(cid, cid)].add(aid)
             for cid, aids in matched.items():
                 hits_by_char[cid].add(i)
                 # 同一角色出演同 IP 多部正篇时，完整版本名优先于共用 IP 词。
@@ -459,19 +470,19 @@ class CharacterRoster:
                 if len(aids) > 1 and len({targets[aid].ip_id for aid in aids}) == 1:
                     versions = {aid for aid in aids if index.contains(i, self._version_titles[aid])}
                     aids = versions or aids
-                owners[cid].update(aids)
+                owners[cid].update(aid for aid in aids if (aid, cid) in terms)
 
         # 简称只补视频，不为某部作品投归属票。按池序合并，避免重复计分。
         if include_shorts:
             for cid in self.shorts:
                 if cid not in derived:
                     for _, i in self._short_hits(index, cid):
-                        hits_by_char[cid].add(i)
+                        hits_by_char[identities.get(cid, cid)].add(i)
 
         boards = {"M": [], "F": []}
         by_anime = defaultdict(list)
         for cid, r in people.items():
-            if r["gender"] not in boards:
+            if cid in identities or r["gender"] not in boards:
                 continue
             aid = r["anime_id"]
             if cid in derived:

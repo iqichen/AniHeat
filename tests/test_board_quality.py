@@ -67,6 +67,14 @@ def test_stage_probe_skips_covered_and_derived_and_deduplicates_across_boards():
         ("同名", "click", 1), ("第十", "click", 1)]
 
 
+def test_stage_probe_includes_only_missing_identity_queries():
+    queries = {7588: "江户川柯南", 7592: "工藤新一", 7604: "赤井秀一", 9646: "冲矢昴"}
+    boards = ([replace(role(1), char_id=7588), replace(role(2), char_id=7604)], [])
+    done = {("工藤新一", "click", 1), ("赤井秀一", "click", 1)}
+    assert stage_queries(boards, queries, done) == [
+        ("江户川柯南", "click", 1), ("冲矢昴", "click", 1)]
+
+
 def work(i=9, name="星之旅"):
     return AnimeTarget(i, None, str(i), name, name, "", "TV", None, "2026-01", False, (name,))
 

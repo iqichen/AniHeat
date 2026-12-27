@@ -2,7 +2,7 @@
 from collections.abc import Mapping, Sequence
 from math import fsum, isclose, isfinite
 
-from .character import SELF_TITLED_COEFFICIENTS, CharacterRoster
+from .character import RANKING_IDENTITIES, SELF_TITLED_COEFFICIENTS, CharacterRoster
 from .models import ScoredEntry
 
 # StagePage 对男女角色和番剧各展示 10 名，前三名另有展台。
@@ -19,8 +19,13 @@ def stage_queries(boards: Sequence[Sequence[ScoredEntry]], queries: Mapping[int,
         for entry in board[:STAGE_SIZE]:
             if not entry.char_id or not entry.video_count or entry.score <= 0:
                 continue
-            term = queries.get(entry.char_id)
-            if term:
+            # 上榜后仍补齐本季可检索的另一身份，避免主名挤掉原搜索入口。
+            ids = [entry.char_id] + [alt for alt, main in RANKING_IDENTITIES.items()
+                                     if main == entry.char_id]
+            for cid in ids:
+                term = queries.get(cid)
+                if not term:
+                    continue
                 query = term, "click", 1
                 if query not in searched:
                     plan.setdefault(query, None)
