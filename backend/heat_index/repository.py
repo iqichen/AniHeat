@@ -8,7 +8,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from anidb import CATALOG, HEAT
-from anidb.db_v2.metrics import load_latest_metrics
+from backend.db_v2.catalog import resolve_ids
+from backend.db_v2.metrics import load_latest_metrics
 from backend.db_v2.v2_schema import season_key
 from backend.heat.schema import read_only
 from backend.lib import db, timeutil
@@ -105,6 +106,12 @@ def _rows(con, sql, params=()):
     return [dict(row) for row in con.execute(sql, params)]
 
 
+def _version_filter(bgm_id, anime_id):
+    if (bgm_id is None) == (anime_id is None):
+        raise ValueError("请指定一个版本主键或 Bangumi 编号")
+    return ("r.anime_id=?", anime_id) if anime_id is not None else ("r.bgm_id=?", bgm_id)
+
+
 _STAGE_KINDS = {"anime": "anime", "char_m": "male", "char_f": "female"}
 _ENTITY_TYPES = {group: entity for entity, group in _STAGE_KINDS.items()}
 # Each branch can stop at its own LIMIT on ix_entry_rank before any joins.
@@ -177,8 +184,9 @@ class HeatIndexRepository:
         self._score_cache = {}
 
     def _score_version(self):
-        path = HEAT if self.db_path == CATALOG or Path(self.db_path).resolve() == CATALOG else self.db_path
-        return path, file_stamp(path), file_stamp(f"{path}-wal")
+        # A visibility change can also change the public score distribution.
+        paths = (CATALOG, HEAT) if self.db_path.resolve() == CATALOG else (self.db_path,)
+        return tuple((path, file_stamp(path), file_stamp(f"{path}-wal")) for path in paths)
 
     @contextmanager
     def _ranking_snapshot(self):
@@ -355,9 +363,11 @@ class HeatIndexRepository:
             del board[group]
         return dict(board, board_type=board_type, rows=rows)
 
-    def get_anime_history(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
+    def get_anime_history(self, bgm_id: int | None = None, period: str = "seasonal", *,
+                          anime_id: int | None = None) -> list[dict]:
+        where, key = _version_filter(bgm_id, anime_id)
         with self._ranking_snapshot() as (con, revision):
-            return _history(con, self._scores(con, period, revision), "anime", "r.bgm_id=?", (bgm_id,), period)
+            return _history(con, self._scores(con, period, revision), "anime", where, (key,), period)
 
     def get_ip_history(self, ip_id: str, period: str = "seasonal") -> list[dict]:
         """按季度、名次返回该 IP 下各番剧的榜单记录。"""
@@ -382,8 +392,10 @@ class HeatIndexRepository:
                     target["top_videos"].append(dict(video))
             return rows
 
-    def get_anime_characters_in_boards(self, bgm_id: int, period: str = "seasonal") -> list[dict]:
+    def get_anime_characters_in_boards(self, bgm_id: int | None = None, period: str = "seasonal", *,
+                                       anime_id: int | None = None) -> list[dict]:
         """最好名次对应的整行及历史最高分。未识别的行各自保留。"""
+        where, key = _version_filter(bgm_id, anime_id)
         with read_only(self.db_path) as con:
             return _rows(con, f"""
                 WITH records AS (
@@ -392,7 +404,7 @@ class HeatIndexRepository:
                         row_number() OVER (
                             entity ORDER BY rank, score DESC, season DESC, gender
                         ) AS position
-                    FROM {_ranks("char")} r WHERE bgm_id=?
+                    FROM {_ranks("char")} r WHERE {where}
                     WINDOW entity AS (
                         PARTITION BY char_id,
                           CASE WHEN char_id IS NULL THEN board_id END,
@@ -406,14 +418,21 @@ class HeatIndexRepository:
                        best_score, appearances
                 FROM records r LEFT JOIN character c USING(char_id)
                 WHERE position=1 ORDER BY best_rank, best_score DESC, char_raw
-            """, (period, bgm_id))
+            """, (period, key))
 
     def get_anime_detail(self, bgm_id: int) -> dict | None:
-        """单库详情，外部 ID 优先，未绑定 Bangumi 时允许按内部 ID 查找。"""
+        """链接优先指向 Bangumi。内部编号回退仅兼容真正未绑定的版本。"""
         with read_only(self.db_path) as con:
-            row = con.execute("SELECT * FROM anime WHERE bgm_id=?", (bgm_id,)).fetchone()
-            if not row:
-                row = con.execute("SELECT * FROM anime WHERE anime_id=?", (bgm_id,)).fetchone()
+            owners = resolve_ids(con, "anime", "bgm", bgm_id)
+            if len(owners) > 1:
+                return None
+            # Resolve against the full catalog first, then enforce AniHeat scope.
+            # A blocked external owner must not redirect to a different local ID.
+            if owners:
+                row = con.execute("SELECT * FROM anime WHERE anime_id=?", (owners[0],)).fetchone()
+            else:
+                row = con.execute("SELECT * FROM anime WHERE anime_id=? AND bgm_id IS NULL",
+                                  (bgm_id,)).fetchone()
             if not row:
                 return None
             detail = dict(row)

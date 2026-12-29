@@ -163,7 +163,7 @@ export function FocusCarousel({ rows, season, period, topScore, label, active, o
           const rowTitle = formatTitle(row)
           const isChar = "charRaw" in row && Boolean(row.charId)
           const animeSub = "animeRaw" in row ? row.animeRaw : ""
-          const href = !isChar && row.bgmId ? animeLink(row.bgmId) : undefined
+          const href = !isChar && row.bgmId ? animeLink(row.bgmId, season, period) : undefined
           const Target = isChar ? "button" : href && isCurrent ? "a" : "span"
           const handleOpen = (e: React.MouseEvent) => {
             if (Date.now() < suppressUntil.current) { e.preventDefault(); return }

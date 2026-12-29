@@ -1,13 +1,10 @@
-"""公共路径（项目根、data、cache、库文件）和 SQLite 连接。ANIHEAT_ANIME_DB：测试用库副本。
-"""
+"""AniDB 共享资料与 AniHeat 运行库。ANIHEAT_ANIME_DB 仅用于独立单库测试。"""
 from __future__ import annotations
 
 
-# ===== app_paths：公共路径。ANIHEAT_ANIME_DB：测试用库副本，设了以后网站、跑榜、热度写回、续作曲线都读写这一份。
+# ===== app_paths：公共路径。
 import os
-from pathlib import Path
 
-from backend.db_v2.scope import apply_scope
 from backend.db_v2.v2_schema import open_v2
 from backend.version import DB_SCHEMA_VERSION
 from anidb import CATALOG
@@ -46,19 +43,19 @@ def is_v2(con: sqlite3.Connection) -> bool:
 
 
 @contextlib.contextmanager
-def read_only(path: str = ANIME_DB, timeout: float = 5, rows: bool = False) -> Iterator[sqlite3.Connection]:
+def read_only(path: str | None = None, timeout: float = 5, rows: bool = False) -> Iterator[sqlite3.Connection]:
     """只读连接。rows=True 时结果行可按列名取（sqlite3.Row）。库文件不在时抛 FileNotFoundError。"""
+    if path is None:
+        path = ANIME_DB
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
-    with open_v2(path, readonly=True, timeout=timeout) as con:
-        if Path(path).resolve() == CATALOG:
-            apply_scope(con)
+    with open_v2(path, readonly=True, timeout=timeout, scope="public") as con:
         if not rows:
             con.row_factory = None
         yield con
 
 
-def query(sql: str, args: tuple = (), path: str = ANIME_DB, rows: bool = True) -> list:
+def query(sql: str, args: tuple = (), path: str | None = None, rows: bool = True) -> list:
     """只读查一次；库不在时返回空列表。"""
     try:
         with read_only(path, rows=rows) as con:

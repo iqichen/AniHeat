@@ -112,11 +112,12 @@ export type Detail = ForecastContext & {
   } | null
   ip: Named & { ipId: string; aliases: string[]; sourceType: string | null; pixivIllusts: Num; biliHeat: Num } | null
   characters: (Named & Cover & { charId: number; gender: string; role: string | null })[]
+  boardEntry: { period: Period; season: string; capturedAt: string; rank: number; score: Num; flags: string[] } | null
   heatHistory: RecordRow[]; ipHistory: RecordRow[]; characterRanks: RecordRow[]; peers: RecordRow[]
   topVideos: TopVideo[]; curve: Snapshot | null; series: Series | null
 }
 export type Search = {
-  anime: (Omit<Subject, "bgmScore"> & { nameEn: string | null; ipId: string | null })[]
+  anime: (Omit<Subject, "bgmScore"> & { nameEn: string | null; ipId: string | null; heatSeason?: string | null })[]
   ips: (Named & { ipId: string })[]
   characters: (Named & Cover & { charId: number; ipId: string | null; gender: string })[]
 }

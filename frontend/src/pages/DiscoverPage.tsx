@@ -68,7 +68,7 @@ function Archive() {
         <div className="champion-wall">
           {champions.slice(0, allSeasons ? undefined : 12).map(item => {
             const season = "#/?season=" + item.season
-            const href = item.bgmId != null && Number.isSafeInteger(item.bgmId) && item.bgmId > 0 ? animeLink(item.bgmId) : season
+            const href = item.bgmId != null && Number.isSafeInteger(item.bgmId) && item.bgmId > 0 ? animeLink(item.bgmId, item.season) : season
             const title = formatTitle(item)
             return <div key={item.season}>
               <a href={href} aria-label={title}><Cover url={item.coverUrl} /></a>
@@ -86,7 +86,7 @@ function Archive() {
       <h2><Trophy size={18} />历史热度殿堂 {!!hall.length && <small>TOP {hall.length}</small>}</h2>
       {!hall.length && <p>暂无历史热度记录</p>}
       {hall.slice(0, allTitles ? undefined : 20).map((item, index) =>
-        <a className="hall-row" key={item.animeId} href={item.bgmId ? animeLink(item.bgmId) : undefined}>
+        <a className="hall-row" key={item.animeId} href={item.bgmId ? animeLink(item.bgmId, item.season) : undefined}>
           <b>{String(index + 1).padStart(2, "0")}</b>
           <Cover url={item.coverUrl} />
           <div>

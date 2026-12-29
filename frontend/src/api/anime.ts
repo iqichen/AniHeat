@@ -1,13 +1,15 @@
 import { useQuery } from "@tanstack/react-query"
 import { query, request } from "./http"
-import type { Detail, Search } from "./types"
+import type { Detail, Period, Search } from "./types"
 
-export function useAnimeDetail(bgmId: number | null, series = true) {
+export function useAnimeDetail(bgmId: number | null, series = true, season = "", period: Period = "seasonal") {
   return useQuery({
-    queryKey: ["anime", "profile", bgmId, series],
+    queryKey: ["anime", "profile", bgmId, series, season, period],
     enabled: bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0,
     queryFn: ({ signal }) => request<Detail>(
-      query("/anime/" + bgmId, { include: series ? "series" : undefined }), { signal }),
+      query("/anime/" + bgmId, {
+        include: series ? "series" : undefined, season, period: period === "weekly" ? period : undefined
+      }), { signal }),
     refetchInterval: q => q.state.data?.forecastState === "computing" ? 10_000 : false,
     staleTime: q => q.state.data?.forecastState === "computing" ? 10_000 : 300_000
   })

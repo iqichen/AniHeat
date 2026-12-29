@@ -35,7 +35,7 @@ export function PodiumStage({ rows, season, period, label = "热度前三", prio
         const isActive = activeRank === row.rank
         const title = formatTitle(row)
         const isChar = "charRaw" in row && Boolean(row.charId)
-        const href = !isChar && row.bgmId ? animeLink(row.bgmId) : undefined
+        const href = !isChar && row.bgmId ? animeLink(row.bgmId, season, period) : undefined
         const Target = isChar ? "button" : href ? "a" : "div"
         return <Target key={stageRowKey(row)} href={href}
           className={`podium-col rank-${row.rank}`}

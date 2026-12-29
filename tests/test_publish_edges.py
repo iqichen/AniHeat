@@ -34,6 +34,22 @@ WEEK = BoardResult("2026-10", "weekly", "2026-12-18T04:00:00+08:00", 7, batch.HE
 SEASON = replace(WEEK, period_type="seasonal", half_days=90)
 
 
+def test_representative_change_retains_series_delta_and_character_identity(store):
+    with open_v2(store.db_path) as con:
+        con.execute("INSERT INTO anime(anime_id, ip_id) VALUES(4, 'ip:a')")
+    store.publish_board(WEEK, males=[MALE], females=[FEMALE])
+    switched = replace(ANIME, anime_id=4, title="电影", score=125)
+    run = store.publish_board(replace(WEEK, entries=[switched]), males=[MALE], females=[FEMALE])
+    with open_v2(store.db_path, readonly=True) as con:
+        rows = con.execute("""
+            SELECT entity_type,entity_id,rank_delta,score_change_pct,flags_json
+            FROM ranking_entry WHERE run_id=? ORDER BY entity_type
+        """, (run,)).fetchall()
+    assert [tuple(r[:4]) for r in rows] == [
+        ("anime", "4", 0, 25.0), ("char_f", "3", 0, 0.0), ("char_m", "2", 0, 0.0)]
+    assert all("NEW" not in r["flags_json"] for r in rows)
+
+
 @pytest.mark.parametrize("kind", ["anime", "char_m", "char_f"])
 def test_weekly_resume_requires_all_three_groups_in_current_run(store, kind):
     store.publish_board(WEEK, males=[MALE], females=[FEMALE])

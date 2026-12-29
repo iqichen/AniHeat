@@ -20,7 +20,7 @@ type BoardSectionProps = {
   rows: StageRow[]
   totalCount: number
   sourceNote?: string
-  indexedAt?: string
+  displayTime?: string
   primary?: boolean
   activeIdx: number
   onActiveChange: (index: number) => void
@@ -28,7 +28,7 @@ type BoardSectionProps = {
 }
 
 function BoardSection({
-  title, unit, kind, season, period, rows, totalCount, sourceNote, indexedAt, primary = false, activeIdx, onActiveChange, sectionRef
+  title, unit, kind, season, period, rows, totalCount, sourceNote, displayTime, primary = false, activeIdx, onActiveChange, sectionRef
 }: BoardSectionProps) {
   if (!rows.length) return null
   const top3 = rows.slice(0, 3)
@@ -46,11 +46,9 @@ function BoardSection({
           全部 {totalCount} {unit}<ChevronRight size={14} />
         </a>
       </div>
-      {sourceNote && indexedAt && <p className="podium-source">
+      {sourceNote && displayTime && <p className="podium-source">
         <span>{sourceNote}</span>
-        <time dateTime={indexedAt} title={indexedAt.slice(0, 10) + " 更新"}>
-          {period === "weekly" ? "每日 04:00 更新" : indexedAt.slice(0, 10) + " 更新"}
-        </time>
+        <time dateTime={displayTime}>{displayTime.slice(0, 10)} {period === "weekly" ? "截止" : "更新"}</time>
       </p>}
     </header>
 
@@ -135,7 +133,7 @@ export default function StagePage({ stage }: Props) {
 
   return <>
     {!data ? stage.error ? <LoadError error={stage.error} retry={stage.refetch} /> : <Skeleton variant="stage" /> :
-      !hasAny ? <p className="empty">{data.period === "weekly" ? "近 7 天暂无热榜数据" : "本季暂无热榜数据"}</p> :
+      !hasAny ? <p className="empty">{data.period === "weekly" ? "暂无周榜数据" : "本季暂无热榜数据"}</p> :
       <div key={data.boardId} className="stage-stack">
         <BoardSection
           title="番剧热度榜"
@@ -146,7 +144,7 @@ export default function StagePage({ stage }: Props) {
           rows={animeRows}
           totalCount={data.counts.anime}
           sourceNote={data.sourceNote}
-          indexedAt={data.indexedAt}
+          displayTime={data.period === "weekly" ? data.capturedAt : data.indexedAt}
           primary
           activeIdx={animeIdx}
           onActiveChange={idx => { setAnimeIdx(idx); setFocusedKind("anime") }}

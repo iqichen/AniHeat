@@ -6,7 +6,6 @@ import asyncio
 from contextlib import contextmanager
 from datetime import date, datetime
 import json
-import os
 from pathlib import Path
 import re
 import time
@@ -155,16 +154,8 @@ def _network(local_pool):
         yield
         return
     from proxy.local_pool import LocalProxyPool
-    previous = os.environ.get("ANIHEAT_BILI_DIRECT")
-    os.environ["ANIHEAT_BILI_DIRECT"] = "0"
-    try:
-        with LocalProxyPool():
-            yield
-    finally:
-        if previous is None:
-            del os.environ["ANIHEAT_BILI_DIRECT"]
-        else:
-            os.environ["ANIHEAT_BILI_DIRECT"] = previous
+    with LocalProxyPool():
+        yield
 
 
 async def run_batch(start=None, end=None, *, seasons=None, period="seasonal", concurrency=24,

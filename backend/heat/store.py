@@ -8,6 +8,7 @@ from dataclasses import astuple, replace
 from datetime import date
 from pathlib import Path
 
+from backend.db_v2.metrics import heat_snapshots, latest_heat
 from backend.db_v2.v2_schema import season_key
 from anidb import CATALOG, facts
 from backend.lib import db, timeutil
@@ -187,27 +188,22 @@ class HeatStore:
 
     def pending_ips(self, fresh_days: int, ids: set[str] | None = None) -> list[str]:
         with ranking_inputs(self.db_path) as con:
+            now = timeutil.now()
             rows = con.execute("""
                 SELECT ip_id, max(substr(h.heat_date,1,10)) AS last_start
                 FROM anime a JOIN ip USING(ip_id) JOIN heat_calendar h USING(anime_id)
                 WHERE a.is_sensitive=0 AND date(h.heat_date) IS NOT NULL AND substr(h.heat_date,1,10) <= ?
                 GROUP BY ip_id ORDER BY last_start DESC, ip_id
-            """, (timeutil.today_str(),)).fetchall()
-        pending = {r["ip_id"]: r["last_start"] for r in rows if ids is None or r["ip_id"] in ids}
-        if fresh_days > 0 and pending:
-            cutoff = timeutil.ts() - fresh_days * 86400
-            with ranking_inputs(self.db_path) as con:
-                for row in con.execute("""
-                    SELECT ip_id, max(CAST(strftime('%s', captured_at) AS INTEGER)) AS latest FROM ip_metric_snapshot
-                    WHERE source='bili_v2' AND bili_heat IS NOT NULL
-                      AND quality IN ('measured','confirmed_empty','rule_override')
-                    GROUP BY ip_id
-                """):
+            """, (now.date().isoformat(),)).fetchall()
+            pending = {r["ip_id"]: r["last_start"] for r in rows if ids is None or r["ip_id"] in ids}
+            if fresh_days > 0 and pending:
+                for stamp, row in heat_snapshots(con, known_at=now, cache=True):
                     ip = row["ip_id"]
-                    if ip in pending and row["latest"] is not None:
-                        stamp = row["latest"]
-                        if stamp >= cutoff and timeutil.from_ts(stamp).date().isoformat() >= pending[ip]:
-                            del pending[ip]
+                    if ip in pending and row["source"] == "bili_v2" and (
+                        (now - stamp).total_seconds() <= fresh_days * 86400
+                        and timeutil.to_bj(stamp).date().isoformat() >= pending[ip]
+                    ):
+                        del pending[ip]
         return list(pending)
 
     def _current_for_publish(self, con, result: BoardResult):
@@ -248,10 +244,18 @@ class HeatStore:
                 base_run = current["run_id"]
             previous = {}
             if base_run is not None:
-                previous = {(r["entity_type"], r["entity_id"]): r for r in con.execute("""
-                    SELECT entity_type,entity_id,rank,score FROM ranking_entry
-                    WHERE run_id=? AND entity_type IN ('anime','char_m','char_f')
-                """, (base_run,))}
+                # A series can change its representative without entering the
+                # chart for the first time. Character identities stay separate.
+                for row in con.execute("""
+                    SELECT entity_type,entity_id,ip_id,rank,score,flags_json FROM ranking_entry
+                    WHERE run_id=? AND entity_type IN ('anime','char_m','char_f') ORDER BY rank
+                """, (base_run,)):
+                    kind = row["entity_type"]
+                    if kind == "anime":
+                        if "SENSITIVE" not in json.loads(row["flags_json"] or "[]"):
+                            previous.setdefault((kind, row["ip_id"]), row)
+                    else:
+                        previous[kind, row["entity_id"]] = row
             if promote and current:
                 con.execute("UPDATE ranking_run SET is_current=0 WHERE run_id=?", (current["run_id"],))
             run = con.execute("""
@@ -263,7 +267,7 @@ class HeatStore:
                 if "SENSITIVE" in e.flags:
                     self._write_entry(con, run, "anime", e)
                     continue
-                old = previous.get(("anime", str(e.anime_id)))
+                old = previous.get(("anime", e.ip_id))
                 self._write_entry(con, run, "anime", self._with_delta(e, old))
             for kind, entries in (("char_m", males), ("char_f", females)):
                 for e in entries or ():
@@ -286,30 +290,32 @@ class HeatStore:
     def sync_appearances_from_heat(con, males, females, *, min_ups: int = 5, top_n: int = 30) -> int:
         """仅接收原补搜池的主名/显式别名榜，补录漏挂的 appearance。"""
         rows = [
-            (e.anime_id, e.char_id, 1, "bili_inferred")
-            for board in (males[:top_n], females[:top_n])
-            for e in board
+            e for board in (males[:top_n], females[:top_n]) for e in board
             if e.anime_id and e.char_id and e.up_count >= min_ups and e.score > 0
         ]
         if not rows:
             return 0
         before = con.total_changes
         if con.execute("PRAGMA table_info(fact_claim)").fetchone():
-            for aid, cid, _, _ in rows:
-                if not con.execute("SELECT 1 FROM appearance WHERE anime_id=? AND char_id=?", (aid, cid)).fetchone():
-                    evidence = con.execute("""
-                        SELECT v.bvid FROM ranking_top_video v JOIN ranking_run r USING(run_id)
-                        JOIN ranking_entry e USING(run_id,entity_type,entity_id)
-                        WHERE e.anime_id=? AND e.char_id=? AND r.is_current=1 AND v.bvid<>''
-                        ORDER BY r.as_of DESC, v.position LIMIT 1
-                    """, (aid, cid)).fetchone()
-                    if evidence:
-                        facts.submit(con, "appearance", f"{aid}/{cid}", "relation", "bili_inferred",
-                                     f"https://www.bilibili.com/video/{evidence[0]}")
+            from .appearance_review import audience_video_keys
+
+            # Use the evidence scored in this run's frozen pool. A later
+            # display board, weekly run or short alias may nominate another BV.
+            cited = audience_video_keys(con, {e.anime_id for e in rows})
+            for entry in rows:
+                aid, cid = entry.anime_id, entry.char_id
+                if not entry.top_videos or con.execute(
+                        "SELECT 1 FROM appearance WHERE anime_id=? AND char_id=?", (aid, cid)).fetchone():
+                    continue
+                bvid = entry.top_videos[0].bvid
+                if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid or "") or (aid, cid, bvid) in cited:
+                    continue
+                facts.submit(con, "appearance", f"{aid}/{cid}", "relation", "bili_inferred",
+                             f"https://www.bilibili.com/video/{bvid}")
             return con.total_changes - before
         con.executemany(
             "INSERT OR IGNORE INTO appearance(anime_id,char_id,has_cv,bgm_relation) VALUES(?,?,?,?)",
-            rows,
+            [(e.anime_id, e.char_id, 1, "bili_inferred") for e in rows],
         )
         return con.total_changes - before
 
@@ -378,18 +384,10 @@ class HeatStore:
 
     def get_latest_ip_heat(self, ip_id: str, max_age_hours: float | None = None) -> dict | None:
         with ranking_inputs(self.db_path) as con:
-            table = "heat.ip_heat" if self.db_path.resolve() == CATALOG else "ip_metric_snapshot"
-            row = con.execute(f"""
-                SELECT * FROM {table} WHERE ip_id=? AND bili_heat IS NOT NULL
-                AND quality IN ('measured','confirmed_empty','rule_override')
-                ORDER BY julianday(captured_at) DESC, rowid DESC LIMIT 1
-            """, (ip_id,)).fetchone()
-        if not row:
+            now = timeutil.now()
+            stamp, row = latest_heat(con, ip_id, known_at=now, cache=True)
+        if row is None or (max_age_hours is not None and (now - stamp).total_seconds() > max_age_hours * 3600):
             return None
-        if max_age_hours is not None:
-            stamp = timeutil.parse(row["captured_at"])
-            if not stamp or timeutil.ts() - stamp.timestamp() > max_age_hours * 3600:
-                return None
         return dict(row)
 
     @staticmethod

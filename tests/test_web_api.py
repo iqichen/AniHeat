@@ -187,7 +187,7 @@ def test_weekly_stage_and_boards(client, tmp_path, monkeypatch):
     stage = get(client, "/api/aura/stage?period=weekly")
     assert stage["period"] == "weekly" and stage["hasWeekly"] is True
     assert stage["boardId"] == 3 and stage["seasons"] == ["2026-10"]
-    assert stage["sourceNote"] == "基于近 7 天 B 站投稿视频统计"
+    assert stage["sourceNote"] == "近 7 天权重更高，含更早的 B 站投稿"
     assert get(client, "/api/aura/stage")["hasWeekly"] is True
     for kind in ("anime", "male", "female"):
         board = get(client, "/api/heat/board", params=dict(season=stage["season"], type=kind, period="weekly"))
@@ -294,6 +294,40 @@ def test_profile_series(client, monkeypatch):
     latest = next(r for r in board["rows"] if r["animeId"] == row["animeId"])
     assert data["topVideos"] == latest["topVideos"]
     assert get(client, path)["series"] is None
+
+
+def test_profile_follows_selected_board(client):
+    params = dict(season="2026-10", period="weekly")
+    board = get(client, "/api/heat/board", params=params)
+    row = next(r for r in board["rows"] if r["bgmId"] and r["topVideos"])
+    path = f"/api/anime/{row['bgmId']}"
+    data = get(client, path, params=params)
+    assert data["boardEntry"] == dict(**params, capturedAt=board["capturedAt"],
+                                     rank=row["rank"], score=row["score"], flags=row["flags"])
+    assert data["topVideos"] == row["topVideos"]
+    assert [r["animeId"] for r in data["peers"]] == [
+        r["animeId"] for r in board["rows"] if r["animeId"] != row["animeId"]
+    ][:10]
+    characters = [r for kind in ("female", "male")
+                  for r in get(client, "/api/heat/board", params=dict(**params, type=kind))["rows"]
+                  if r["animeId"] == row["animeId"]]
+    fields = ("charId", "season", "rank", "score", "topVideos")
+    assert [[r[k] for k in fields] for r in data["characterRanks"]] == [
+        [r[k] for k in fields] for r in sorted(characters, key=lambda r: r["rank"])
+    ]
+    seasonal = get(client, path, params=dict(season=params["season"]))
+    assert seasonal["heatHistory"] == data["heatHistory"]
+    assert seasonal["boardEntry"]["period"] == "seasonal"
+    missing = get(client, path, params=dict(season="2000-01", period="weekly"))
+    assert missing["boardEntry"] is None and missing["topVideos"] == missing["peers"] == missing["characterRanks"] == []
+    assert client.get(path + "?season=2026-03").status_code == 400
+    assert client.get(path + "?period=daily").status_code == 422
+
+
+def test_search_keeps_release_and_heat_seasons(client):
+    item = get(client, "/api/search?q=400602")["anime"][0]
+    assert item["bgmId"] == 400602
+    assert item["season"] == "2023-07" and item["heatSeason"] == "2023-10"
 
 
 def test_next30(client):

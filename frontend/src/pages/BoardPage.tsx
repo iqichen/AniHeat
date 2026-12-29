@@ -52,7 +52,7 @@ export default function BoardPage({ menu, kind, select, term }: Props) {
     {board.data ? <>
       <BoardNotes board={board.data} weekly={!!weekly} count={rows.length} kind={kind} />
       {rows.length ? <RankingList season={season} period={weekly ? "weekly" : "seasonal"} key={kind + season + weekly} rows={rows} /> :
-        <p className="empty" role="status">{keywords.length ? "未找到匹配结果" : weekly ? "近 7 天暂无该榜单数据" : "本季暂无该榜单数据"}</p>}
+        <p className="empty" role="status">{keywords.length ? "未找到匹配结果" : weekly ? "该周榜暂无数据" : "本季暂无该榜单数据"}</p>}
     </> : board.error ? <LoadError error={board.error} retry={board.refetch} /> : <Skeleton />}
   </section>
 }

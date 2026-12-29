@@ -38,10 +38,35 @@ SELF_TITLED_COEFFICIENTS: dict[int, float] = {
 _COLLISION_3PLUS = frozenset("""
 孙悟空 诸葛孔明 宫本武藏 秦始皇 波塞冬 哈迪斯 佐佐木 爱丽丝 艾尔莎 维克托 芙蕾雅 迪亚波罗
 白细胞 红细胞 血小板 癌细胞 阿童木 杀生丸 犬夜叉 朱丽叶 史蒂芬 塞巴斯蒂安 克拉拉 露易丝 潘多拉
-初音未来 初音ミク 小次郎
+初音未来 初音ミク 小次郎 基尔伯特
 布鲁克 艾基尔 卡蜜拉 法夫纳 霍金斯 阿斯塔 高木涉 阿尔法 德尔塔 尤贝尔 莱因哈特 菲利斯
 卡夫卡 纯爱战士 天气预报 美杜莎 巨噬细胞 t细胞 nk细胞 伏特加 king 理事长 西格玛 18号
 """.split())
+
+# 同名异作误配只排除具体角色和投稿的组合。保留其他角色、作品和联动。
+_UNRELATED_CHARACTER_VIDEOS = frozenset({
+    (7607, "BV1Ms411e7Hz"),  # 《人间失格》书评中的作者太宰治
+    (8736, "BV1Kp411d7Xq"),  # 兰斯洛特机甲开箱，只在片名中出现鲁路修
+    (8987, "BV1SJ411w7SY"),  # 票房对比仅提到电影片名《哪吒》
+    (7614, "BV1JyeJ6CEw5"),  # 文炼的泉镜花，非文豪野犬
+    (8307, "BV1M541187cu"),  # 宝可梦的嘉德丽雅，非紫罗兰永恒花园
+    (10713, "BV1vGx4zJEJY"),  # 片名《琉璃的宝石》，非石纪元的琉璃
+})
+
+# 同一投稿仍可单独点名短名角色。完整标签按原规则判断。
+_TITLE_HOMONYMS = {
+    (18578, "芙兰"): ("芙兰达", "芙兰姆"),
+    (11761, "赫萝"): ("赫萝老师",),
+    (8041, "圆谷光彦"): ("圆谷光彦的姐姐圆谷朝美",),
+    (9237, "初音"): ("初音未来", "初音ミク"),
+    (10767, "修罗"): ("异修罗",),
+    (8552, "t细胞"): ("调节t细胞", "调节性t细胞"),
+    (9426, "真人"): ("真人大小", "真人版咒术回战", "ai生成真人第三弹"),
+    (8158, "莉可"): ("莉可丽丝", "莉可麗絲"),
+    (8306, "未来"): ("创造属于自己的未来", "创造属于自己的世界未来"),
+    (11416, "山新"): ("山新老师配小黑", "百变音怪山大王山新"),
+    (2735, "小圆"): ("小圆外传", "超炮小圆痛失首席"),
+}
 
 
 class _AliasIndex:
@@ -200,15 +225,60 @@ def _candidates(index, terms, contexts):
             indices = tagged
             if len(key) > 1 and key[:2] in prefixes:
                 longer = {c for c in contexts[aid] if len(c) > len(key) and key in c}
+                longer.update(_TITLE_HOMONYMS.get((cid, key), ()))
                 longer.update(w for w, owners in cast[aid].items()
                               if len(w) > len(key) and key in w and cid not in owners)
                 supers = tuple(sorted(longer, key=lambda w: (-len(w), w)))
                 indices = tagged.union(i for i in prefixes.get(key[:2], ())
                                        if i not in tagged and _title_hit(index, i, key, supers))
             for i in indices:
+                if (cid, index.videos[i].bvid) in _UNRELATED_CHARACTER_VIDEOS:
+                    continue
                 hits = candidates[i]
                 hits[aid, cid] = hits.get((aid, cid), False) or bare
     return candidates
+
+
+# The videos still document interest in the characters. They do not identify
+# this edition: a fan animation from a later arc and a retrospective on a prior film.
+_OTHER_EDITION_VIDEOS = {
+    (1324, 10459, "BV1Rb4y1Y7Pw"),
+    (1865, 11136, "BV1pM4m1S7dg"),
+}
+
+
+def _supplement_context(index, i, aid, cid, targets, titles, evidence_only):
+    """补充候选不能借同系列另一版的明确片名取得归属。"""
+    if (aid, cid, index.videos[i].bvid) in _OTHER_EDITION_VIDEOS:
+        return False
+    if index.contains(i, titles[aid]):
+        return True
+    if cid not in evidence_only:
+        return False
+    return not any(target.ip_id == targets[aid].ip_id and other != aid
+                   and index.contains(i, titles[other]) for other, target in targets.items())
+
+
+def _edition_tiebreak(index, i, aids):
+    """Resolve only a tied pair with an edition phrase, never add a candidate."""
+    title = index.titles[i]
+
+    def rival(*phrases):
+        return any(phrase in text for text in (title, *index.tags[i]) for phrase in phrases)
+
+    if aids == {166, 167}:
+        if ("海贼王gold剧场版" in title or "onepiecefilmgold" in title) and not rival(
+                "heartofgold", "黄金之心", "黃金之心", "ハートオブゴールド"):
+            return {167}
+    elif aids == {113, 241}:
+        if re.search(r"柯南episodeone(?![a-z0-9])", title) and not rival(
+                "纯黑", "純黑", "純黒", "darkestnightmare"):
+            return {241}
+    elif aids == {2569, 2639}:
+        if "药屋少女的呢喃第3季" in title and not rival(
+                "亡妃", "剧场版", "劇場版", "电影", "電影", "映画", "movie"):
+            return {2569}
+    return aids
 
 
 def _rank(entries):
@@ -221,7 +291,8 @@ class CharacterHeatEngine:
     def __init__(self, db_path=None):
         self.store = HeatStore(db_path)
 
-    def load_season(self, season):
+    def load_season(self, season, *, known_at=None):
+        from .appearance_review import additional_cast
         season = season_key(season)
         targets = {t.anime_id: t for t in self.store.character_targets(season) if not t.is_sensitive}
         target_ids = json.dumps(list(targets))
@@ -247,12 +318,19 @@ class CharacterHeatEngine:
                 aid, cid = r["anime_id"], r["char_id"]
                 people.setdefault(cid, r)
                 terms[aid, cid] = {}
+            primary = set(people)
+            added = set()
+            for r in additional_cast(con, targets, terms, season, known_at):
+                aid, cid = r["anime_id"], r["char_id"]
+                people.setdefault(cid, r)
+                terms[aid, cid] = {}
+                added.add((aid, cid))
             aliases = _AliasIndex(con)
             ambiguous = _ambiguous(con, aliases)
             denied = {cid: aliases.denied["char", str(cid)] for cid in people}
             official = _official_contexts(con, people, aliases)
             shorts = {cid: _suffixes(people[cid]["name_cn"], ctx, denied[cid])
-                      for cid, ctx in official.items() if people[cid]["gender"] in ("M", "F")}
+                      for cid, ctx in official.items() if cid in primary and people[cid]["gender"] in ("M", "F")}
             queries = {}
             for aid, cid in terms:
                 t = targets[aid]
@@ -278,11 +356,14 @@ class CharacterHeatEngine:
                 SELECT anime_id FROM anime WHERE ip_order IS NULL
                   AND anime_id IN (SELECT value FROM json_each(?))
             """, (target_ids,))}
-        return CharacterRoster(targets, people, terms, side, queries, official, shorts)
+        return CharacterRoster(targets, people, terms, side, queries, official, shorts,
+                               evidence_only=set(people) - primary, additional_pairs=added)
 
     def score(self, season: str, pool: list[VideoRecord], *,
               anime_scores: dict[int, float] | None = None, **kwargs):
-        return self.load_season(season).score(pool, anime_scores=anime_scores, **kwargs)
+        stamp = kwargs.get("eval_ts")
+        cutoff = timeutil.from_ts(stamp) if stamp is not None else None
+        return self.load_season(season, known_at=cutoff).score(pool, anime_scores=anime_scores, **kwargs)
 
     score_season = score
 
@@ -298,6 +379,20 @@ class CharacterRoster:
     shorts: dict[int, set[str]]
     work_starts: dict[int, int] = field(default_factory=dict)
     char_starts: dict[int, int] = field(default_factory=dict)
+    evidence_only: set[int] = field(default_factory=set)
+    additional_pairs: set[tuple[int, int]] = field(default_factory=set)
+
+    def feedback_roster(self):
+        """Exclude every supplemental pair from heat-to-catalog attribution."""
+        if not self.additional_pairs:
+            return self
+        return replace(self,
+                       people={k: v for k, v in self.people.items() if k not in self.evidence_only},
+                       terms={k: v for k, v in self.terms.items() if k not in self.additional_pairs},
+                       queries={k: v for k, v in self.queries.items() if k not in self.evidence_only},
+                       official={k: v for k, v in self.official.items() if k not in self.evidence_only},
+                       shorts={k: v for k, v in self.shorts.items() if k not in self.evidence_only},
+                       evidence_only=set(), additional_pairs=set())
 
     def set_windows(self, windows, fallback, end):
         """每季新建一次名单。共用检索词从最早出演开始，命中后按作品分别过滤。"""
@@ -353,7 +448,8 @@ class CharacterRoster:
             return {}
         return {cid: anime_scores[aid] * coeff
                 for cid, coeff in SELF_TITLED_COEFFICIENTS.items()
-                if cid in self.people and (aid := self.people[cid]["anime_id"]) in anime_scores}
+                if cid in self.people and cid not in self.evidence_only
+                and (aid := self.people[cid]["anime_id"]) in anime_scores}
 
     def search_plan(self, boards, weekly, *, anime_scores: dict[int, float] | None = None,
                     selected: list[int] | None = None):
@@ -389,6 +485,8 @@ class CharacterRoster:
     def _short_hits(self, index, cid):
         for word in self.shorts.get(cid, ()):
             for i in index.tagged.get(word, ()):
+                if (cid, index.videos[i].bvid) in _UNRELATED_CHARACTER_VIDEOS:
+                    continue
                 if index.videos[i].pubdate < self.char_starts.get(cid, 0):
                     continue
                 if not index.contains(i, self.official[cid]):
@@ -418,7 +516,7 @@ class CharacterRoster:
               half_days: float = SEASONAL_HALF_DAYS, baseline: dict | None = None,
               top_k_videos: int = 3, drop_zero: bool = False, include_shorts: bool = True,
               anime_scores: dict[int, float] | None = None,
-              merge_identities: bool = True) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
+              merge_identities: bool = True, feedback: bool = False) -> tuple[list[ScoredEntry], list[ScoredEntry]]:
         targets, people, terms = self.targets, self.people, self.terms
         identities = {alt: main for alt, main in RANKING_IDENTITIES.items()
                       if merge_identities and main in people and alt in people}
@@ -435,6 +533,7 @@ class CharacterRoster:
         main = {aid: words for aid, words in contexts.items() if aid not in specific}
         hits_by_char = defaultdict(set)
         owners = defaultdict(Counter)
+        feedback_votes = {}
         candidates = _candidates(index, terms, contexts)
         for i in sorted(candidates):
             explicit = {aid for aid, keys in specific.items() if index.contains(i, keys)}
@@ -460,6 +559,13 @@ class CharacterRoster:
                     continue
                 if targets[aid].ip_id in side_ips and aid not in explicit:
                     continue
+                if (aid, cid) in self.additional_pairs:
+                    # A bare name cannot transfer interest to a crossover or recut.
+                    if aid not in context:
+                        continue
+                    if not _supplement_context(index, i, aid, cid, targets,
+                                               self._version_titles, self.evidence_only):
+                        continue
                 if standalone or aid in context:
                     # 各身份独立通过作品、日期和上下文校验后，同一 BV 只投一次票。
                     matched[identities.get(cid, cid)].add(aid)
@@ -469,8 +575,10 @@ class CharacterRoster:
                 # 只有泛指或同时提到两版时仍保留并列，最终平票沿用默认归属。
                 if len(aids) > 1 and len({targets[aid].ip_id for aid in aids}) == 1:
                     versions = {aid for aid in aids if index.contains(i, self._version_titles[aid])}
-                    aids = versions or aids
+                    aids = versions or _edition_tiebreak(index, i, aids)
                 owners[cid].update(aid for aid in aids if (aid, cid) in terms)
+                if feedback and len(aids) == 1:
+                    feedback_votes[cid, pool[i].bvid] = next(iter(aids))
 
         # 简称只补视频，不为某部作品投归属票。按池序合并，避免重复计分。
         if include_shorts:
@@ -507,6 +615,9 @@ class CharacterRoster:
             for cid, raw in cast:
                 r = people[cid]
                 score, top = budget.finalize(raw, top_k_videos)
+                if feedback:
+                    # A tie or another edition’s video cannot justify adding this pair.
+                    top = tuple(v for v in top if feedback_votes.get((cid, v.bvid)) == aid)
                 boards[r["gender"]].append(ScoredEntry(
                     aid, r["bgm_char_id"], targets[aid].ip_id, r["name_cn"], score, 0, 0.,
                     raw.video_count, raw.up_count, top_videos=top, char_id=cid))

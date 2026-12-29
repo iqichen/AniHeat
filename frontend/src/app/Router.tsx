@@ -62,7 +62,8 @@ export default function Router() {
           stage.error ? <LoadError error={stage.error} retry={stage.refetch} /> : <Skeleton /> :
         path === "/discover" ? <DiscoverPage /> :
         path === "/sequel" ? <Sequel params={params} /> :
-        id ? <Anime key={id} id={id} back={() => back()} /> :
+        id ? <Anime key={id} id={id} back={() => back()} season={requested}
+          period={period === "weekly" ? "weekly" : "seasonal"} /> :
         <a className="empty" href="#/">返回热榜</a>}
     </Suspense>
   </MobileShell>

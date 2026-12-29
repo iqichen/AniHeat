@@ -1,7 +1,7 @@
 import { formatSeason, formatTitle } from "../lib/format"
 import { useEffect } from "react"
 import { Activity, BookOpen, Building2, Flame, Star, type LucideIcon } from "lucide-react"
-import type { Detail } from "../api/types"
+import type { Detail, Period } from "../api/types"
 import { recent } from "../lib/history"
 import { useAnimeDetail } from "../api/anime"
 import { ApiError } from "../api/http"
@@ -48,9 +48,11 @@ function PredictionSignals({ data }: { data: Detail }) {
   </div>
 }
 
-export default function AnimePage({ id, back }: { id: string; back: () => void }) {
+export default function AnimePage({ id, back, season, period }: {
+  id: string; back: () => void; season: string; period: Period
+}) {
   const bgmId = Number(id)
-  const profile = useAnimeDetail(bgmId)
+  const profile = useAnimeDetail(bgmId, true, season, period)
   const data = profile.data
   useAura(data?.anime.coverUrl ?? null)
   useEffect(() => {
@@ -67,7 +69,9 @@ export default function AnimePage({ id, back }: { id: string; back: () => void }
   </div>
   if (!data) return profile.error ? <LoadError error={profile.error} retry={profile.refetch} /> : <Skeleton variant="profile" />
   const { anime, curve, series, topVideos } = data
-  const evidenceSeason = data.heatHistory?.at(-1)?.season
+  const board = data.boardEntry
+  const evidenceLabel = board?.period === "weekly" ? "周榜 · 截至 " + board.capturedAt.slice(0, 10)
+    : board && formatSeason(board.season) + "季榜"
   const version = typeof curve?.modelVersion === "string" ? curve.modelVersion.match(/^v?(\d+\.\d+(?:\.\d+)?)/i)?.[1] : null
   const forecast = data.forecastState
   return <article className="profile">
@@ -86,10 +90,10 @@ export default function AnimePage({ id, back }: { id: string; back: () => void }
       </CurvePanel>
     </section> : null}
     {Array.isArray(topVideos) && topVideos.length > 0 && <section>
-      <h2>B 站热度明细{typeof evidenceSeason === "string" && evidenceSeason && " · " + formatSeason(evidenceSeason) + "季榜"}</h2>
+      <h2>B 站热度明细{evidenceLabel && " · " + evidenceLabel}</h2>
       <VideoEvidence videos={topVideos} />
     </section>}
-    <Characters rows={data.characterRanks} />
+    <Characters rows={data.characterRanks} period={period} />
     <Peers data={data} />
     <div className="profile-more">
       <Platforms data={data} />

@@ -2,22 +2,22 @@ import type { ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
 import { MeterFill } from "../../ui/MeterFill"
 import { Cover } from "../../ui/Cover"
-import type { Detail, RecordRow } from "../../api/types"
+import type { Detail, Period, RecordRow } from "../../api/types"
 import { formatHeat, formatHeatScore, formatNumber, formatSeason, formatTitle } from "../../lib/format"
 import { animeLink } from "../../lib/router"
 import { useCharacter } from "../character/CharacterProvider"
 import { query } from "../../api/http"
 import { isBlocked } from "../ranking/evidence"
 
-export function Characters({ rows }: { rows: RecordRow[] }) {
+export function Characters({ rows, period }: { rows: RecordRow[]; period: Period }) {
   const openCharacter = useCharacter()
   if (!rows.length) return null
   return <section>
-    <h2>上榜角色</h2>
+    <h2>{period === "weekly" ? "周榜角色" : "季榜角色"}</h2>
     <div className="portrait-strip">
       {rows.map((row, i) => <button key={row.charId ?? "unknown-" + i}
         disabled={!row.charId} aria-haspopup={row.charId ? "dialog" : undefined}
-        onClick={() => openCharacter(row, row.bestSeason ?? row.season ?? undefined)}>
+        onClick={() => openCharacter(row, row.bestSeason ?? row.season ?? undefined, period)}>
         <Cover url={row.coverUrl} />
         <strong>{formatTitle(row)}</strong>
         <small>{row.gender === "F" ? "女榜" : row.gender === "M" ? "男榜" : "角色榜"} #{row.bestRank ?? row.rank}</small>
@@ -28,20 +28,19 @@ export function Characters({ rows }: { rows: RecordRow[] }) {
 }
 
 export function Peers({ data }: { data: Detail }) {
-  const { anime, peers, heatHistory } = data
+  const { anime, peers, boardEntry } = data
   if (!peers.length) return null
-  // The API takes peers from the most recent board, even for multi-season titles.
-  const latest = heatHistory.at(-1)
-  const current = { ...latest, ...anime }
+  const current = { ...anime, ...boardEntry }
   const rows = [...peers.filter(r => r.animeId !== anime.animeId).slice(0, 9), current]
     .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
   const max = Math.max(0, ...rows.map(r => r.score ?? 0))
   return <section>
-    <h2>同季对比 {latest?.season && <small>{formatSeason(latest.season)}</small>}</h2>
+    <h2>{boardEntry?.period === "weekly" ? "周榜对比" : "同季对比"} {boardEntry &&
+      <small>{boardEntry.period === "weekly" ? "截至 " + boardEntry.capturedAt.slice(0, 10) : formatSeason(boardEntry.season)}</small>}</h2>
     <div className="peer-list">{rows.map((row, i) => {
       const active = row === current
       return <a key={row.animeId ?? "unknown-" + i} className="peer-row"
-        href={!active && row.bgmId ? animeLink(row.bgmId) : undefined}
+        href={!active && row.bgmId ? animeLink(row.bgmId, boardEntry?.season, boardEntry?.period) : undefined}
         aria-current={active ? "page" : undefined}>
         <span>{row.rank != null ? "#" + row.rank : "—"}</span>
         <Cover url={row.coverUrl} />
@@ -125,7 +124,7 @@ function History({ label, rows, board }: { label: string; rows: RecordRow[]; boa
   return <Fold title={label} summary={`共 ${count} ${board ? "季" : "部"}`}>
     {rows.map((row, i) => {
       const href = board && row.season ? query("#/board", { season: row.season, type: "anime", q: row.titleRaw }) :
-        row.bgmId ? animeLink(row.bgmId) : undefined
+        row.bgmId ? animeLink(row.bgmId, row.season) : undefined
       return <a className="history-row" key={i} href={href}>
         {row.rank != null && <b>#{row.rank}</b>}
         <div><strong>{formatTitle(row)}</strong>

@@ -26,6 +26,49 @@ def _season(targets, pools):
     return score_season_pool(targets, pools, eval_ts=NOW, half_days=7)
 
 
+def test_series_combines_unique_clips_before_uploader_and_cross_ip_budgets():
+    first = _target(1)
+    sequel = replace(_target(2), ip_id=first.ip_id)
+    other = _target(3)
+    same_up = replace(A, bvid="C", play=900)
+    pools = {1: [A, B], 2: [B, same_up], 3: [B]}
+    evidence = {}
+    rows, baseline = score_season_pool([first, other, sequel], pools, eval_ts=NOW, half_days=7,
+                                       evidence_by_ip=evidence)
+    assert {v.bvid for v in evidence[first.ip_id]} == {"A", "B", "C"}
+    assert evidence[other.ip_id] == [B]
+    reference = _season([sequel, other], {2: [A, B, same_up], 3: [B]})
+    assert (rows, baseline) == reference == _season([sequel, other, first], pools)
+    winner = rows[0]
+    assert (winner.anime_id, winner.video_count, winner.up_count) == (2, 3, 2)
+    assert {v.bvid for v in winner.top_videos} == {"A", "B", "C"}
+    assert fsum(v.contrib_pct for v in winner.top_videos) == pytest.approx(1)
+
+
+def test_duplicate_editions_keep_one_whole_snapshot_and_a_stable_representative():
+    first = _target(1)
+    second = replace(_target(2), ip_id=first.ip_id)
+    assert _season([second, first], {1: [A], 2: [A]}) == _season([first], {1: [A]})
+    high = replace(A, play=900, title="较完整的投稿")
+    pools = {1: [A, B], 2: [high]}
+    rows, base = _season([first, second], pools)
+    assert (rows, base) == _season([second, first], pools)
+    assert rows[0].video_count == 2
+    assert rows[0].top_videos[0].title == high.title
+    assert base == compute_dynamic_baseline([high, B])
+
+
+def test_unanchored_film_cannot_lend_unrelated_heat_to_tv_sibling():
+    tv = _target(1)
+    film = replace(_target(2), ip_id=tv.ip_id, ip_name="航海", title="航海 剧场版 星之船",
+                   is_franchise_movie=True)
+    broad = replace(B, title="航海", play=10**9)
+    assert _season([tv, film], {1: [A], 2: [broad]}) == _season([tv], {1: [A]})
+    exact = replace(B, title="星之船")
+    rows, base = _season([tv, film], {1: [A], 2: [A, exact]})
+    assert (rows, base) == _season([replace(film, is_franchise_movie=False)], {2: [A, exact]})
+
+
 def test_duplicate_not_extra_l2_mass_or_extra_vote_for_baseline():
     assert score_videos([A, A], {"p0": 0}, half_days=7, eval_ts=NOW)[:3] == (10_000, 1, 1)
     base = compute_dynamic_baseline([A, A, B, A])

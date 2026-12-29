@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+from http.client import HTTPSConnection
 import json
 import os
 import re
@@ -173,15 +174,18 @@ def _healthy(color: str, nodes: list[dict], timeout: float = 40) -> bool:
 def probe_nodes(nodes: list[dict]) -> list[dict]:
     """每个节点一个很轻的 B站请求（/x/web-interface/zone），记出口 IP；不通的 enabled=false。"""
     def one(n: dict) -> None:
-        proxy = f"http://127.0.0.1:{n['port']}"
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-        req = urllib.request.Request("https://api.bilibili.com/x/web-interface/zone", headers={"User-Agent": "Mozilla/5.0"})
+        # Explicit CONNECT also keeps the probe proxied when NO_PROXY is set.
+        conn = HTTPSConnection("127.0.0.1", n["port"], timeout=12)
+        conn.set_tunnel("api.bilibili.com", 443)
         try:
-            with opener.open(req, timeout=12) as resp:
+            conn.request("GET", "/x/web-interface/zone", headers={"User-Agent": "Mozilla/5.0"})
+            with conn.getresponse() as resp:
                 n["exit"] = json.loads(resp.read().decode("utf-8"))["data"]["addr"]
                 n["enabled"] = True
         except Exception:   # noqa: BLE001
             n["exit"], n["enabled"] = "", False
+        finally:
+            conn.close()
 
     with concurrent.futures.ThreadPoolExecutor(8) as ex:
         list(ex.map(one, nodes))

@@ -144,7 +144,8 @@ def trend(ipId: str = "", charId: int | None = Query(None, gt=0, lt=2**63),
             row = con.execute("""
                 SELECT c.char_id, a.anime_id, a.bgm_id, a.name_cn, a.name_jp, c.gender
                 FROM appearance p JOIN anime a USING(anime_id) JOIN character c USING(char_id)
-                WHERE p.char_id=? ORDER BY a.bgm_id IS NULL, a.start_date DESC, a.anime_id LIMIT 1
+                WHERE p.char_id=? AND c.status='active'
+                ORDER BY a.bgm_id IS NULL, a.start_date DESC, a.anime_id LIMIT 1
             """, (charId,)).fetchone()
             work = record(row) if row else None
     if charId:

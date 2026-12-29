@@ -1,4 +1,6 @@
 import { useCallback, useLayoutEffect, useState, useSyncExternalStore, type SetStateAction } from "react"
+import { query } from "../api/http"
+import type { Period } from "../api/types"
 
 type Entry = { id: string; from?: string }
 type View = { y: number; values: Map<string, unknown> }
@@ -166,4 +168,5 @@ export function useRoute() {
   return { path: path || "/", params: new URLSearchParams(query), restored: route.restored }
 }
 
-export const animeLink = (id: number) => "#/anime/" + id
+export const animeLink = (id: number, season?: string | null, period: Period = "seasonal") =>
+  query("#/anime/" + id, { season: season ?? undefined, period: period === "weekly" ? period : undefined })

@@ -5,16 +5,17 @@ import os
 import sys
 import tempfile
 import time
+from unittest.mock import patch
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from backend.lib import node_pool as npl  # noqa: E402
 from backend.lib import bili  # noqa: E402
 
 
-def _pool(n=3, direct=True):
+def _pool(n=3):
     nodes = [npl.Node(f"n{i}", f"http://127.0.0.1:{9000 + i}") for i in range(n)]
-    if direct:
-        nodes.append(npl.Node(npl.DIRECT, ""))
     return npl.NodePool(nodes)
 
 
@@ -57,7 +58,7 @@ def test_shared_exit_shares_bucket_and_offline_dropped():
         assert n3.offline and not n3.free(time.monotonic())
         n0.inflight = npl.NODE_MAX_INFLIGHT
         assert not n1.free(time.monotonic())   # 同出口：在途数共用
-        assert "4 个节点 → 3 个出口 IP" in pool.exit_summary() or "→ 3 个出口 IP" in pool.exit_summary()
+        assert "3 个节点 → 2 个出口 IP" in pool.exit_summary()
         ips["n3"] = "3.3.3.3"
         await pool.refresh_exits(echo)
         assert not n3.offline
@@ -80,7 +81,7 @@ def test_ramp_spreads_dispatch():
 
 def test_priority_jumps_queue():
     async def main():
-        pool = _pool(2, direct=False)
+        pool = _pool(2)
         order = []
 
         async def job(prio, tag):
@@ -124,7 +125,7 @@ def test_timeout_cools_node_and_retries_elsewhere():
 
 def test_bounded_retries_then_error():
     async def main():
-        npl._pool = _pool(5, direct=False)
+        npl._pool = _pool(5)
         bili._probe_started = True
 
         class Blocked(Exception):
@@ -143,21 +144,68 @@ def test_bounded_retries_then_error():
     _run(main())
 
 
-def test_all_down_falls_back_to_direct_and_alerts():
+def test_all_down_waits_for_proxy_and_alerts():
     async def main():
         pool = _pool(3)
         alerts = []
         pool._alert_down = lambda now: alerts.append(now)
         far = time.monotonic() + 600
         for n in pool.nodes:
-            n.fails, n.cool_until = 3, far      # 直连也在冷却
-        node = await asyncio.wait_for(pool.acquire(1), 1)
-        assert node.name == npl.DIRECT and alerts
+            n.fails, n.cool_until = 3, far
+        assert pool._pick(time.monotonic()) is None and alerts
     _run(main())
 
 
+def test_no_proxy_never_connects_directly():
+    with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, ANIHEAT_BILI_DIRECT="1"):
+        assert not npl.load_nodes(os.path.join(directory, "missing.json"))
+    for nodes in ([], [npl.Node("无代理", "")]):
+        with pytest.raises(RuntimeError, match="无可用 B 站代理"):
+            _run(npl.NodePool(nodes).acquire())
+
+
+def test_queued_call_fails_if_all_exits_disappear():
+    async def main():
+        pool = _pool(1)
+        pool.nodes[0].inflight = npl.NODE_MAX_INFLIGHT
+        waiter = asyncio.create_task(pool.acquire())
+        await asyncio.sleep(0)
+        assert not waiter.done()
+
+        async def offline(node):
+            return None
+
+        await pool.refresh_exits(offline)
+        with pytest.raises(RuntimeError, match="无可用 B 站代理"):
+            await asyncio.wait_for(waiter, 1)
+    _run(main())
+
+
+def test_bili_clients_refuse_unrouted_calls():
+    from backend.heat.client import BiliSearchClient
+    from anidb.ingest.characters import tag_info
+    with pytest.raises(RuntimeError, match="缺少代理"):
+        _run(bili.RoutedAioHTTPClient.request(None))
+    with pytest.raises(RuntimeError, match="缺少代理"):
+        _run(BiliSearchClient().get_json("https://invalid.test", {}))
+    with pytest.raises(ValueError, match="代理"):
+        tag_info("测试", proxy="")
+
+
+def test_tag_lookup_uses_only_the_selected_node():
+    from anidb.ingest.characters import tag_info
+    proxy = "http://127.0.0.1:9876"
+    with patch("anidb.ingest.characters.requests.Session") as factory:
+        session = factory.return_value.__enter__.return_value
+        session.get.return_value.json.return_value = {"data": {"tag_id": 11}}
+        assert tag_info("测试", proxy=proxy) == {"tag_id": 11}
+        assert session.trust_env is False
+        assert session.get.call_args.kwargs["proxies"] == {"http": proxy, "https": proxy}
+        assert not session.get.call_args.kwargs["allow_redirects"]
+
+
 def test_backoff_and_half_open_revival():
-    pool = _pool(1, direct=False)
+    pool = _pool(1)
     n = pool.nodes[0]
     for expect in (30, 60, 120):
         n.inflight += 1
@@ -192,7 +240,7 @@ def test_hot_reload_keeps_state_and_drops_removed():
         os.utime(path, (time.time() + 5, time.time() + 5))
         assert pool.maybe_reload(force=True)
         names = [n.name for n in pool.nodes]
-        assert names == ["a", "c", npl.DIRECT] and pool.nodes[0] is a and a.ok == 7
+        assert names == ["a", "c"] and pool.nodes[0] is a and a.ok == 7
         assert a.proxy.endswith(":8501")   # 蓝绿切换：同名节点换到新端口、状态保留
         json.dump({"nodes": []}, open(path, "w"))
         os.utime(path, (time.time() + 9, time.time() + 9))
@@ -206,25 +254,26 @@ def test_same_exit_ip_shares_bucket():
         json.dump({"nodes": [{"name": "a", "port": 1, "exit": "x"}, {"name": "b", "port": 2, "exit": "x"},
                              {"name": "c", "port": 3, "enabled": False}]}, open(path, "w"))
         ns = npl.load_nodes(path)
-        assert [n.name for n in ns] == ["a", "b", npl.DIRECT] and ns[0].bucket is ns[1].bucket
+        assert [n.name for n in ns] == ["a", "b"] and ns[0].bucket is ns[1].bucket
 
 
 def test_local_proxy_refused_is_not_node_failure():
-    """连不上本机 mihomo（refused）：不冷却节点，代理暂停，走直连把这页拿到。"""
+    """本机代理暂停期间等待，恢复后仍通过代理重试。"""
     async def main():
         npl._pool = _pool(3)
         bili._probe_started = True
 
         async def behaviour(proxy):
-            if proxy:
+            if len(f.calls) == 1:
                 raise ConnectionRefusedError(111, "Connect call failed ('127.0.0.1', 9000)")
             return [{"x": 1}], "videos"
         f = _Fetcher(behaviour)
         res = await asyncio.wait_for(f._request_page("k", 1, "o"), 5)
-        assert res[1] == "videos" and f.calls[-1] == ""
+        assert res[1] == "videos" and len(f.calls) == 2 and all(f.calls)
         assert all(n.fails == 0 for n in npl._pool.nodes)
-        assert npl._pool.proxy_paused(time.monotonic())
-    _run(main())
+        assert not npl._pool.proxy_paused(time.monotonic())
+    with patch.object(npl, "OUTAGE_PAUSE", 0.05):
+        _run(main())
 
 
 def test_identity_per_node_persisted():
@@ -261,7 +310,7 @@ def test_identity_per_node_persisted():
 
 
 def _packet_setup(n, swap_delay=0.05):
-    npl._pool = _pool(n, direct=False)
+    npl._pool = _pool(n)
     bili._probe_started = True
     swapped = []
 

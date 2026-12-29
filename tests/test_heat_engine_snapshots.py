@@ -129,6 +129,95 @@ def test_series_mentions_keep_discounted_credit_but_do_not_establish_film(film, 
     assert 0 < pair.top_videos[1].contrib_pct < .5
 
 
+@pytest.mark.parametrize("film,ip,caption,tags,exact", [
+    ("剧场版 咒术回战 0", "咒术回战", "咒术回战男神人气排行", "", "乙骨忧太｜咒术回战0"),
+    ("剧场版 咒术回战 0", "咒术回战", "咒术回战01集", "", "剧场版 咒术回战0/1080P"),
+    ("剧场版 咒术回战 0", "咒术回战", "咒术回战0.5秒", "", "咒回零"),
+    ("电影 五等分的新娘", "五等分的花嫁", "五等分的新娘第二季", "", "五等分的新娘剧场版"),
+    ("电影 五等分的新娘", "五等分的花嫁", "打工魔王漫画版", "五等分的花嫁,剧场版", "五等分剧场版的主题OP"),
+    ("电影 五等分的新娘", "五等分的花嫁", "五等分的花嫁声优传", "", "电影《五等分新娘》的pv2"),
+    ("哆啦A梦：大雄的绘画奇遇记", "哆啦A梦", "1997 发条都市", "哆啦A梦剧场版", "绘画奇遇记"),
+    ("哆啦A梦：大雄的绘画奇遇记", "哆啦A梦", "历年剧场版剪辑", "哆啦A梦剧场版", "大雄的绘世界物语"),
+    ("哆啦A梦：大雄的绘画奇遇记", "哆啦A梦", "大雄的恐龙", "哆啦A梦剧场版", "大雄的繪畫奇遇記"),
+    ("哆啦A梦：大雄的绘画奇遇记", "哆啦A梦", "大雄的恐龙", "哆啦A梦剧场版", "哆啦A梦新剧场版何以成为近年最佳"),
+])
+def test_film_edition_keeps_generic_hits_at_reduced_weight(film, ip, caption, tags, exact):
+    t = target(film, ip)
+    assert "0" not in t.search_terms
+    other = _record(raw(caption, tag=tags))
+    dedicated = _record(raw(exact, tag=ip, bvid="BV2", mid=2))
+    assert compute_video_relevance(other, t) and compute_video_relevance(dedicated, t)
+    opts = dict(half_days=7, eval_ts=100)
+    (alone,), _ = score_season_pool([t], {1: [other]}, **opts)
+    assert alone.score == 0
+    (pair,), _ = score_season_pool([t], {1: [other, dedicated]}, **opts)
+    assert [v.bvid for v in pair.top_videos] == ["BV2", "BV1"]
+    assert 0 < pair.top_videos[1].contrib_pct < .5
+
+
+@pytest.mark.parametrize("marker,other,correct", [("第4幕", "第一幕", "第四幕"), ("第四部", "第5部", "第4部")])
+def test_numbered_films_reject_sibling_only_in_live_and_cached_pools(marker, other, correct):
+    film = target(f"星海 {marker}", "星海")
+    film = replace(film, sibling_movie_titles=(normalize("星海 " + other),))
+    for title, tag, expected in [
+        ("星海预告 " + other, "", False),
+        ("星海预告", other, False),
+        ("星海 " + other + " 与 " + correct, "", True),
+        ("星海预告", correct, True),
+        ("星海 第一部分", "", True),
+        ("星海 第一部队", "", True),
+        ("星海 第一章", "", True),
+    ]:
+        clip = _record(raw(title, tag=tag))
+        assert compute_video_relevance(clip, film) is expected
+        (entry,), _ = score_season_pool([film], {film.anime_id: [clip]}, half_days=7, eval_ts=100)
+        assert (entry.score > 0) is expected
+
+
+@pytest.mark.parametrize("title,ip,wrong,real", [
+    ("名侦探柯南VS怪盗基德", "名侦探柯南", "名侦探柯南剧场版 M26", "名侦探柯南VS怪盗基德 总集篇"),
+    ("蜡笔小新：梦境世界大突击", "蜡笔小新", "蜡笔小新电影版恐怖镜头", "梦之世界大突击"),
+])
+def test_series_movie_marker_alone_does_not_identify_the_edition(title, ip, wrong, real):
+    film = target(title, ip)
+    film = replace(film, search_terms=(*film.search_terms, real))
+    for caption, positive in [(wrong, False), (real, True)]:
+        clip = _record(raw(caption, tag=ip + "剧场版"))
+        (row,), _ = score_season_pool([film], {1: [clip]}, half_days=7, eval_ts=100)
+        assert (row.score > 0) is positive
+
+
+def test_kid_compilation_requires_conan_as_the_other_party():
+    film = target("名侦探柯南VS怪盗基德", "名侦探柯南")
+    for title, ok in [("安室透VS怪盗基德", False), ("鲁邦三世 VS 怪盗基德", False),
+                      ("M27先导集：柯南VS基德", True), ("名侦探柯南VS怪盗基德 总集篇", True)]:
+        clip = _record(raw(title, tag="名侦探柯南剧场版"))
+        assert compute_video_relevance(clip, film)
+        (row,), _ = score_season_pool([film], {1: [clip]}, half_days=7, eval_ts=100)
+        assert (row.score > 0) is ok
+
+
+def test_crown_handler_chapters_with_no_chinese_ordinal():
+    film = replace(target("Princess Principal Crown Handler 第2章", "Princess Principal"),
+                   sibling_movie_titles=("princessprincipalcrownhandler第1章",))
+    for label, expected in [("2章先行预览", True), ("Chapter 1", False), ("全3章", False)]:
+        clip = _record(raw("Princess Principal Crown Handler " + label))
+        (entry,), _ = score_season_pool([film], {1: [clip]}, half_days=7, eval_ts=100)
+        assert (entry.score > 0) is expected
+
+
+def test_movie_sibling_edition_in_localized_captions():
+    film = replace(target("银河英雄传说 Die Neue These 激突 第2章", "银河英雄传说"),
+                   sibling_movie_subtitles=("dieneuethese策谋",))
+    for label in ("Die Neue These 第4季 策謀", "第4期 策谋"):
+        assert not compute_video_relevance(_record(raw("银河英雄传说 " + label + " 第2章")), film)
+    assert compute_video_relevance(_record(raw("银河英雄传说 Die Neue These 激突 第二章")), film)
+    geass = replace(target("Code Geass 反叛的鲁路修 II 叛道", "Code Geass 反叛的鲁路修"),
+                    sibling_movie_subtitles=("i兴道", "iii皇道"))
+    assert not compute_video_relevance(_record(raw("Code Geass 反叛的鲁路修 兴道 开头片段")), geass)
+    assert compute_video_relevance(_record(raw("Code Geass 反叛的鲁路修 兴道与叛道")), geass)
+
+
 def test_numbered_chapters_need_the_right_number_when_subtitle_is_shared():
     t = replace(target("星海 序曲 第2章", "星海"), sibling_movie_titles=("星海序曲第1章",))
     other = _record(raw("星海 序曲 第一章"))
@@ -213,7 +302,9 @@ def test_cache_keeps_anime_snapshot_separate_from_supplement_and_role_window(tmp
     roster.score.return_value = ([], [])
     roster.search_plan.return_value = [("角色名", "click", 1)]
     roster.short_plan.return_value = []
-    monkeypatch.setattr("backend.heat.engine.CharacterHeatEngine", lambda _: Mock(load_season=lambda _: roster))
+    characters = Mock()
+    characters.load_season.return_value = roster
+    monkeypatch.setattr("backend.heat.engine.CharacterHeatEngine", lambda _: characters)
 
     async def query(term, **kwargs):
         items = ([raw("本作", 100, pubdate=now), raw("本作先导", 50, bvid="BV2", pubdate=begin-1)]
@@ -223,10 +314,14 @@ def test_cache_keeps_anime_snapshot_separate_from_supplement_and_role_window(tmp
     client.search_videos.side_effect = query
     result = asyncio.run(HeatEngine(store=store, client=client).run_season("2026-07", publish=False,
                                                                         dump_cache=tmp_path))
+    characters.load_season.assert_called_once_with("2026-07", known_at=timeutil.from_ts(now))
     store.publish_board.assert_not_called()
     cache = json.loads((tmp_path / "2026-07-seasonal.json").read_text(encoding="utf8"))
     pool, matched = _pools(cache)
     assert cache["window_basis"] == "premiere"
+    assert cache["period_type"] == "seasonal" and cache["exported_at"]
+    assert cache["scoring_revision"] == result.stats["scoring_revision"]
+    assert cache["algorithm_version"] == result.algorithm_version
     assert cache["character_begin"] == _begin(date(2026, 3, 20))
     assert [v.play for v in roster.score.call_args.args[0].videos] == [1000, 50]
     assert [v.play for v in pool] == [1000, 50] and [v.play for v in matched[1]] == [100, 50]

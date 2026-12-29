@@ -126,25 +126,28 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
     typeof r?.season === "string" && /^\d{4}-(01|04|07|10)$/.test(r.season) &&
     r.rank != null && Number.isSafeInteger(r.rank) && r.rank > 0 &&
     (isBlocked(r) || (r.score != null && Number.isFinite(r.score) && r.score >= 0)))
-  const weekly = period === "weekly"
+  const weekly = period === "weekly" && !selected
   const index = rows.findIndex(r => r.season === (selected ?? season))
   const active = index < 0 ? rows.length - 1 : index
   const current = rows[active]
-  const work = weekly && !selected ? entry : current ?? trend.data?.work ?? entry
+  const work = weekly ? entry : current ?? trend.data?.work ?? entry
   const sameSeason = !current || current.season === season
   const gender = work.gender ?? entry.gender
   const title = [work.animeRaw, work !== entry && work.nameCn, work !== entry && work.nameJp, sameSeason && entry.animeRaw]
     .find(value => typeof value === "string" && value.trim())
   // Trends always describe seasonal boards. Never substitute their videos for weekly evidence.
-  const videos = weekly || (sameSeason && entry.topVideos?.length) ? entry.topVideos : current?.topVideos
+  const videos = weekly || (period === "seasonal" && sameSeason && entry.topVideos?.length)
+    ? entry.topVideos : current?.topVideos
+  const rank = weekly ? entry.rank : current?.rank ?? entry.rank
   const bgmId = work.bgmId ?? (sameSeason ? entry.bgmId : undefined)
   return <BottomSheet title={formatTitle(entry)} onClose={close} className="character-sheet">
     <div className="character-intro">
       <Cover url={entry.coverUrl ?? work.coverUrl} />
       <div>
-        <small>{gender === "M" ? "男角色" : gender === "F" ? "女角色" : "角色"} · #{charId}</small>
+        <small>{gender === "M" ? "男角色" : gender === "F" ? "女角色" : "角色"}
+          {rank != null && ` · ${weekly ? "周榜" : "季榜"}第 ${rank} 名`} · ID {charId}</small>
         {title && <strong>{title}</strong>}
-        {!!rows.length && <div>最高 <b>#{Math.min(...rows.map(r => r.rank))}</b>
+        {!!rows.length && <div>季榜最高 <b>#{Math.min(...rows.map(r => r.rank))}</b>
           上榜 <b>{new Set(rows.map(r => r.season)).size} 季</b></div>}
       </div>
     </div>
@@ -153,7 +156,7 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
       !rows.length ? <p className="empty">暂无季度上榜记录</p> :
       rows.length > 1 ? <Trend key={charId + ":" + season} rows={rows} active={active} setSelected={setSelected} /> : <small>仅上榜 1 季，暂无趋势</small>}
     {Array.isArray(videos) && !!videos.length && <div className="character-videos">
-      <small>{weekly ? "近 7 天 · B 站投稿" : formatSeason(current?.season ?? season ?? "") + " · B 站热度明细"}</small>
+      <small>{weekly ? "周榜 · B 站热度明细" : formatSeason(current?.season ?? season ?? "") + " · B 站热度明细"}</small>
       <VideoEvidence videos={videos} />
     </div>}
     {!!rows.length && <h3>历季上榜记录</h3>}
@@ -162,10 +165,10 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
       const content = <><b>#{r.rank}</b><span>{formatSeason(r.season)}<small>{typeof r.animeRaw === "string" && r.animeRaw}</small></span>
         {isBlocked(r) ? <span className="blocked-label">B站屏蔽</span> : formatHeatScore(r.score)}</>
       return bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0
-        ? <a className="character-season" key={r.season} onClick={close} href={animeLink(bgmId)}>{content}<ChevronRight size={15} /></a>
+        ? <a className="character-season" key={r.season} onClick={close} href={animeLink(bgmId, r.season)}>{content}<ChevronRight size={15} /></a>
         : <div key={r.season} className="character-season">{content}</div>
     })}
-    {bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0 && <a className="sheet-link" onClick={close} href={animeLink(bgmId)}>
+    {bgmId != null && Number.isSafeInteger(bgmId) && bgmId > 0 && <a className="sheet-link" onClick={close} href={animeLink(bgmId, weekly ? season : current?.season ?? season, weekly ? "weekly" : "seasonal")}>
       查看番剧详情 <ArrowRight size={16} />
     </a>}
   </BottomSheet>

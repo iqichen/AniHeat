@@ -61,8 +61,9 @@ class RoutedAioHTTPClient(AioHTTPClient):
             cls._retired.discard(session)
 
     async def request(self, *args, **kwargs):
-        self._AioHTTPClient__use_args = True
-        self._AioHTTPClient__args["proxy"] = node_pool.current_proxy.get()
+        proxy = node_pool.current_proxy.get()
+        if not proxy:
+            raise RuntimeError("B 站请求缺少代理")
         ident = current_ident.get()
         if ident is not None:
             orig = self._AioHTTPClient__session
@@ -85,12 +86,14 @@ class RoutedAioHTTPClient(AioHTTPClient):
             headers = dict(kwargs.get("headers") or {})
             headers["User-Agent"] = ident["ua"]
             kwargs["headers"] = headers
+        self._AioHTTPClient__use_args = True
+        self._AioHTTPClient__args["proxy"] = proxy
         return await super().request(*args, **kwargs)
 
 
 # ===== 每个节点自己的设备身份（buvid3/buvid4 经这个节点向 B站要，UA 各不相同，cookie 会话各自一份）。
 # 所有节点共用一个 buvid 时，B站把几十个出口 IP 当成同一台设备在狂搜，很快全部返回空包。
-# 按节点名存在 proxy/identities.json（重启、订阅刷新后同名节点沿用；直连也有自己的一份）。
+# 按节点名存在 proxy/identities.json（重启、订阅刷新后同名节点沿用）。
 IDENT_PATH = os.path.join(node_pool.ROOT_DIR, "proxy", "identities.json")
 _UAS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",

@@ -108,7 +108,11 @@ class CharacterScreener:
         if not name:
             return 0
         if self.fetch_tags and name not in self.tags:
-            self.tags[name] = tag_info(name)
+            from backend.lib import node_pool
+            nodes = node_pool.load_nodes()
+            if not nodes:
+                raise RuntimeError("查询 B 站标签需要启用代理节点")
+            self.tags[name] = tag_info(name, proxy=nodes[len(self.tags) % len(nodes)].proxy)
         value = self.tags.get(name, 0)
         if isinstance(value, dict):
             value = (value.get("data") or value).get("count", {}).get("use", 0)

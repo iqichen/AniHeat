@@ -154,9 +154,12 @@ class BiliSearchClient:
     async def get_json(self, url: str, params: dict):
         if self._closed:
             raise RuntimeError("搜索客户端已关闭")
+        proxy = self.proxy or node_pool.current_proxy.get()
+        if not proxy:
+            raise RuntimeError("B 站请求缺少代理")
         timeout = aiohttp.ClientTimeout(total=node_pool.REQUEST_TIMEOUT)
         headers = {"User-Agent": USER_AGENT, "Referer": "https://www.bilibili.com/"}
         async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-            async with session.get(url, params=params, proxy=self.proxy) as response:
+            async with session.get(url, params=params, proxy=proxy) as response:
                 response.raise_for_status()
                 return await response.json(content_type=None)

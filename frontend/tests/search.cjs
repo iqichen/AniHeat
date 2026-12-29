@@ -63,6 +63,9 @@ test("global search on small screens", async t => {
     document.querySelector(".search-results")?.scrollTop === y, y)
   async function scrollDown() {
     await hits.nth(6).waitFor()
+    // useListPosition restores the selected tab on the first animation frame.
+    // Let that finish before simulating the user's scroll.
+    await results.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
     await results.evaluate(el => new Promise(resolve => {
       if (el.scrollTop === 300) return resolve()
       el.addEventListener("scroll", () => resolve(), { once: true })
@@ -130,6 +133,43 @@ test("global search on small screens", async t => {
       await waitForY(300)
       await close.click()
     }
+  })
+  await t.test("weekly board and character keep their evidence until a season is selected", async () => {
+    const season = "2025-10"
+    const subject = anime(501)
+    const character = { charId: 901, charRaw: "角色甲", animeRaw: subject.nameCn, bgmId: 501, gender: "F" }
+    const video = title => [{ bvid: "BV501", position: 1, title, play: 22, contribPct: 1 }]
+    const weekly = { ...character, season, rank: 2, score: 200, topVideos: video("周榜投稿") }
+    const seasonal = { ...character, season, rank: 6, score: 650, topVideos: video("季榜投稿") }
+    await page.route("http://localhost/api/heat/board?*", route => route.fulfill({ json: {
+      period: "weekly", season, rows: [{ ...subject, rank: 1, score: 400, videoCount: 9 }]
+    } }))
+    await page.route("http://localhost/api/heat/trend?*", route => route.fulfill({ json: {
+      rows: [{ ...seasonal, season: "2025-07", rank: 8 }, seasonal]
+    } }))
+    await page.route("http://localhost/api/anime/501?*", route => {
+      const url = new URL(route.request().url())
+      const period = url.searchParams.get("period") ?? "seasonal"
+      const boardEntry = { period, season: url.searchParams.get("season"), rank: 1, score: 400,
+        capturedAt: "2025-12-02T04:00:00+08:00", flags: [] }
+      return route.fulfill({ json: { ...api(url), boardEntry, topVideos: video("作品投稿"),
+        characterRanks: [period === "weekly" ? weekly : seasonal] } })
+    })
+    await page.goto("http://localhost/#/board?period=weekly&type=anime")
+    await page.locator(".rank-target").first().click()
+    await page.getByText("周榜热度", { exact: true }).waitFor()
+    assert.equal(page.url(), "http://localhost/#/anime/501?season=2025-10&period=weekly")
+    await page.locator(".portrait-strip button").click()
+    const sheet = page.locator(".character-sheet")
+    await sheet.getByText("周榜投稿", { exact: true }).waitFor()
+    assert.match(await sheet.innerText(), /周榜第 2 名/)
+    assert.equal(await sheet.locator(".sheet-link").getAttribute("href"), "#/anime/501?season=2025-10&period=weekly")
+    await sheet.locator(".character-plot svg").press("End")
+    await sheet.getByText("季榜投稿", { exact: true }).waitFor()
+    assert.match(await sheet.innerText(), /季榜第 6 名/)
+    await sheet.locator(".sheet-link").click()
+    await page.getByText("季度热度", { exact: true }).waitFor()
+    assert.equal(page.url(), "http://localhost/#/anime/501?season=2025-10")
   })
   assert.deepEqual(errors, [])
 })

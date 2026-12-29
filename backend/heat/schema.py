@@ -4,7 +4,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 
-from backend.db_v2.scope import apply_scope
 from backend.db_v2.v2_schema import init_v2_db, open_v2
 from backend.lib import db
 
@@ -18,7 +17,7 @@ def init_v2_schema(db_path=None) -> None:
     if path.is_file() and path.stat().st_size:
         with open_v2(path, readonly=True) as con:
             if not db.is_v2(con) and con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
-                raise ValueError(f"请先迁移至单库 V2，拒绝在旧库初始化热度表: {path}")
+                raise ValueError(f"底层存储版本不兼容，拒绝初始化热度表: {path}")
     init_v2_db(path)
 
 
@@ -30,7 +29,7 @@ def read_write(db_path=None):
     else:
         with open_v2(path, readonly=True) as check:
             if not db.is_v2(check):
-                raise ValueError(f"热度写入需要单库 V2: {path}")
+                raise ValueError(f"热度写入需要 V2 存储格式: {path}")
     with open_v2(path) as con:
         yield con
 
@@ -45,10 +44,6 @@ def read_only(db_path=None):
 @contextmanager
 def ranking_inputs(db_path=None):
     """Only explicitly included entities participate in matching and scoring."""
-    from anidb import CATALOG, open_catalog
-    path = _path(db_path)
-    with open_catalog(path, heat=True) as con:
-        if path.resolve() == CATALOG:
-            apply_scope(con, ranking_inputs=True)
+    with open_v2(_path(db_path), readonly=True, scope="ranking") as con:
         con.execute("BEGIN")
         yield con

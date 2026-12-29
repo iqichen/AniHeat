@@ -227,8 +227,10 @@ class HeatEngine:
         await stage("screen", targets, screen)
         # Only click results should determine which targets get deep searches.
         rough, _ = score()
-        selected = {e.anime_id for e in rough[:max(0, deep_count)]}
-        deep = [t for t in targets if t.anime_id in selected]
+        # The quota is measured in series. A sibling's own query can surface
+        # additional videos, but a failed first page has no winner to deepen.
+        selected = {e.ip_id for e in rough[:max(0, deep_count)]}
+        deep = [t for t in targets if t.ip_id in selected and t.anime_id in winners]
         await stage("deep", deep, deepen)
         if weekly:
             await stage("pubdate", targets, fetch_recent)
@@ -294,7 +296,8 @@ class HeatEngine:
         half = WEEKLY_HALF_DAYS if weekly else SEASONAL_HALF_DAYS
         entries, baseline, stats, videos, matched = await self._collect(
             targets, windows, half, eval_ts, deep_count, weekly, progress_cb)
-        roster = CharacterHeatEngine(self.store.db_path).load_season(season)
+        roster = CharacterHeatEngine(self.store.db_path).load_season(
+            season, known_at=timeutil.from_ts(eval_ts))
         anime_scores = {e.anime_id: e.score for e in entries}
         params = dict(half_days=half, eval_ts=eval_ts, baseline=baseline, anime_scores=anime_scores)
         begin = _begin(start)
@@ -329,8 +332,9 @@ class HeatEngine:
         # 反哺的 Top 30、UP 数、归属全部冻结在原补搜池，避免简称间接改变门槛。
         appearance_boards = ((), ())
         if publish and not weekly:
-            appearance_boards = roster.score(index, include_shorts=False, drop_zero=True,
-                                             top_k_videos=0, merge_identities=False, **params)
+            appearance_boards = roster.feedback_roster().score(
+                index, include_shorts=False, drop_zero=True, top_k_videos=1,
+                merge_identities=False, feedback=True, **params)
 
         # Skip only requests that already covered the full character window.
         searched = {(term, "click", 1) for t in targets if not t.is_sensitive
@@ -366,13 +370,15 @@ class HeatEngine:
                for kind, rows in (("male", males), ("female", females))},
         }
         stats["merged_videos"] = len(videos)
-        stats["scoring_revision"] = "20261227-c10"
+        stats["scoring_revision"] = "20261229-c15"
         if dump_cache is not None:
             path = dump_cache if dump_cache.suffix == ".json" else dump_cache / f"{season}-{period_type}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             overrides = {aid: [asdict(v) for key, v in rows.items() if videos[key] != v]
                          for aid, rows in matched.items()}
-            payload = dict(season=season, eval_ts=eval_ts, half_days=half, character_begin=begin,
+            payload = dict(season=season, period_type=period_type, eval_ts=eval_ts,
+                           exported_at=timeutil.iso(), algorithm_version=ALGORITHM_VERSION,
+                           scoring_revision=stats["scoring_revision"], half_days=half, character_begin=begin,
                            matched={aid: list(rows) for aid, rows in matched.items()},
                            windows=windows, window_basis=stats["window_basis"],
                            matched_overrides={aid: rows for aid, rows in overrides.items() if rows},

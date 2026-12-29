@@ -171,11 +171,8 @@ def test_force_exhausted_retries_keep_previous_board():
     with (_mock_batch({"2020-01"}, [_stats(11), _stats(0, 0)]) as (speeds, publish, sleep, lookup),
           patch.dict(os.environ, ANIHEAT_BILI_DIRECT="1"),
           patch.object(local_pool, "LocalProxyPool") as pool):
-        def check_environment():
-            assert os.environ["ANIHEAT_BILI_DIRECT"] == "0"
-
-        pool.return_value.__enter__.side_effect = check_environment
         result = asyncio.run(batch.run_batch(seasons=["2020-01"], retries=1, force=True, local_pool=True))
+        pool.return_value.__enter__.assert_called_once()
         assert result["failed"] == ["2020-01"]
         assert speeds == [24, 12]
         lookup.assert_not_called()

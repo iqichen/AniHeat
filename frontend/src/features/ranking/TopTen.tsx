@@ -43,7 +43,7 @@ function RankRow({ row, season, period }: { row: Row; season: string; period: Pe
     <div className="rank-line">
       {character && row.charId ?
         <button className="rank-target" aria-haspopup="dialog" onClick={() => openCharacter(row, season, period)}>{content}</button> :
-        <a className="rank-target" href={row.bgmId ? animeLink(row.bgmId) : undefined}>{content}</a>}
+        <a className="rank-target" href={row.bgmId ? animeLink(row.bgmId, season, period) : undefined}>{content}</a>}
       <button type="button" className="icon rank-toggle" aria-expanded={open} aria-controls={id}
         aria-label={(open ? "收起" : "展开") + label + "的 B 站热度明细"} onClick={() => { setMounted(true); setOpen(!open) }}>
         <span>{open ? "收起" : "明细"}</span><ChevronDown size={15} aria-hidden />

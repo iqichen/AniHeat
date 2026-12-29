@@ -1,6 +1,9 @@
 """AniHeat 的收录范围。共享资料、预测和已经发布的原始记录保留原样。"""
+from .catalog import bind_catalog, projection
+
 
 def apply_scope(con, *, ranking_inputs=False):
+    v3 = bind_catalog(con, scoped=True)
     # 我的英雄学院正篇及独立建档的外传。按 IP 排除后续新增的作品与角色。
     con.execute("""CREATE TEMP VIEW excluded_ip(ip_id) AS
         VALUES ('bgm:150955'), ('mal_60593')""")
@@ -10,10 +13,13 @@ def apply_scope(con, *, ranking_inputs=False):
             key = "anime_id" if table == "anime" else "char_id"
             eligibility = f"JOIN heat.eligible_{table} USING({key})"
         con.execute(f"""CREATE TEMP VIEW {table} AS
-            SELECT item.* FROM main.{table} item {eligibility}
+            {projection(table, v3)} {eligibility}
             WHERE item.ip_id IS NULL OR item.ip_id NOT IN excluded_ip""")
     if ranking_inputs:
         return
+    # 历史榜不重套今天的白名单或热门标记。隐藏角色不展示，保留原始榜单供核查。
+    con.execute("""CREATE TEMP VIEW hidden_character AS
+        SELECT char_id FROM character WHERE status='hidden'""")
     # 人工补录只在季榜展示。每季每榜至多一个席位，编号使用 AniDB 主键。
     con.execute("""CREATE TEMP VIEW blocked_slots AS
         WITH picks(season,anime_id,char_id) AS (VALUES
@@ -31,7 +37,7 @@ def apply_scope(con, *, ranking_inputs=False):
         JOIN anime a ON a.anime_id=p.anime_id
         LEFT JOIN character c ON c.char_id=p.char_id AND c.ip_id=a.ip_id
         WHERE r.period_type='seasonal' AND r.is_current=1 AND r.status<>'draft'
-          AND (p.char_id IS NULL OR c.gender IN ('M','F'))""")
+          AND (p.char_id IS NULL OR (c.gender IN ('M','F') AND p.char_id NOT IN hidden_character))""")
     # 先移走同一实体的原记录，再从第 10 名起顺延，避免同一人重复上榜。
     con.execute("""CREATE TEMP VIEW ranking_entry AS
         WITH slots AS MATERIALIZED (SELECT * FROM blocked_slots),
@@ -43,6 +49,7 @@ def apply_scope(con, *, ranking_inputs=False):
             FROM heat.ranking_entry e LEFT JOIN slots s USING(run_id,entity_type)
             WHERE (s.run_id IS NULL OR e.entity_id IS NOT s.entity_id)
               AND (e.ip_id IS NULL OR e.ip_id NOT IN excluded_ip)
+              AND (e.char_id IS NULL OR e.char_id NOT IN hidden_character)
         )
         SELECT run_id,entity_type,entity_id,anime_id,char_id,ip_id,title,
                position + (has_slot AND position >= 10) AS rank,

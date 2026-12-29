@@ -369,6 +369,18 @@ def test_alias_batch_and_tag_title_union(roster, monkeypatch):
     assert {e.char_id: e.video_count for e in males + females} == {11: 3, 12: 1, 13: 0, 14: 0}
 
 
+def test_gilbert_needs_series_context_even_for_an_exact_tag(database):
+    with open_v2(database) as con:
+        con.execute("INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES(8315,'a','基尔伯特','M')")
+    roster = CharacterHeatEngine(database).load_season(SEASON)
+    assert roster.queries[8315] == "星之旅 基尔伯特"
+    items = [_video("aph", "普鲁士", ("APHMMD", "基尔伯特")),
+             _video("own", "星之旅 基尔伯特少佐"),
+             _video("both", "跨作联动", ("星之旅", "基尔伯特", "APH"))]
+    males, _ = roster.score(items, eval_ts=NOW)
+    assert {v.bvid for v in males[0].top_videos} == {"own", "both"}
+
+
 def test_two_character_context_and_global_collisions(database):
     with open_v2(database) as con:
         con.executescript("""
@@ -387,6 +399,18 @@ def test_two_character_context_and_global_collisions(database):
     roster = engine.load_season(SEASON)
     assert roster.queries[2] == "大卫"
     assert next(e for e in roster.score(pool, eval_ts=NOW)[0] if e.char_id == 2).video_count == 2
+
+
+@pytest.mark.parametrize("cid,name,other", [(18578, "芙兰", "芙兰达"), (18578, "芙兰", "芙兰姆"),
+                                             (11761, "赫萝", "赫萝老师")])
+def test_character_homonym_does_not_hide_a_separate_mention(database, cid, name, other):
+    with open_v2(database) as con:
+        con.execute("INSERT INTO character(char_id,ip_id,name_cn,gender) VALUES(?,'a',?,'F')", (cid, name))
+    roster = CharacterHeatEngine(database).load_season(SEASON)
+    pool = [_video("wrong", "星之旅 " + other), _video("both", "星之旅 " + other + " 和 " + name),
+            _video("tagged", "星之旅 " + other, (name,))]
+    _, females = roster.score(pool, eval_ts=NOW)
+    assert {v.bvid for v in females[0].top_videos} == {"both", "tagged"}
 
 
 @pytest.mark.parametrize("weekly,limit,extra", [(False, 20, 5), (True, 10, 3)])

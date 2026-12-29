@@ -1,6 +1,6 @@
 """B站请求的出口节点池 + 单一优先级队列。
 
-- 节点：proxy/nodes.json 里的每个 mihomo 节点（本机一个端口一个节点）再加本机直连。没有节点表（本地开发）就只有直连。
+- 仅使用 proxy/nodes.json 中启用的 mihomo 节点。缺少代理时停止请求。
 - 优先级：1 = 详情页 /api/heat，2 = 当前季度热度榜，3 = 其余（往季榜、全库热度）。
   所有请求进同一个队列，按（优先级，先来后到）排；哪个节点有空（令牌够、没在冷却、并发没满）就接队头那个。
   高优先级一进来就排到所有低优先级前面，下一个空出来的节点先给它。
@@ -35,7 +35,6 @@ REQUEST_TIMEOUT = 15.0     # 单个请求最长等多久（超时算节点故障
 DOWN_ALERT_GAP = 1800.0    # “代理节点全挂”提醒最短间隔
 OUTAGE_PAUSE = 10.0        # 本机代理连不上（mihomo 挂了）时代理节点暂停几秒，失败不记到节点头上
 RELOAD_CHECK_SEC = 30.0    # 多久看一次 nodes.json 有没有更新（订阅定时刷新后热加载，不用重启 AniHeat）
-DIRECT = "直连"
 EXIT_REFRESH_SEC = 600.0   # 多久重新查一次各节点的真实出口 IP（快速 F 系列出口会轮换）
 EXIT_ECHO_URL = "https://api.ipify.org"
 EXIT_TIMEOUT = 8.0
@@ -143,7 +142,7 @@ class Node:
 
 
 def load_nodes(path: str = NODES_PATH) -> list[Node]:
-    """proxy/nodes.json：{color, nodes: [{name, region, port, exit, enabled}]}（不含任何密码）。再加一个直连。
+    """proxy/nodes.json：{color, nodes: [{name, region, port, exit, enabled}]}（不含任何密码）。
     enabled=false（gen.py --probe 时连不上 B站的）不用；exit 只是初值，运行中由 NodePool.refresh_exits 实测覆盖。"""
     nodes: list[Node] = []
     buckets: dict[str, Bucket] = {}
@@ -158,8 +157,6 @@ def load_nodes(path: str = NODES_PATH) -> list[Node]:
                                   str(row.get("region", "")), bucket, exit_ip))
     except (OSError, ValueError, KeyError, TypeError):
         nodes = []
-    if os.environ.get("ANIHEAT_BILI_DIRECT", "1") != "0":
-        nodes.append(Node("直连", "", "本机"))
     return nodes
 
 
@@ -201,7 +198,7 @@ class NodePool:
         if mtime == self._mtime:
             return False
         fresh = load_nodes(self.path)
-        if len(fresh) <= 1 and len(self.nodes) > 1:   # 新表读不出节点（写坏了）：保留旧的
+        if not fresh and self.nodes:   # 新表读不出节点（写坏了）：保留旧的
             return False
         self._mtime = mtime
         # 同名节点保留原对象（冷却、计数接着用），端口换成新的一套（蓝绿切换）；在途请求已经拿着旧端口，照常走完
@@ -217,7 +214,7 @@ class NodePool:
         self.nodes = merged
         self._exits_stale = True
         self.regroup()
-        print(f"[节点] 节点表已更新：{len(self.nodes)} 个（含直连）", flush=True)
+        print(f"[节点] 节点表已更新：{len(self.nodes)} 个代理", flush=True)
         return True
 
     # ---- 排队 / 分配
@@ -240,7 +237,7 @@ class NodePool:
         return now < self._outage_until
 
     def local_outage(self) -> None:
-        """连不上本机代理端口（connection refused）：是 mihomo 的问题，不是节点的问题。代理节点暂停一会儿，只走直连。"""
+        """本机代理端口拒绝连接时暂停派发，等待服务恢复。"""
         now = time.monotonic()
         if now >= self._outage_until:
             print(f"[节点] 本机代理连不上，代理节点暂停 {int(OUTAGE_PAUSE)} 秒（不记节点失败）", flush=True)
@@ -249,24 +246,17 @@ class NodePool:
 
     def any_usable(self, exclude=()) -> bool:
         """还有没被停用、没在换身份的节点（冷却中的也算，等一会儿就能用）。"""
-        return any(not n.offline and not n.rotating and n not in exclude for n in self.nodes)
+        return any(n.proxy and not n.offline and not n.rotating and n not in exclude for n in self.nodes)
 
     def all_down(self, now: float) -> bool:
-        proxied = [n for n in self.nodes if n.name != DIRECT and not n.offline]
+        proxied = [n for n in self.nodes if n.proxy and not n.offline]
         return bool(proxied) and all(now < n.cool_until for n in proxied)
 
     def _pick(self, now: float) -> Node | None:
         if self.proxy_paused(now):
-            free = [n for n in self.nodes if n.name == DIRECT and n.free(now)]
-            return free[0] if free else None
-        free = [n for n in self.nodes if n.free(now)]
+            return None
+        free = [n for n in self.nodes if n.proxy and n.free(now)]
         if not free and self.all_down(now):
-            # 代理节点全在冷却：直连即使也在冷却也放行（只限速），不让请求干等；并提醒一次
-            direct = next((n for n in self.nodes if n.name == DIRECT), None)
-            if direct is not None:
-                direct.refill(now)
-                if direct.inflight < NODE_MAX_INFLIGHT and direct.tokens >= 1:
-                    free = [direct]
             self._alert_down(now)
         if not free:
             return None
@@ -280,6 +270,13 @@ class NodePool:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+        # An exit refresh may take the last proxy offline while requests wait.
+        if self._heap and not any(n.proxy and not n.offline for n in self.nodes):
+            while self._heap:
+                _, _, pending = heapq.heappop(self._heap)
+                if not pending.done():
+                    pending.set_exception(RuntimeError("无可用 B 站代理，请检查节点表和本机代理服务"))
+            return
         now = time.monotonic()
         wait = 0.0
         while self._heap:
@@ -301,7 +298,7 @@ class NodePool:
         if self._heap and self.nodes:
             delay = wait or min(n.next_ready(now) for n in self.nodes)
             if self.proxy_paused(now):
-                delay = min(delay, self._outage_until - now + 0.01)
+                delay = self._outage_until - now + 0.01
             self._timer = asyncio.get_running_loop().call_later(max(delay, 0.02), self._pump)
 
     def _schedule_next(self, now: float) -> None:
@@ -371,7 +368,7 @@ class NodePool:
         if now - self._last_alert < DOWN_ALERT_GAP:
             return
         self._last_alert = now
-        text = f"B站代理节点全部不可用（{len(self.nodes) - 1} 个都在冷却），暂时走直连"
+        text = "B站代理节点全部不可用，等待代理恢复"
         print(f"[节点] {text}", flush=True)
         try:
             from backend.lib import monitor

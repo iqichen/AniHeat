@@ -16,7 +16,7 @@ export type SeasonMenuProps = {
 export default function SeasonMenu({
   season, seasons, onSeason, weekly = false, hasWeekly, onWeekly, align = "right"
 }: SeasonMenuProps) {
-  const label = weekly ? "近 7 天" : season ? formatSeason(season) : "季度"
+  const label = weekly ? "周榜" : season ? formatSeason(season) : "季度"
   const action = onWeekly ? "切换时间范围" : "切换季度"
   const id = useId()
   const pill = useRef<HTMLSpanElement>(null)
@@ -63,7 +63,7 @@ export default function SeasonMenu({
       <div className="season-dropdown">
         {onWeekly && <button type="button" className="season-weekly" aria-pressed={weekly}
           disabled={hasWeekly === false} onClick={() => { close(); onWeekly() }}>
-          {hasWeekly === false ? "近 7 天 · 暂未生成" : <><span>近 7 天</span><small>每日 04:00</small></>}
+          {hasWeekly === false ? "周榜 · 暂未生成" : "周榜"}
         </button>}
         <SeasonPicker seasons={seasons} value={season} onSelect={s => {
           close()

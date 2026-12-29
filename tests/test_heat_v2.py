@@ -137,6 +137,28 @@ def test_recent_pages_affect_final_ranking_only(weekly, depth):
     assert {e.anime_id: e.video_count for e in entries} == {1: 1, 2: int(weekly)}
 
 
+def test_deepen_all_reachable_editions_of_the_selected_series():
+    targets = [_target(1, "本篇"), _target(2, "外传"), _target(3, "缺页"), _target(4, "别作", "ip:2")]
+    client = AsyncMock()
+
+    async def search(term, *, order, **kwargs):
+        if term == "缺页":
+            return SearchResult(SearchOutcome.ERROR, [], reason="offline")
+        key = term + order
+        row = dict(bvid=key, title=term, play=10 if term == "别作" else 100,
+                   pubdate=99, duration="1:00", mid=len(key))
+        return SearchResult(SearchOutcome.VIDEOS, [row])
+
+    client.search_videos.side_effect = search
+    engine = HeatEngine(store=Mock(), client=client)
+    entries, _, stats, *_ = asyncio.run(engine._collect(
+        targets, {t.anime_id: (0, 100) for t in targets}, 90, 100, 1, False))
+    assert {c.args[0] for c in client.search_videos.await_args_list
+            if c.kwargs["order"] == "totalrank"} == {"本篇", "外传"}
+    assert stats["missing_first_pages"] == 1
+    assert len(entries) == 2 and entries[0].video_count == 4
+
+
 def test_ip_heat_keeps_original_snapshot_units(monkeypatch):
     now = 1_783_500_000
     monkeypatch.setattr(timeutil, "ts", lambda: now)

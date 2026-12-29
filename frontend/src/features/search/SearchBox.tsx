@@ -34,7 +34,7 @@ function Related({ choice, back }: { choice: Choice; back: () => void }) {
     {trend.isPending ? <p role="status">正在加载…</p> :
       trend.error ? <p role="alert">加载失败 <button className="link" onClick={() => trend.refetch()}>重试</button></p> :
       !works.length ? <p>暂无关联的上榜作品</p> :
-      works.map(row => <a key={row.bgmId} className="search-hit" href={animeLink(row.bgmId!)}>
+      works.map(row => <a key={row.bgmId} className="search-hit" href={animeLink(row.bgmId!, row.season)}>
         <Cover url={row.coverUrl} />
         <div><strong>{row.animeRaw || row.titleRaw || row.nameCn || "未命名"}</strong>
           <small>{row.season && formatSeason(row.season)} · 第 {row.rank} 名</small></div>
@@ -62,7 +62,8 @@ function Matches({ data, search, update, loadingMore }: {
       <a className="search-hit" key={a.animeId} href={a.bgmId ? animeLink(a.bgmId) : undefined}>
         <Cover url={a.coverUrl} />
         <div><strong>{formatTitle(a)}</strong>
-          <small>{[a.season && formatSeason(a.season), a.bgmId ? "#" + a.bgmId : "暂无详情"].filter(Boolean).join(" · ")}</small>
+          <small>{[a.heatSeason ? formatSeason(a.heatSeason) + "季榜" : a.season && formatSeason(a.season),
+            a.bgmId ? "Bangumi ID " + a.bgmId : "暂无详情"].filter(Boolean).join(" · ")}</small>
         </div>
         {a.bgmId && <ChevronRight size={16} />}
       </a>)}
@@ -70,7 +71,7 @@ function Matches({ data, search, update, loadingMore }: {
       <button className="search-hit" key={c.charId}
         aria-haspopup="dialog" onClick={() => openCharacter(c)}>
         <Cover url={c.coverUrl} />
-        <div><strong>{formatTitle(c)}</strong><small>{c.nameJp && c.nameCn ? c.nameJp : "角色"} · #{c.charId}</small></div>
+        <div><strong>{formatTitle(c)}</strong><small>{c.nameJp && c.nameCn ? c.nameJp : "角色"} · ID {c.charId}</small></div>
         <ChevronRight size={16} />
       </button>)}
     {active === "ips" && data.ips.map(ip =>

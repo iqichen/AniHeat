@@ -4,7 +4,7 @@
 检查项：
   E tuning.json 视频下架/搜索词屏蔽指向不存在的番；ban_pool_groups 指向不存在的 IP
   E bili_heat_overrides.banned 的 bgm_id 不存在
-  E 外键错误、无对应榜单条目的视频
+  E 外键错误、热度库引用不存在的实体、无对应榜单条目的视频
   W 同榜重复日文名、缺失外部编号和指标
   W 不同番 / 不同角色之间别名或名字撞车
   W 角色 ip_id 与出场番的 ip_id 不一致；anime 缺 mal_id
@@ -17,7 +17,8 @@ import json
 import sys
 
 from anidb import open_catalog
-from anidb.db_v2.metrics import load_latest_metrics
+from backend.db_v2.catalog import bind_catalog
+from backend.db_v2.metrics import load_latest_metrics
 from backend.lib import timeutil
 from backend.lib.db import ANIME_DB, SETTLED_JSON
 
@@ -30,6 +31,8 @@ def _norm(s: str) -> str:
 
 def main() -> int:
     with open_catalog(ANIME_DB, heat=True) as con:
+        con.execute("BEGIN")
+        bind_catalog(con)
         return _check(con)
 
 
@@ -53,6 +56,27 @@ def _catalog_warnings(con, today):
             yield f"{label} {len(ids)} 条，ID：{sample}"
 
 
+def _heat_reference_errors(con):
+    """SQLite 无法跨文件约束外键。历史条目检查归属，不要求仍符合今日参榜资格。"""
+    if not any(r[1] == "heat" for r in con.execute("PRAGMA database_list")):
+        return
+    for table, rowid, parent, _ in con.execute("PRAGMA heat.foreign_key_check"):
+        yield f"heat.{table} 第 {rowid} 行缺少 {parent} 引用"
+    for target, key, tables in (
+        ("anime", "anime_id", ("eligible_anime", "char_screen", "ranking_entry")),
+        ("character", "char_id", ("eligible_character", "char_screen", "ranking_entry")),
+        ("ip", "ip_id", ("ip_heat", "ranking_entry")),
+    ):
+        for table in tables:
+            missing = con.execute(f"""
+                SELECT count(*) FROM heat.{table} h
+                WHERE h.{key} IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM {target} t WHERE t.{key}=h.{key})
+            """).fetchone()[0]
+            if missing:
+                yield f"heat.{table} 有 {missing} 条记录引用不存在的 {key}"
+
+
 def _check(con):
     with open(SETTLED_JSON, encoding="utf-8-sig") as src:
         doc = json.load(src)
@@ -73,6 +97,7 @@ def _check(con):
         apps[cid].add(aid)
     for table, rowid, parent, _ in con.execute("PRAGMA foreign_key_check"):
         E(f"{table} 第 {rowid} 行缺少 {parent} 引用")
+    errs.extend(_heat_reference_errors(con))
     orphans = con.execute("""
         SELECT count(*) FROM ranking_top_video v
         LEFT JOIN ranking_entry e USING(run_id, entity_type, entity_id)
@@ -136,12 +161,12 @@ def _check(con):
             W(f"{missing} 部作品缺 {field}")
 
     # MAL 评分/成员数只存在 anime_metric_snapshot
-    acols = {r[1] for r in con.execute("PRAGMA table_info(anime)")}
+    acols = {r[1] for r in con.execute("PRAGMA main.table_info(anime)")}
     for col in ("mal_score", "mal_members"):
         if col in acols:
             E(f"anime 表不应有 {col}（只维护在 anime_metric_snapshot）")
     gaps = collections.Counter()
-    for r in load_latest_metrics(con):
+    for r in load_latest_metrics(con, include_ip=False):
         item = anime[r["anime_id"]]
         if item["mal_id"] is None:
             continue

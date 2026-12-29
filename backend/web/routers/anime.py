@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Query, Path
 
@@ -8,7 +9,7 @@ from backend.heat_index.repository import latest_curve_meta
 from backend.lib import timeutil
 from ..cover_store import localize
 from ..echo import same_batch, service
-from ..shared import database, fail, record, repo
+from ..shared import current, database, fail, record, repo, season_key
 
 router = APIRouter(prefix="/api")
 
@@ -140,7 +141,9 @@ def cast(con, aid):
 
 
 @router.get("/anime/{bgm_id}")
-def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
+def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = "", season: str = "",
+            period: Literal["seasonal", "weekly"] = "seasonal"):
+    key = season_key(season) if season else None
     row = repo.get_anime_detail(bgm_id)
     if not row:
         fail(404, "anime_not_found", "没有这部番")
@@ -170,14 +173,35 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
         """, (*meta, aid)).fetchone() if meta else None
         curve = record(snapshot) if snapshot else None
     ip_history = repo.get_ip_history(ip_id) if ip_id else []
-    history = repo.get_anime_history(bid) if bid else [r for r in ip_history if r["anime_id"] == aid]
-    videos = []
-    board = repo.get_board(history[-1]["season"]) if history else None
-    if board:
-        videos = next((r["top_videos"] for r in board["rows"] if r["anime_id"] == aid), [])
-        peers = [record(r) for r in board["rows"] if r["anime_id"] != aid][:10]
-        add_covers(peers, preview=True)
+    history = repo.get_anime_history(anime_id=aid)
+    # A link from a board must read the anime and both character lists from the same run.
+    if key or period == "weekly":
+        key = key or current()
+        board = repo.get_boards(key, period=period)
+        rows = board["anime"] if board else []
+        character_ranks = []
+        if board:
+            fields = ("char_id", "anime_id", "bgm_id", "char_raw", "anime_raw", "gender",
+                      "rank", "season", "score", "flags", "top_videos")
+            character_ranks = [{k: r[k] for k in fields} for kind in ("female", "male")
+                               for r in board[kind] if r["anime_id"] == aid]
+            character_ranks.sort(key=lambda r: r["rank"])
+            add_char_covers(character_ranks)
     else:
+        # A direct lookup retains the latest seasonal result and historical character bests.
+        key = history[-1]["season"] if history else None
+        board = repo.get_board(key) if key else None
+        rows = board["rows"] if board else []
+        character_ranks = localize(repo.get_anime_characters_in_boards(anime_id=aid), character=True)
+    entry = next((r for r in rows if r["anime_id"] == aid), None)
+    board_entry = None
+    peers = []
+    if entry:
+        board_entry = dict(season=key, period=period, capturedAt=board["captured_at"],
+                           rank=entry["rank"], score=entry["score"], flags=entry["flags"])
+        peers = [record(r) for r in rows if r["anime_id"] != aid][:10]
+        add_covers(peers, preview=True)
+    elif not season and period == "seasonal":
         with database(repo.db_path) as con:
             peers = localize([record(r) for r in con.execute("""
                 SELECT anime_id, bgm_id, name_cn, name_jp, studio, cover_url FROM anime
@@ -193,8 +217,9 @@ def profile(bgm_id: int = Path(gt=0, lt=2**63), include: str = ""):
     return dict(**context, anime=anime, ip=ip, characters=people, **related,
                 heatHistory=[record(r) for r in history],
                 ipHistory=[record(r) for r in ip_history],
-                characterRanks=localize(repo.get_anime_characters_in_boards(bid), character=True) if bid else [],
-                curve=curve, series=series, topVideos=videos, peers=peers)
+                characterRanks=character_ranks,
+                curve=curve, series=series, boardEntry=board_entry,
+                topVideos=entry["top_videos"] if entry else [], peers=peers)
 
 
 def matches(con, table, key, term, limit):
@@ -205,8 +230,11 @@ def matches(con, table, key, term, limit):
     }[table]
     names = ["name_cn", "name_jp"]
     selected = [key, *names, *fields]
+    calendar = ""
     if table == "anime":
         names.append("name_en")
+        selected.append("heat_season")
+        calendar = "LEFT JOIN heat_calendar USING(anime_id)"
     exact_name = " OR ".join(f"{name} = :q COLLATE NOCASE" for name in names)
     conditions = [f"CAST({key} AS TEXT)=:q"]
     conditions.extend(f"instr(lower({name}),lower(:q))" for name in names)
@@ -214,7 +242,7 @@ def matches(con, table, key, term, limit):
     active = "status='active' AND" if table == "character" else ""
     rows = con.execute(f"""
         WITH allowed AS ({_ALLOWED_ALIASES} AND instr(lower(a.term),lower(:q)))
-        SELECT {','.join(selected)} FROM "{table}" WHERE {active} ({' OR '.join(conditions)})
+        SELECT {','.join(selected)} FROM "{table}" {calendar} WHERE {active} ({' OR '.join(conditions)})
         ORDER BY CASE
             WHEN CAST({key} AS TEXT)=:q THEN 0
             WHEN {exact_name} THEN 1

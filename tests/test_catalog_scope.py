@@ -11,7 +11,8 @@ def test_excluded_series_stay_out_of_catalog_and_rankings_without_deleting_histo
             CREATE TABLE ip(ip_id TEXT PRIMARY KEY);
             INSERT INTO ip VALUES ('bgm:150955'), ('mal_60593'), ('other');
             CREATE TABLE anime AS SELECT rowid AS anime_id, ip_id, ip_id AS name_cn FROM ip;
-            CREATE TABLE character AS SELECT rowid AS char_id, ip_id, ip_id AS name_cn, 'M' AS gender FROM ip;
+            CREATE TABLE character AS SELECT rowid AS char_id, ip_id, ip_id AS name_cn,
+                'M' AS gender, 'active' AS status FROM ip;
             CREATE TABLE heat.ranking_run(run_id,season,period_type,is_current,status);
             CREATE TABLE heat.ranking_entry(
                 run_id,entity_type,entity_id,anime_id,char_id,ip_id,title,rank,score,season_pct,
@@ -38,8 +39,8 @@ def test_supplement_moves_existing_row_and_inserts_missing_character_in_season_o
             INSERT INTO ip VALUES ('series');
             CREATE TABLE anime(anime_id,ip_id,name_cn);
             INSERT INTO anime VALUES (529,'series','东京喰种:re');
-            CREATE TABLE character(char_id,ip_id,name_cn,gender);
-            INSERT INTO character VALUES (11542,'series','金木研','M');
+            CREATE TABLE character(char_id,ip_id,name_cn,gender,status);
+            INSERT INTO character VALUES (11542,'series','金木研','M','active');
             CREATE TABLE heat.ranking_run(run_id,season,period_type,is_current,status);
             INSERT INTO heat.ranking_run VALUES (1,'2018-04','seasonal',1,'published'),
                 (2,'2018-04','weekly',1,'published'), (3,'2018-04','seasonal',0,'published'),

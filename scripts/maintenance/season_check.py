@@ -14,6 +14,7 @@ import sys
 import urllib.request
 
 from backend.version import USER_AGENT
+from backend.db_v2.metrics import load_latest_metrics
 from backend.db_v2.v2_schema import open_v2
 from backend.lib.db import ANIME_DB
 from backend.db_v2.v2_schema import season_key
@@ -46,7 +47,7 @@ def _check_season(db, run, label):
     lines = [f"季度体检 {label}"]
 
     anime, chars, shares = run
-    anime_score = {e.anime_id: e for e in anime}
+    anime_score = {e.ip_id: e for e in anime if "SENSITIVE" not in e.flags}
     titles = dict(db.execute("SELECT anime_id, coalesce(name_cn,name_jp) FROM anime"))
     lines.append("\n【1 别名占比高】")
     for c in chars:
@@ -55,16 +56,15 @@ def _check_season(db, run, label):
                 lines.append(f"  {c.title}《{titles[c.anime_id]}》 别名「{alias}」占 {share:.0%}，热度 {c.score/1e4:.0f}万")
 
     lines.append("\n【2 热度可疑】")
+    votes_by_anime = {r["anime_id"]: r["bgm_votes"] for r in load_latest_metrics(db, include_ip=False)}
     for c in chars:
         if c.score <= 0:
             continue
-        votes = (db.execute("SELECT bgm_votes FROM anime_metric_snapshot WHERE anime_id=? "
-                            "AND bgm_votes IS NOT NULL ORDER BY captured_at DESC LIMIT 1",
-                            (c.anime_id,)).fetchone() or [0])[0]
-        work = anime_score.get(c.anime_id)
+        votes = votes_by_anime.get(c.anime_id)
+        work = anime_score.get(c.ip_id)
         if work and work.score and c.score > work.score:
             lines.append(f"  {c.title}《{work.title}》 角色 {c.score/1e4:.0f}万 > 番剧 {work.score/1e4:.0f}万")
-        elif votes < COLD_VOTES and c.score > COLD_HEAT:
+        elif votes is not None and votes < COLD_VOTES and c.score > COLD_HEAT:
             lines.append(f"  {c.title}《{titles[c.anime_id]}》 冷番（{votes} 人评分）角色却有 {c.score/1e4:.0f}万")
 
     lines.append("\n【3 漏了人气角色】")

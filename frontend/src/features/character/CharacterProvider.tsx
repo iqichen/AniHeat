@@ -2,7 +2,7 @@ import { createContext, useCallback, lazy, Suspense, useContext, useEffect, useS
 import type { Period, RecordRow } from "../../api/types"
 
 type Character = Pick<RecordRow, "charId" | "charRaw" | "nameCn" | "nameJp" | "animeRaw" |
-  "gender" | "topVideos" | "coverUrl" | "bgmId">
+  "gender" | "rank" | "topVideos" | "coverUrl" | "bgmId">
 export type Target = { charId: number; entry: Character; season?: string; period: Period }
 const CharacterSheet = lazy(() => import("./CharacterSheet"))
 const Open = createContext<(entry: Character, season?: string, period?: Period) => void>(() => {})

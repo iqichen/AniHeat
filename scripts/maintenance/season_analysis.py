@@ -10,6 +10,7 @@ from backend.heat.engine import _begin
 from backend.heat.models import VideoRecord
 from backend.heat.scoring import normalize, score_season_pool
 from backend.heat.store import HeatStore
+from backend.lib import timeutil
 from backend.lib.db import CACHE_DIR
 
 OUT_DIR = Path(CACHE_DIR) / "reports"
@@ -37,8 +38,10 @@ def run_season(label):
     pool, matched = _pools(data)
     params = dict(half_days=data["half_days"], eval_ts=data["eval_ts"], top_k_videos=len(data["videos"]))
     targets = [t for t in store.load_season_targets(season) if t.is_sensitive or t.anime_id in matched]
-    anime, baseline = score_season_pool(targets, matched, **params)
-    roster = CharacterHeatEngine(store.db_path).load_season(season)
+    evidence = {}
+    anime, baseline = score_season_pool(targets, matched, evidence_by_ip=evidence, **params)
+    roster = CharacterHeatEngine(store.db_path).load_season(
+        season, known_at=timeutil.from_ts(data["eval_ts"]))
     if data.get("window_basis") == "premiere":
         roster.set_windows({int(k): v for k, v in data["windows"].items()},
                            _begin(date.fromisoformat(season + "-01")), data["eval_ts"])
@@ -48,13 +51,14 @@ def run_season(label):
     with open_v2(store.db_path, readonly=True) as con:
         for kind, key, term in con.execute("SELECT entity_type, entity_id, term FROM alias WHERE verdict='allow'"):
             aliases[kind, key].append(term)
-    texts = {(aid, v.bvid): normalize(" ".join((v.title, *v.tags)))
-             for aid, rows in [(None, pool), *matched.items()] for v in rows}
+    # The representative's top BV may come exclusively from a sibling edition.
+    texts = {(ip, v.bvid): normalize(" ".join((v.title, *v.tags)))
+             for ip, rows in [(None, pool), *evidence.items()] for v in rows}
 
     def shares(entry):
         key = ("char", str(entry.char_id)) if entry.char_id is not None else ("ip", entry.ip_id)
-        aid = None if entry.char_id is not None else entry.anime_id
-        return {term: sum(v.contrib_pct for v in entry.top_videos if normalize(term) in texts[aid, v.bvid])
+        ip = None if entry.char_id is not None else entry.ip_id
+        return {term: sum(v.contrib_pct for v in entry.top_videos if normalize(term) in texts[ip, v.bvid])
                 for term in aliases[key] if term != entry.title}
 
     return anime, sorted(males + females, key=lambda e: -e.score), shares

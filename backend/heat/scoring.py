@@ -32,6 +32,7 @@ _CONTEXTUAL_CORES = frozenset({"谢谢你", "追忆篇", "progressive", "雨过�
 # queried as standalone IP aliases or written to the shared catalog.
 _FILM_SPELLINGS = {
     "物怪": "怪化猫",
+    "五等分的花嫁": "五等分的新娘",
     "光之美少女allstars": "光之美少女全明星",
     "数码宝贝大冒险tri": "数码宝贝tri",
     "ssss古立特": "SSSS.GRIDMAN",
@@ -40,6 +41,7 @@ _FILM_SPELLINGS = {
 _LOCALIZED_FILM_NAMES = {"游戏人生": "nogamenolife", "ssss古立特": "ssss电光超人", "阿松": "おそ松さん"}
 _CHARACTER_TITLES = {("龙珠超", "布罗利")}
 _CHAPTER = re.compile(r"第([一二三四五六七八九十]|\d+)章")
+_FILM_PART = re.compile(r"第([一二三四五六七八九十]|\d+)(幕|部(?![分队隊]))")
 _CINEMA = re.compile(r"首映|观影|影院|上映|票房|预售|观后感|IMAX|刚看完", re.I)
 _CHAPTER_NUMBER = {word: str(i) for i, word in enumerate("一二三四五六七八九十", 1)}
 _STRUCTURE = re.compile(
@@ -150,7 +152,9 @@ def extract_movie_signals(title: str, ip_name: str) -> tuple[str, ...]:
 
 
 def has_distinct_subtitle(target: AnimeTarget) -> bool:
-    return bool(movie_core(target.title, target.ip_name))
+    # movie_core removes edition numbers for search. Here 0 is the movie's
+    # actual title, so apply the normal film discount without querying "0".
+    return bool(movie_core(target.title, target.ip_name)) or normalize(target.title) == "剧场版咒术回战0"
 
 
 def _needs_context(core: str) -> bool:
@@ -252,6 +256,16 @@ def _subtitle_hit(target: AnimeTarget, fields: Sequence[str], core: str, title: 
 
 def _sibling_only(target: AnimeTarget, fields: Sequence[str]) -> bool:
     own = movie_core(target.title, target.ip_name)
+    # Numbered films share a title even when a post uses only an abbreviated
+    # series name. An explicit roundup of both parts still belongs to both.
+    part = _FILM_PART.search(normalize(target.title))
+    if part:
+        number, unit = part.groups()
+        mentioned = {_CHAPTER_NUMBER.get(n, n) for field in fields
+                     for n, u in _FILM_PART.findall(field) if u == unit}
+        if mentioned and any((other := _FILM_PART.search(name)) and other[2] == unit
+                             for name in target.sibling_movie_titles):
+            return _CHAPTER_NUMBER.get(number, number) not in mentioned
     chapters = _chapters(normalize(target.title))
     if chapters:
         mentioned = _chapters(" ".join(fields))
@@ -273,6 +287,14 @@ def _sibling_only(target: AnimeTarget, fields: Sequence[str]) -> bool:
         return True
     # Single-character fragments such as "的" or "f" cannot identify a sibling.
     chapter_fields = tuple(field.replace("決", "决").replace("喪", "丧") for field in fields)
+    if own.startswith("dieneuethese"):
+        chapter_fields = tuple(re.sub(r"(?:dieneuethese|银河英雄传说)第4[期季]策谋", "dieneuethese策谋",
+                                      field.replace("謀", "谋")) for field in chapter_fields)
+    # Chinese captions for the Code Geass films often omit the Roman numeral.
+    if own in {"i兴道", "ii叛道", "iii皇道"}:
+        editions = {name for name in ("兴道", "叛道", "皇道") if _contains(fields, name)}
+        if editions:
+            return own[-2:] not in editions
     return any(len(key) >= 2 and key not in ("剧场", "劇場") and _contains(chapter_fields, key) and
                (not _needs_context(key) or _film_context(target, fields) or _film_variant(target, fields))
                for key in target.sibling_movie_subtitles)
@@ -292,6 +314,9 @@ def compute_video_relevance(video: VideoRecord, target: AnimeTarget, long_keys=(
         return (any(_contains(fields, key) for key in target.side_signals)
                 and any(_contains(fields, normalize(t)) for t in terms if normalize(t)))
     if target.is_franchise_movie:
+        if (normalize(target.title) == "名侦探柯南vs怪盗基德" and "柯南vs基德" in title
+                and any(key in title for key in ("m27", "总集篇", "先导集"))):
+            return True
         if (target.sibling_movie_subtitles or target.sibling_movie_titles) and _sibling_only(target, (title, *tags)):
             return False
         core = movie_core(target.title, target.ip_name)
@@ -415,7 +440,7 @@ def work_weight(v: VideoRecord, t: AnimeTarget) -> float:
 
 
 def _score(videos: Collection[VideoRecord], parameters, half_days: float, eval_ts: int,
-           target: AnimeTarget | None = None) -> RawScore:
+           weights: dict[str, float] | None = None) -> RawScore:
     p0, metrics = parameters
     squares = defaultdict(list)
     items = []
@@ -427,8 +452,8 @@ def _score(videos: Collection[VideoRecord], parameters, half_days: float, eval_t
         ) / len(metrics)
         age_ratio = (eval_ts - v.pubdate) / 86400 / half_days
         score = sqrt(v.play) * quality / (1 + age_ratio * age_ratio) * HEAT_SCALE
-        if target is not None:
-            score *= work_weight(v, target)
+        if weights is not None:
+            score *= weights[v.bvid]
         squared = score * score
         if not isfinite(squared) or squared <= 0:
             raise ValueError("基线或时间参数导致热度数值溢出或下溢")
@@ -463,7 +488,9 @@ def score_videos(videos: Sequence[VideoRecord], baseline: dict, *, half_days: fl
 
 
 def _chapters(text: str) -> set[str]:
-    return {_CHAPTER_NUMBER.get(word, word) for word in _CHAPTER.findall(text)}
+    numbers = {_CHAPTER_NUMBER.get(word, word) for word in _CHAPTER.findall(text)}
+    numbers.update(a or b for a, b in re.findall(r"crownhandler(?:chapter(\d+)|(\d+)章)", text))
+    return numbers
 
 
 def _shared_chapter_core(target: AnimeTarget, core: str) -> bool:
@@ -472,6 +499,9 @@ def _shared_chapter_core(target: AnimeTarget, core: str) -> bool:
 
 def _film_marker_hit(target: AnimeTarget, fields: Sequence[str]) -> bool:
     """Avoid attributing another movie's announcement to every IP in the tags."""
+    # 系列标签常指其他电影。专属副标题和审核过的片名仍可确认本片。
+    if normalize(target.ip_name) == "蜡笔小新" and movie_core(target.title, target.ip_name) == "梦境世界大突击":
+        return False
     marked = [field for field in fields if _FILM_RE.search(field)]
     if not marked or not (_film_context(target, fields) or _film_variant(target, fields)):
         return False
@@ -491,6 +521,22 @@ def _film_marker_hit(target: AnimeTarget, fields: Sequence[str]) -> bool:
 def _exact_movie_match(video: VideoRecord, target: AnimeTarget) -> bool:
     fields = (normalize(video.title), *map(normalize, video.tags))
     core = movie_core(target.title, target.ip_name)
+    if normalize(target.title) == "剧场版咒术回战0":
+        return _film_marker_hit(target, fields) or any(
+            re.search(r"(?:咒术回战|咒術迴戰|呪術廻戦|咒回|jujutsukaisen)(?:0|零)(?!\d|卷|秒|集|话)", f)
+            for f in fields)
+    if core == "五等分的新娘" and normalize(target.ip_name) == "五等分的花嫁":
+        # 新娘 and 花嫁 are two translations of the same series name.
+        return _film_marker_hit(target, fields) or bool(
+            "五等分" in fields[0] and _FILM_RE.search(fields[0]) and _film_context(target, fields))
+    if core == "大雄的绘画奇遇记" and normalize(target.ip_name) == "哆啦a梦":
+        # Retrospectives of older movies also carry 哆啦A梦剧场版 tags.
+        return "哆啦a梦新剧场版" in fields[0] or any(_contains(fields, word) for word in (
+            "绘画奇遇记", "绘画世界奇遇记", "大雄之绘画奇遇", "绘世界物语", "绘画世界物语",
+            "繪畫奇遇記", "繪畫世界物語", "絵世界物語", "nobitanoesekaimonogatari"))
+    # “安室透 VS 怪盗基德”等混剪也含有同一副标题，需核对对战双方。
+    if core == "vs怪盗基德" and normalize(target.ip_name) == "名侦探柯南":
+        return any(_contains(fields, key) for key in ("柯南vs怪盗基德", "柯南vs基德", "conanvskaitoukid"))
     subtitle = _subtitle_hit(target, fields, core, video.title)
     chapters = _chapters(normalize(target.title))
     if chapters and (not subtitle or _shared_chapter_core(target, core)):
@@ -528,17 +574,11 @@ def _exact_movie_match(video: VideoRecord, target: AnimeTarget) -> bool:
                for key in map(normalize, target.search_terms))
 
 
-def has_movie_anchor(target: AnimeTarget, items: Sequence[Contribution]) -> bool:
-    """A film with only generic IP hits ends at zero and cannot dilute another IP."""
-    return (not target.is_franchise_movie or not has_distinct_subtitle(target)
-            or any(value > 0 and _exact_movie_match(video, target) for video, value in items))
-
-
-def _soft_anchor(items: list[Contribution], target: AnimeTarget) -> tuple[float, list[Contribution]]:
-    """A1 仅折减系列电影的泛 IP 贡献，精确命中保留全额。"""
+def _soft_anchor(items: list[Contribution], anchors: set[str]) -> tuple[float, list[Contribution]]:
+    """只折减泛电影投稿。同一 BV 获得过明确归属时保留全额。"""
     exact, broad = [], []
     for item in items:
-        (exact if _exact_movie_match(item[0], target) else broad).append(item)
+        (exact if item[0].bvid in anchors else broad).append(item)
     exact_heat = fsum(c for _, c in exact)
     broad_heat = fsum(c for _, c in broad)
     if not exact_heat:
@@ -566,7 +606,7 @@ class SharedTopFive:
                         for bvid, group in roots.items() if len(group) > 1}
 
     def finalize(
-        self, raw: RawScore, limit: int, *, target: AnimeTarget | None = None,
+        self, raw: RawScore, limit: int, *, exact: set[str] | None = None,
     ) -> tuple[float, tuple[TopVideoEvidence, ...]]:
         if not isfinite(raw.total) or raw.total <= 0:
             return 0.0, ()
@@ -581,45 +621,98 @@ class SharedTopFive:
                     items[index] = video, value * min(1.0, scale * root)
             total = fsum(c for _, c in items)
             items.sort(key=_contribution_order)
-        if target and target.is_franchise_movie and has_distinct_subtitle(target):
-            total, items = _soft_anchor(items, target)
+        if exact is not None:
+            total, items = _soft_anchor(items, exact)
         return total, _evidence(items, total, limit)
+
+
+@dataclass(slots=True)
+class _Edition:
+    target: AnimeTarget
+    videos: dict[str, VideoRecord]
+    exact: set[str] | None  # None for works that do not need a movie-specific anchor.
+
+    @property
+    def eligible(self) -> bool:
+        return bool(self.videos) and (self.exact is None or bool(self.exact))
+
+
+def _series_score(editions: list[_Edition], params, half_days, eval_ts):
+    """选出代表作，合并各版合格投稿，再按整部系列计算同 UP 贡献。"""
+    active = [e for e in editions if e.eligible]
+    if not active:
+        # Keep observed counts for diagnostics, without admitting unanchored clips.
+        first = min(editions, key=lambda e: e.target.anime_id)
+        ups = {v.mid or v.bvid for v in first.videos.values()}
+        return first.target, RawScore(0.0, len(first.videos), len(ups), []), None
+
+    merged = {}
+    weights = {}
+    exact = set()
+    best = None
+    for e in active:
+        t = e.target
+        own = {key: work_weight(v, t) for key, v in e.videos.items()}
+        raw = _score(e.videos.values(), params, half_days, eval_ts, own)
+        if len(active) == 1:
+            return t, raw, e.exact
+        # Volume after the film discount selects the label only. Cross-IP
+        # sharing is applied once, after merging, to the series' actual top five.
+        score = raw.total if e.exact is None else _soft_anchor(raw.items, e.exact)[0]
+        if best is None or (score, -t.anime_id) > (best[0], -best[1].anime_id):
+            best = score, t
+        for key, v in e.videos.items():
+            previous = merged.get(key)
+            if previous != v:
+                if prefer_video(previous, v) is previous:
+                    continue
+                merged[key] = v
+                weights[key] = own[key]
+                exact.discard(key)
+            else:
+                weights[key] = max(weights[key], own[key])
+            if e.exact is None or key in e.exact:
+                exact.add(key)
+    combined = _score(merged.values(), params, half_days, eval_ts, weights)
+    return best[1], combined, exact if len(exact) < len(merged) else None
 
 
 def score_season_pool(targets: Sequence[AnimeTarget], videos_by_anime: dict[int, Sequence[VideoRecord]],
                       *, half_days: float, eval_ts: int, baseline: dict | None = None,
-                      top_k_videos: int = 3) -> tuple[list[ScoredEntry], dict]:
+                      top_k_videos: int = 3,
+                      evidence_by_ip: dict[str, list[VideoRecord]] | None = None) -> tuple[list[ScoredEntry], dict]:
+    """Rank one series per slot. Offline audits may retain the exact snapshots used for each IP."""
     _check_window(half_days, eval_ts)
-    normal = [t for t in targets if not t.is_sensitive]
-    # 同 BV 跨番只在基线合并。单番仍须使用自己通过窗口和匹配筛选的整条记录。
-    pools = {t.anime_id: unique_videos(videos_by_anime.get(t.anime_id, ()), eval_ts=eval_ts, target=t)
-             for t in normal}
-    # Determine eligibility before the global baseline and the cross-IP budget.
-    # Keep unanchored rows' observed video/UP counts, but don't let them compete.
-    inactive = {t.anime_id for t in normal if t.is_franchise_movie and has_distinct_subtitle(t)
-                and not any(_exact_movie_match(v, t) for v in pools[t.anime_id].values())}
-    if baseline is None:
-        pool = {}
-        for aid, videos in pools.items():
-            if aid in inactive:
-                continue
+    series = defaultdict(list)
+    pool = {}
+    for t in targets:
+        if t.is_sensitive:
+            continue
+        videos = unique_videos(videos_by_anime.get(t.anime_id, ()), eval_ts=eval_ts, target=t)
+        exact = None
+        if t.is_franchise_movie and has_distinct_subtitle(t):
+            exact = {key for key, v in videos.items() if _exact_movie_match(v, t)}
+        edition = _Edition(t, videos, exact)
+        series[t.ip_id].append(edition)
+        if baseline is None and edition.eligible:
             for key, video in videos.items():
                 pool[key] = prefer_video(pool.get(key), video)
+    if baseline is None:
         baseline = _baseline(pool.values())
     params = _parameters(baseline)
-    candidates = [(t, _score(pools[t.anime_id].values(), params, half_days, eval_ts, t)) for t in normal]
-    budget = SharedTopFive((t.ip_id, raw) for t, raw in candidates if t.anime_id not in inactive)
+    candidates = [_series_score(group, params, half_days, eval_ts) for group in series.values()]
+    budget = SharedTopFive((t.ip_id, raw) for t, raw, _ in candidates)
     entries = []
-    for t, raw in candidates:
-        score, top = budget.finalize(raw, top_k_videos, target=t)
+    for t, raw, exact in candidates:
+        if evidence_by_ip is not None:
+            evidence_by_ip[t.ip_id] = [v for v, _ in raw.items]
+        score, top = budget.finalize(raw, top_k_videos, exact=exact)
         entries.append(ScoredEntry(t.anime_id, t.bgm_id, t.ip_id, t.title, score, 0, 0.0,
                                    raw.video_count, raw.up_count, top_videos=top))
-    winners = {}
-    for entry in sorted(entries, key=lambda e: (-e.score, e.anime_id)):
-        winners.setdefault(entry.ip_id, entry)
-    percentiles = compute_season_percentiles([e.score for e in winners.values()])
+    entries.sort(key=lambda e: (-e.score, e.anime_id))
+    percentiles = compute_season_percentiles([e.score for e in entries])
     ranked = [replace(e, rank=i, season_pct=p) for i, (e, p) in
-              enumerate(zip(winners.values(), percentiles), 1)]
+              enumerate(zip(entries, percentiles), 1)]
     for t in sorted((t for t in targets if t.is_sensitive), key=lambda t: t.anime_id):
         ranked.append(ScoredEntry(t.anime_id, t.bgm_id, t.ip_id, t.title, 0.0, len(ranked) + 1,
                                   0.0, 0, 0, flags=("SENSITIVE",)))

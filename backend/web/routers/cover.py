@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Path, Request, Response
 
 from ..cover_store import get_asset
-from ..shared import fail
+from ..shared import database, fail, repo
 
 router = APIRouter()
 
@@ -13,6 +13,9 @@ def cover(request: Request, anime_id: int = Path(gt=0, lt=2**63), preview: bool 
 
 @router.get("/api/cover/character/{char_id}")
 def portrait(request: Request, char_id: int = Path(gt=0, lt=2**63), preview: bool = False):
+    with database(repo.db_path) as con:
+        if not con.execute("SELECT 1 FROM character WHERE char_id=? AND status='active'", (char_id,)).fetchone():
+            return _response(request, None, preview)
     return _response(request, get_asset(char_id, character=True, preview=preview), preview)
 
 
