@@ -257,15 +257,17 @@ def test_anilist_cover_sync(catalog, monkeypatch):
     download = Mock(return_value=("image/jpeg", b"jpeg", 400, 600))
     monkeypatch.setattr(covers, "_download", download)
     assert covers.sync_anilist("2026-07") == {"anilist": 1}
-    assert covers.sync_anilist() == {"anilist": 1, "fallback": 1, "missing": 1}
-    assert download.call_count == 2
+    assert covers.sync_anilist() == {"anilist": 1, "missing": 2}
+    assert covers.get_asset(8) is None
+    download.assert_called_once_with(primary)
     with open_v2(catalog, readonly=True) as con:
         assert tuple(con.execute("SELECT cover_url,mal_id FROM anime WHERE anime_id=7").fetchone()) == (primary, 99)
         assert con.execute("SELECT cover_url FROM anime WHERE anime_id=8").fetchone()[0] == fallback
     monkeypatch.setattr(covers, "_anilist_urls", lambda ids: {99: primary + "?v=2"})
     download.side_effect = TimeoutError()
-    assert covers.sync_anilist(force=True) == {"retained": 2, "missing": 1}
-    assert download.call_count == 4
+    assert covers.sync_anilist(force=True) == {"retained": 1, "missing": 2}
+    assert download.call_count == 2
+    download.assert_called_with(primary + "?v=2")
     assert covers.get_asset(7)[1] == b"jpeg"
     with open_v2(catalog, readonly=True) as con:
         assert con.execute("SELECT cover_url FROM anime WHERE anime_id=7").fetchone()[0] == primary
