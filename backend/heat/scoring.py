@@ -28,6 +28,13 @@ _FILM_RE = re.compile(r"新?[剧劇][场場]版|大?电影|映画|总集篇|movi
 # These subtitle fragments also occur as ordinary phrases or in other franchises.
 # They need a series reference, even when a cached search returned them alone.
 _CONTEXTUAL_CORES = frozenset({"谢谢你", "追忆篇", "progressive", "雨过天晴", "最后的人类", "我们的未来"})
+# These short titles also occur in videos about unrelated franchises.
+_OTHER_FRANCHISES = {
+    "巴比伦": ("巴比伦尼亚", "绝对魔兽战线", "fgo"),
+    "伊甸": ("战双", "伊甸星原", "崩坏3"),
+    "复仇者": ("东京复仇者", "复仇者联盟", "漫威"),
+    "魂环": ("斗罗大陆", "唐三", "魂师对决"),
+}
 # Bilibili spelling variants, restricted to contextual film matches. Never
 # queried as standalone IP aliases or written to the shared catalog.
 _FILM_SPELLINGS = {
@@ -303,6 +310,9 @@ def _sibling_only(target: AnimeTarget, fields: Sequence[str]) -> bool:
 def compute_video_relevance(video: VideoRecord, target: AnimeTarget, long_keys=()) -> bool:
     tags = [normalize(t) for t in video.tags]
     title = normalize(video.title)
+    other = _OTHER_FRANCHISES.get(target.title)
+    if other and any(_contains((title, *tags), name) for name in other):
+        return False
 
     def tagged(terms):
         return any(key in tag for term in terms if (key := normalize(term)) for tag in tags)
