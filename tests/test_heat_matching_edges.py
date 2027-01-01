@@ -42,6 +42,7 @@ def _video(bvid, title, *tags):
     ("巴比伦", "绝对魔兽战线巴比伦尼亚"),
     ("伊甸", "战双帕弥什"),
     ("复仇者", "东京复仇者"),
+    ("复仇者", "危机合约"),
     ("魂环", "斗罗大陆"),
 ])
 def test_short_title_does_not_claim_another_series(store, short, other):
@@ -52,6 +53,15 @@ def test_short_title_does_not_claim_another_series(store, short, other):
     assert not compute_video_relevance(_video("c", short, other), work)
     original = replace(base, title=other, ip_name=other, search_terms=(other,))
     assert compute_video_relevance(_video("d", other, short), original)
+
+
+def test_exception_is_not_an_ordinary_phrase(store):
+    base = store.load_season_targets("2026-04")[0]
+    work = replace(base, title="例外", ip_name="例外", search_terms=("例外",))
+    assert not compute_video_relevance(_video("a", "超级英雄也不例外"), work)
+    assert compute_video_relevance(_video("b", "网飞新番例外"), work)
+    assert compute_video_relevance(_video("c", "《例外》科幻动画解说"), work)
+    assert compute_video_relevance(_video("d", "十月新番", "例外"), work)
 
 
 def _roster(store):

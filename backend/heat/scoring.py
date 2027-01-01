@@ -31,8 +31,8 @@ _CONTEXTUAL_CORES = frozenset({"谢谢你", "追忆篇", "progressive", "雨过�
 # These short titles also occur in videos about unrelated franchises.
 _OTHER_FRANCHISES = {
     "巴比伦": ("巴比伦尼亚", "绝对魔兽战线", "fgo"),
-    "伊甸": ("战双", "伊甸星原", "崩坏3"),
-    "复仇者": ("东京复仇者", "复仇者联盟", "漫威"),
+    "伊甸": ("战双", "伊甸星原", "崩坏3", "假面骑士"),
+    "复仇者": ("东京复仇者", "东京卍复仇者", "复仇者联盟", "漫威", "危机合约", "明日方舟", "海绵宝宝"),
     "魂环": ("斗罗大陆", "唐三", "魂师对决"),
 }
 # Bilibili spelling variants, restricted to contextual film matches. Never
@@ -313,6 +313,10 @@ def compute_video_relevance(video: VideoRecord, target: AnimeTarget, long_keys=(
     other = _OTHER_FRANCHISES.get(target.title)
     if other and any(_contains((title, *tags), name) for name in other):
         return False
+    # “也不例外” and similar prose are not a reference to Netflix's Exception.
+    if target.title == "例外" and "例外" not in tags and "《例外》" not in video.title:
+        if not any(_contains((title, *tags), k) for k in ("网飞", "netflix", "exception", "天野喜孝")):
+            return False
 
     def tagged(terms):
         return any(key in tag for term in terms if (key := normalize(term)) for tag in tags)
