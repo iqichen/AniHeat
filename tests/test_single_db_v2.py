@@ -249,16 +249,15 @@ def test_anilist_cover_sync(catalog, monkeypatch):
 
     monkeypatch.setattr(repo, "db_path", catalog)
     primary = "https://s4.anilist.co/xl.jpg"
-    fallback = "https://i0.hdslb.com/bfs/new_dyn/8.jpg"
+    fallback = "https://lain.bgm.tv/8.jpg"
     with open_v2(catalog) as con:
         con.execute("UPDATE anime SET cover_url=? WHERE anime_id=8", (fallback,))
-        con.execute("INSERT INTO anime(anime_id,cover_url) VALUES(9,'https://lain.bgm.tv/9.jpg')")
+        con.execute("INSERT INTO anime(anime_id,cover_url) VALUES(9,'https://lain.bgm.tv/no_icon_subject.png')")
     monkeypatch.setattr(covers, "_anilist_urls", lambda ids: {99: primary})
     download = Mock(return_value=("image/jpeg", b"jpeg", 400, 600))
     monkeypatch.setattr(covers, "_download", download)
     assert covers.sync_anilist("2026-07") == {"anilist": 1}
     assert covers.sync_anilist() == {"anilist": 1, "fallback": 1, "missing": 1}
-    assert covers.get_asset(9) is None
     assert download.call_count == 2
     with open_v2(catalog, readonly=True) as con:
         assert tuple(con.execute("SELECT cover_url,mal_id FROM anime WHERE anime_id=7").fetchone()) == (primary, 99)

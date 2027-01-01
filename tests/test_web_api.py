@@ -497,7 +497,7 @@ def test_cover_store(client, monkeypatch):
 
     with database(repo.db_path) as con:
         aid, miss = [r[0] for r in con.execute(
-            "SELECT anime_id FROM anime WHERE cover_url LIKE 'https://s4.anilist.co/%' ORDER BY anime_id LIMIT 2")]
+            "SELECT anime_id FROM anime WHERE trim(cover_url)<>'' ORDER BY anime_id LIMIT 2")]
     from io import BytesIO
     from PIL import Image
 
