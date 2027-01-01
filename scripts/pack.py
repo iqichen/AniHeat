@@ -35,11 +35,11 @@ def main():
     parser.add_argument("--skip-build", action="store_true", help="使用本地已构建的前端")
     args = parser.parse_args()
     if not args.skip_build:
-        npm = shutil.which("npm")
-        if not npm:
-            parser.error("请先安装 Node.js 和 npm")
-        for cmd in (["ci", "--no-audit", "--no-fund"], ["run", "build"]):
-            subprocess.run([npm, *cmd], cwd=ROOT / "frontend", check=True)
+        pnpm = shutil.which("pnpm")
+        if not pnpm:
+            parser.error("请先安装 Node.js 和 pnpm")
+        for cmd in (["install", "--frozen-lockfile"], ["run", "build"]):
+            subprocess.run([pnpm, *cmd], cwd=ROOT / "frontend", check=True)
     out = ROOT / "cache" / "aniheat.tar.gz"
     out.parent.mkdir(exist_ok=True)
     with tarfile.open(out, "w:gz") as tar:
