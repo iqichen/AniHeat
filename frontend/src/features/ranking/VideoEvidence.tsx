@@ -1,5 +1,5 @@
-import { ArrowUpRight, ChevronDown, Play } from "lucide-react"
-import type { Period, TopVideo } from "../../api/types"
+import { ArrowUpRight, Play } from "lucide-react"
+import type { TopVideo } from "../../api/types"
 import { formatHeat, formatNumber, formatPercent } from "../../lib/format"
 import { emptyReason, isBlocked, rankChange, videoSummary, type EvidenceMetrics } from "./evidence"
 
@@ -16,37 +16,21 @@ function Metrics({ metrics }: { metrics: EvidenceMetrics }) {
       <div><dt>本榜分位</dt><dd>{formatPercent(metrics.seasonPct)}</dd></div>
       <div><dt>历史分位</dt><dd>{formatPercent(metrics.historyPct)}</dd></div>
     </dl>
-    <p className="rank-change">
-      {rankText || scoreText ? <>
-        较对照榜 · {rankText && <span className={direction(rank)}>{rankText}</span>}
-        {rankText && scoreText && " · "}
-        {scoreText && <span className={direction(change)}>{scoreText}</span>}
-      </> : "暂无可对比的榜单记录"}
-    </p>
+    {(rankText || scoreText) && <p className="rank-change">
+      较上次 · {rankText && <span className={direction(rank)}>{rankText}</span>}
+      {rankText && scoreText && " · "}
+      {scoreText && <span className={direction(change)}>{scoreText}</span>}
+    </p>}
   </>
 }
 
-function Method({ weekly }: { weekly: boolean }) {
-  return <details className="evidence-method">
-    <summary>热度怎么算？<ChevronDown size={15} aria-hidden /></summary>
-    <p>B 站投稿按 BV 号去重，综合播放量和互动表现计分。{weekly
-      ? "周榜侧重近 7 天的热度。视频发布满 7 天时，时间权重降至一半，更早的投稿仍能贡献热度。"
-      : "新季榜从作品首播或核定上映日前 30 天开始收录投稿。视频发布满 90 天时，时间权重降至一半。历史批次的收录起点可能不同。"}</p>
-    <p>同一 UP 主的多条得分先平方求和，再开平方。缺少账号 ID 时，每条投稿单独算一组。多部作品或角色共用的热门投稿可能折减贡献。</p>
-    <p>分位越高，排名越靠前。历史分位只比较各季最新的同类{weekly ? "周榜" : "季榜"}。{weekly
-      ? "涨跌优先对比同季至少早 12 小时的最近一期周榜，缺少时使用上一版。"
-      : "涨跌对比同季上一版。历史榜单可能经过重算。"}</p>
-  </details>
-}
-
-export function VideoEvidence({ videos, metrics, period }: {
-  videos?: TopVideo[] | null; metrics?: EvidenceMetrics; period?: Period
+export function VideoEvidence({ videos, metrics }: {
+  videos?: TopVideo[] | null; metrics?: EvidenceMetrics
 }) {
   if (isBlocked(metrics)) return <div className="evidence">
     <p>受 B 站屏蔽影响，无法完整统计当季投稿。此条人工补录至第 10 名，不显示热度。</p>
   </div>
   const { clips, total, ranked } = videoSummary(videos)
-  const count = metrics?.videoCount
   if (!metrics && !clips.length) return null
   return <div className="evidence">
     {metrics && <Metrics metrics={metrics} />}
@@ -73,12 +57,6 @@ export function VideoEvidence({ videos, metrics, period }: {
         <b aria-label={"热度占比 " + formatPercent(v.share)}>{formatPercent(v.share)}</b>
         <ArrowUpRight size={14} aria-hidden />
       </a>)}
-      <p className="evidence-note">
-        占比按{metrics ? metrics.charId ? "该角色" : "该作品" : "该条目"}的总热度计算。
-        {count != null && count > clips.length ? "其余 " + formatNumber(count - clips.length) + " 条未展示。" :
-          count == null && "最多展示 3 条投稿。"}
-      </p>
     </> : metrics && <p className="evidence-empty">{emptyReason(metrics)}</p>}
-    {metrics && <Method weekly={period === "weekly"} />}
   </div>
 }

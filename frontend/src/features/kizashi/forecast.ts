@@ -9,10 +9,8 @@ export const forecastLabels: Record<Exclude<ForecastState, "ready">, string> = {
 
 export type Metric = "pTotal" | "pRemain" | "pNext30" | "pNext90"
 export const metrics: Record<Metric, string> = {
-  pTotal: "总概率", pRemain: "剩余概率", pNext30: "未来 30 天", pNext90: "未来 90 天"
+  pTotal: "综合概率", pRemain: "续作概率", pNext30: "未来 30 天", pNext90: "未来 90 天"
 }
-export const threeYearMetrics = { ...metrics, pTotal: "完结后三年", pRemain: "未来三年" }
-
 // 列表返回版本号，单部作品的快照返回包含版本号的完整模型名。
 export function isThreeYearModel(version?: string | null) {
   return typeof version === "string" && /^v?3\.[012](?:kizashi|$)/i.test(version)

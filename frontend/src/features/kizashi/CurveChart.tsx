@@ -36,8 +36,8 @@ export function CurveChart({ series, threeYear = false, children }: { series: Se
     setIndex(nearest(points, first + (px - left) / (right - left) * span))
   }
   return <><div className="curve-chart">
-    <div className="curve-read"><span>{readout}</span><strong><small>{threeYear ? "此后三年" : "剩余"}</small> {value}</strong></div>
-    <svg viewBox="0 0 316 146" role="slider" aria-label={threeYear ? "各时点未来三年的续作官宣概率回算" : "剩余续作概率历史"}
+    <div className="curve-read"><span>{readout}</span><strong><small>续作概率</small> {value}</strong></div>
+    <svg viewBox="0 0 316 146" role="slider" aria-label="续作概率曲线"
       tabIndex={0} aria-valuemin={0} aria-valuemax={points.length - 1}
       aria-valuenow={current} aria-valuetext={readout + " " + value}
       onKeyDown={e => {

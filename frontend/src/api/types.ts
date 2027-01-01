@@ -60,7 +60,7 @@ export type ModelMetrics = {
   auc?: Num; brier?: Num; logloss?: Num; ece10?: Num
   ece?: Num; brier30?: Num; brier90?: Num; jointLogloss?: Num
   top15Precision?: Num; top15Hits?: Num; top15Slots?: Num
-  nTrain?: Num; nOof?: Num; pos?: Num; nFeat?: Num; score?: Num
+  nTrain?: Num; nQueries?: Num; nOof?: Num; pos?: Num; nFeat?: Num; score?: Num
   time23Auc?: Num; time23Logloss?: Num; time23Ece10?: Num
   recent25Auc?: Num; recent25Ece10?: Num
 }

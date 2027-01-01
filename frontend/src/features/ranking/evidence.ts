@@ -47,7 +47,7 @@ export function videoSummary(videos?: TopVideo[] | null) {
 export function emptyReason(metrics: EvidenceMetrics) {
   if (metrics.videoCount === 0) {
     if (metrics.charId && (metrics.score ?? 0) > 0) {
-      return "暂无独立投稿明细。部分与作品同名的角色按作品热度折算。"
+      return "暂无投稿明细"
     }
     return "本次未收录相关投稿。"
   }

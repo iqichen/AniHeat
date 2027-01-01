@@ -7,17 +7,24 @@ export type SeasonMenuProps = {
   season: string
   seasons: string[]
   onSeason: (season: string) => void
-  weekly?: boolean
-  hasWeekly?: boolean
-  onWeekly?: () => void
   align?: "right" | "left"
 }
 
-export default function SeasonMenu({
-  season, seasons, onSeason, weekly = false, hasWeekly, onWeekly, align = "right"
-}: SeasonMenuProps) {
-  const label = weekly ? "周榜" : season ? formatSeason(season) : "季度"
-  const action = onWeekly ? "切换时间范围" : "切换季度"
+export default function SeasonMenu({ split, ...props }: SeasonMenuProps & { split?: boolean }) {
+  if (!split) return <SeasonTrigger {...props} />
+  return <div className="season-split">
+    <SeasonTrigger {...props} part="year" />
+    <SeasonTrigger {...props} part="month" />
+  </div>
+}
+
+function SeasonTrigger({
+  season, seasons, onSeason, align = "right", part
+}: SeasonMenuProps & { part?: "year" | "month" }) {
+  const unit = part === "year" ? "年份" : part === "month" ? "月份" : "季度"
+  const label = !season ? unit : part === "year" ? season.slice(0, 4) + "年"
+    : part === "month" ? Number(season.slice(5)) + "月" : formatSeason(season)
+  const action = "切换" + unit
   const id = useId()
   const pill = useRef<HTMLSpanElement>(null)
   const dropdown = useRef<HTMLDialogElement>(null)
@@ -54,18 +61,14 @@ export default function SeasonMenu({
   return <>
     <button type="button" className="season-pill" aria-label={action + " " + label}
       aria-expanded={expanded} aria-haspopup="dialog" aria-controls={expanded ? id : undefined}
-      disabled={!seasons.length && !(onWeekly && hasWeekly)} onClick={() => setExpanded(true)}>
-      <span ref={pill}>{weekly && <i className="weekly-dot" aria-hidden />}{label} <ChevronDown aria-hidden size={14} /></span>
+      disabled={!seasons.length} onClick={() => setExpanded(true)}>
+      <span ref={pill}>{label} <ChevronDown aria-hidden size={14} /></span>
     </button>
     {expanded && <dialog ref={dropdown} id={id} className="season-backdrop"
       aria-label={action} onCancel={close}
       onClick={e => { if (e.target === e.currentTarget) close() }}>
       <div className="season-dropdown">
-        {onWeekly && <button type="button" className="season-weekly" aria-pressed={weekly}
-          disabled={hasWeekly === false} onClick={() => { close(); onWeekly() }}>
-          {hasWeekly === false ? "周榜 · 暂未生成" : "周榜"}
-        </button>}
-        <SeasonPicker seasons={seasons} value={season} onSelect={s => {
+        <SeasonPicker part={part} seasons={seasons} value={season} onSelect={s => {
           close()
           onSeason(s)
         }} />

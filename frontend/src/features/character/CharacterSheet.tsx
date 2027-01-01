@@ -145,7 +145,7 @@ export default function CharacterSheet({ target, close }: { target: Target; clos
       <Cover url={entry.coverUrl ?? work.coverUrl} />
       <div>
         <small>{gender === "M" ? "男角色" : gender === "F" ? "女角色" : "角色"}
-          {rank != null && ` · ${weekly ? "周榜" : "季榜"}第 ${rank} 名`} · ID {charId}</small>
+          {rank != null && ` · ${weekly ? "周榜" : "季榜"}第 ${rank} 名`}</small>
         {title && <strong>{title}</strong>}
         {!!rows.length && <div>季榜最高 <b>#{Math.min(...rows.map(r => r.rank))}</b>
           上榜 <b>{new Set(rows.map(r => r.season)).size} 季</b></div>}

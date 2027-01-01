@@ -62,8 +62,7 @@ function Matches({ data, search, update, loadingMore }: {
       <a className="search-hit" key={a.animeId} href={a.bgmId ? animeLink(a.bgmId) : undefined}>
         <Cover url={a.coverUrl} />
         <div><strong>{formatTitle(a)}</strong>
-          <small>{[a.heatSeason ? formatSeason(a.heatSeason) + "季榜" : a.season && formatSeason(a.season),
-            a.bgmId ? "Bangumi ID " + a.bgmId : "暂无详情"].filter(Boolean).join(" · ")}</small>
+          <small>{[a.heatSeason ? formatSeason(a.heatSeason) : a.season && formatSeason(a.season), a.nameCn && a.nameJp].filter(Boolean).join(" · ")}</small>
         </div>
         {a.bgmId && <ChevronRight size={16} />}
       </a>)}
@@ -71,7 +70,7 @@ function Matches({ data, search, update, loadingMore }: {
       <button className="search-hit" key={c.charId}
         aria-haspopup="dialog" onClick={() => openCharacter(c)}>
         <Cover url={c.coverUrl} />
-        <div><strong>{formatTitle(c)}</strong><small>{c.nameJp && c.nameCn ? c.nameJp : "角色"} · ID {c.charId}</small></div>
+        <div><strong>{formatTitle(c)}</strong><small>{c.nameJp && c.nameCn ? c.nameJp : "角色"}</small></div>
         <ChevronRight size={16} />
       </button>)}
     {active === "ips" && data.ips.map(ip =>

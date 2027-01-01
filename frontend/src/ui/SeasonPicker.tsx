@@ -5,6 +5,7 @@ const MONTHS = ["01", "04", "07", "10"]
 type Props = {
   seasons: string[]
   value?: string
+  part?: "year" | "month"
   onSelect: (season: string) => void
 }
 
@@ -14,10 +15,11 @@ type WheelProps = {
   index: number
   disabled?: (index: number) => boolean
   onChange: (index: number) => void
+  singleColumn?: boolean
   onMoving: (moving: boolean) => void
 }
 
-function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps) {
+function Wheel({ label, items, index, disabled, onChange, onMoving, singleColumn }: WheelProps) {
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
   const n = items.length
@@ -79,7 +81,7 @@ function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps
     const centered = midSlot(next)
     if (loop && raw !== centered) jumpInstant(centered)
     else syncSlot(raw)
-    if (next !== index) onChange(next)
+    if (!singleColumn && next !== index) onChange(next)
   }
 
   function scrolling() {
@@ -106,13 +108,22 @@ function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps
   }))
 
   return <div className="season-wheel" ref={ref} role="listbox" tabIndex={0}
-    aria-label={label} aria-activedescendant={id + "-" + index}
+    aria-label={label} aria-activedescendant={id + "-" + mod(activeSlot)}
     onScroll={e => {
       if (suppress.current) return
       const el = e.currentTarget
       const height = el.firstElementChild!.clientHeight
-      if (timer.current !== undefined || Math.abs(el.scrollTop - slotRef.current * height) > 1) scrolling()
+      if (timer.current !== undefined || Math.abs(el.scrollTop - slotRef.current * height) > 1) {
+        if (singleColumn && height) syncSlot(Math.max(0, Math.min(slots.length - 1, Math.round(el.scrollTop / height))))
+        scrolling()
+      }
     }} onKeyDown={e => {
+      if (singleColumn && e.key === "Enter") {
+        e.preventDefault()
+        const current = mod(slotRef.current)
+        if (!disabled?.(current)) onChange(current)
+        return
+      }
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown" && e.key !== "Home" && e.key !== "End") return
       e.preventDefault()
       if (e.key === "Home" || e.key === "End") {
@@ -136,18 +147,18 @@ function Wheel({ label, items, index, disabled, onChange, onMoving }: WheelProps
       aria-hidden={copy !== mid || undefined}
       aria-selected={slot === activeSlot}
       aria-disabled={disabled?.(real)}
-      onClick={() => { if (!disabled?.(real)) moveToSlot(slot) }}>{text}</div>)}
+      onClick={() => { if (!disabled?.(real)) singleColumn ? onChange(real) : moveToSlot(slot) }}>{text}</div>)}
   </div>
 }
 
-export default function SeasonPicker({ seasons, value, onSelect }: Props) {
+export default function SeasonPicker({ seasons, value, onSelect, part }: Props) {
   const keys = [...new Set(seasons)].filter(key => /^\d{4}-(01|04|07|10)$/.test(key)).sort().reverse()
   if (!keys.length) return null
   const initial = value && keys.includes(value) ? value : keys[0]
-  return <Picker key={initial + keys.join()} seasons={keys} initial={initial} onSelect={onSelect} />
+  return <Picker part={part} key={initial + keys.join()} seasons={keys} initial={initial} onSelect={onSelect} />
 }
 
-function Picker({ seasons, initial, onSelect }: Props & { initial: string }) {
+function Picker({ seasons, initial, onSelect, part }: Props & { initial: string }) {
   const years = [...new Set(seasons.map(s => s.slice(0, 4)))]
   const [year, setYear] = useState(initial.slice(0, 4))
   const [month, setMonth] = useState(MONTHS.indexOf(initial.slice(5)))
@@ -157,25 +168,28 @@ function Picker({ seasons, initial, onSelect }: Props & { initial: string }) {
 
   function changeYear(index: number) {
     const next = years[index]
-    if (next === year) return
+    if (!part && next === year) return
     const valid = MONTHS.map((_, i) => i).filter(i => has(next, i))
+    const nearest = valid.reduce((best, i) =>
+      Math.abs(i - month) < Math.abs(best - month) ? i : best)
+    if (part) return onSelect(next + "-" + MONTHS[nearest])
     setYear(next)
-    setMonth(current => valid.reduce((best, i) =>
-      Math.abs(i - current) < Math.abs(best - current) ? i : best))
+    setMonth(nearest)
     setMonthMoving(false)
   }
 
   return <div className="season-picker">
     <div className="season-wheels">
-      <Wheel label="年份" items={years.map(y => y + "年")} index={years.indexOf(year)}
-        onChange={changeYear} onMoving={setYearMoving} />
-      <Wheel key={year} label="月份" items={MONTHS.map(m => Number(m) + "月")} index={month}
-        disabled={i => !has(year, i)} onChange={setMonth} onMoving={setMonthMoving} />
+      {part !== "month" && <Wheel singleColumn={!!part} label="年份" items={years.map(y => y + "年")} index={years.indexOf(year)}
+        onChange={changeYear} onMoving={setYearMoving} />}
+      {part !== "year" && <Wheel singleColumn={!!part} key={year} label="月份" items={MONTHS.map(m => Number(m) + "月")} index={month}
+        disabled={i => !has(year, i)} onChange={part ? i => onSelect(year + "-" + MONTHS[i]) : setMonth}
+        onMoving={setMonthMoving} />}
     </div>
-    <div className="season-actions">
+    {!part && <div className="season-actions">
       <button type="button" onClick={() => onSelect(seasons[0])}>最新季</button>
       <button type="button" disabled={yearMoving || monthMoving || !has(year, month)}
         onClick={() => onSelect(year + "-" + MONTHS[month])}>确定</button>
-    </div>
+    </div>}
   </div>
 }

@@ -238,7 +238,7 @@ export function FocusCarousel({ rows, season, period, topScore, label, active, o
 
     <div className="focus-evidence-wrap">
       <div className="fold" inert={!evidenceOpen} data-open={evidenceOpen}>
-        <div>{(mounted || evidenceOpen) && <VideoEvidence videos={current.topVideos} metrics={current} period={period} />}</div>
+        <div>{(mounted || evidenceOpen) && <VideoEvidence videos={current.topVideos} metrics={current} />}</div>
       </div>
     </div>
   </section>

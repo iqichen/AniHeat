@@ -50,7 +50,7 @@ function RankRow({ row, season, period }: { row: Row; season: string; period: Pe
       </button>
     </div>
     <div className="fold" id={id} inert={!open} data-open={open}>
-      <div>{(mounted || open) && <VideoEvidence videos={row.topVideos} metrics={row} period={period} />}</div>
+      <div>{(mounted || open) && <VideoEvidence videos={row.topVideos} metrics={row} />}</div>
     </div>
   </li>
 }

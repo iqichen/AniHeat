@@ -18,7 +18,6 @@
   @keyframes rise-sheet { from { transform: translateY(100%) } }
   @keyframes shade { from { opacity: 0 } }
   @keyframes season-drop { from { opacity: 0; transform: translateY(-6px) } }
-  @keyframes weekly-breathe { from { opacity: .62 } to { opacity: 1 } }
   @keyframes spin-loader { to { transform: rotate(1turn) } }
 
   /* Animate bounded groups only. A history traversal should land on settled content. */
@@ -47,7 +46,6 @@
   }
   .skeleton::after { animation: sweep 1.8s ease-in-out infinite }
   .loading-icon { animation: spin-loader .95s linear infinite }
-  .weekly-dot { animation: weekly-breathe 3s ease-in-out infinite alternate }
 
   /* Scale the cover itself so absolute links and carousel positioning stay intact. */
   :where(.podium-col, .focus-cover, .probability, .season-pill, button.explorer-pill,
@@ -63,12 +61,12 @@
   .dock a[aria-current] svg { animation: dock-lift 230ms ease-out }
 
   .season-pill svg, .profile-more summary svg, .archive-more svg,
-  .focus-evidence-btn svg, .rank-toggle svg, .evidence-method summary svg { transition: transform .2s var(--ease-aura) }
+  .focus-evidence-btn svg, .rank-toggle svg { transition: transform .2s var(--ease-aura) }
   .season-wheel { scroll-behavior: smooth }
   .season-dropdown, .search-dropdown { animation: season-drop .18s var(--ease-aura) }
   .season-backdrop::backdrop, .search-backdrop::backdrop { animation: shade .18s }
   .aura > div { transition: opacity .55s ease-in-out }
-  .segments i { transition: transform .38s var(--ease-aura) }
+  .segments > i { transition: transform .38s var(--ease-aura) }
   .focus-track { transition: transform .26s cubic-bezier(.22, .85, .28, 1) }
   .focus-slide { transition: opacity .24s ease, transform .26s cubic-bezier(.22, .85, .28, 1) }
   .focus-stage.dragging :is(.focus-track, .focus-slide) { transition: none }

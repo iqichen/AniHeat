@@ -4,7 +4,7 @@ import type { Detail } from "../../api/types"
 import { formatHeatScore, formatNumber, formatSeason, formatTitle } from "../../lib/format"
 import { favorites } from "../../lib/history"
 import { Cover } from "../../ui/Cover"
-import { isThreeYearModel, prediction } from "../kizashi/forecast"
+import { prediction } from "../kizashi/forecast"
 
 export function ProfileHeader({ data, back }: { data: Detail; back: () => void }) {
   const { anime, curve, boardEntry: best } = data
@@ -40,10 +40,9 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
         <h1>{title}</h1>
         {anime.nameJp && anime.nameJp !== title && <small>{anime.nameJp}</small>}
         {primary && <p>{primary}</p>}
-        {anime.heatBasis === "bili_discussion" && anime.heatDate && <p>B 站集中讨论始于 {anime.heatDate}</p>}
-        {anime.heatBasis?.startsWith("yuc_") && anime.heatSeason && anime.heatSource?.startsWith("https://yuc.wiki/") &&
-          <p>热度归季 {formatSeason(anime.heatSeason)} · <a className="link" target="_blank" rel="noreferrer"
-            href={anime.heatSource}>長門有C ↗</a></p>}
+        {anime.heatSeason && anime.heatSeason !== anime.season && <p>热度归季 {formatSeason(anime.heatSeason)}
+          {anime.heatSource?.startsWith("https://yuc.wiki/") && <> · <a className="link" target="_blank" rel="noreferrer"
+            href={anime.heatSource}>長門有C ↗</a></>}</p>}
         {!!tags.length && <div className="credit-tags profile-tags">
           {tags.map(tag => <span key={tag}>{tag}</span>)}
         </div>}
@@ -59,7 +58,7 @@ export function ProfileHeader({ data, back }: { data: Detail; back: () => void }
           {best.score == null ? <span className="blocked-label">B站屏蔽</span> : <strong className="kpi-val">{formatHeatScore(best.score)}</strong>}
         </div>}
         {hasProb && <div className="kpi-item kpi-end">
-          <div className="kpi-label"><span>{isThreeYearModel(curve?.modelVersion) ? "未来三年官宣" : "剩余概率"}</span></div>
+          <div className="kpi-label"><span>续作概率</span></div>
           <strong className="kpi-val kpi-mint">{prediction(curve, "pRemain")}</strong>
         </div>}
       </div>}

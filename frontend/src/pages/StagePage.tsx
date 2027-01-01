@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { useEntryState } from "../lib/router"
 import { ChevronRight } from "lucide-react"
 import type { Kind, Period } from "../api/types"
@@ -8,8 +8,9 @@ import { Skeleton, LoadError } from "../ui/Skeleton"
 import { useAura } from "../features/stage/AuraBackdrop"
 import { PodiumStage, type StageRow } from "../features/stage/PodiumStage"
 import { FocusCarousel } from "../features/ranking/FocusCarousel"
+import SeasonMenu, { type SeasonMenuProps } from "../ui/SeasonMenu"
 
-type Props = { stage: ReturnType<typeof useStage> }
+type Props = { menu: SeasonMenuProps; stage: ReturnType<typeof useStage>; periodSwitch: ReactNode }
 
 type BoardSectionProps = {
   title: string
@@ -19,7 +20,6 @@ type BoardSectionProps = {
   period: Period
   rows: StageRow[]
   totalCount: number
-  sourceNote?: string
   displayTime?: string
   primary?: boolean
   activeIdx: number
@@ -28,7 +28,7 @@ type BoardSectionProps = {
 }
 
 function BoardSection({
-  title, unit, kind, season, period, rows, totalCount, sourceNote, displayTime, primary = false, activeIdx, onActiveChange, sectionRef
+  title, unit, kind, season, period, rows, totalCount, displayTime, primary = false, activeIdx, onActiveChange, sectionRef
 }: BoardSectionProps) {
   if (!rows.length) return null
   const top3 = rows.slice(0, 3)
@@ -41,15 +41,11 @@ function BoardSection({
     <header className="podium-header">
       <div className="podium-heading">
         <Heading>{title}</Heading>
-        <span className="podium-badge">TOP {rows.length}</span>
         <a className="podium-all" href={fullBoardHref}>
           全部 {totalCount} {unit}<ChevronRight size={14} />
         </a>
       </div>
-      {sourceNote && displayTime && <p className="podium-source">
-        <span>{sourceNote}</span>
-        <time dateTime={displayTime}>{displayTime.slice(0, 10)} {period === "weekly" ? "截止" : "更新"}</time>
-      </p>}
+      {displayTime && <time className="podium-source" dateTime={displayTime}>{displayTime.slice(0, 10)} 更新</time>}
     </header>
 
     <PodiumStage
@@ -73,7 +69,7 @@ function BoardSection({
   </section>
 }
 
-export default function StagePage({ stage }: Props) {
+export default function StagePage({ menu, stage, periodSwitch }: Props) {
   const data = stage.data
   const { animeRows, femaleRows, maleRows } = useMemo(() => {
     const top = data?.top15
@@ -132,6 +128,10 @@ export default function StagePage({ stage }: Props) {
   const hasAny = animeRows.length > 0 || femaleRows.length > 0 || maleRows.length > 0
 
   return <>
+    <div className="stage-controls">
+      {periodSwitch || <span>季度总榜</span>}
+      <SeasonMenu {...menu} split />
+    </div>
     {!data ? stage.error ? <LoadError error={stage.error} retry={stage.refetch} /> : <Skeleton variant="stage" /> :
       !hasAny ? <p className="empty">{data.period === "weekly" ? "暂无周榜数据" : "本季暂无热榜数据"}</p> :
       <div key={data.boardId} className="stage-stack">
@@ -143,8 +143,7 @@ export default function StagePage({ stage }: Props) {
           period={data.period}
           rows={animeRows}
           totalCount={data.counts.anime}
-          sourceNote={data.sourceNote}
-          displayTime={data.period === "weekly" ? data.capturedAt : data.indexedAt}
+          displayTime={data.indexedAt || data.capturedAt}
           primary
           activeIdx={animeIdx}
           onActiveChange={idx => { setAnimeIdx(idx); setFocusedKind("anime") }}

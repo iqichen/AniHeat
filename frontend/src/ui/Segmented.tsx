@@ -10,3 +10,11 @@ export function Segmented({ value, onChange }: { value: Kind; onChange: (kind: K
       onClick={() => onChange(kind)}>{kinds[kind]}</button>)}
   </div>
 }
+
+export function PeriodSwitch({ weekly, onChange }: { weekly: boolean; onChange: (weekly: boolean) => void }) {
+  return <div role="group" aria-label="榜单周期" className="segments period-switch">
+    <i style={{ transform: weekly ? "translateX(0)" : "translateX(100%)" }} />
+    <button aria-pressed={weekly} onClick={() => onChange(true)}>本周热议</button>
+    <button aria-pressed={!weekly} onClick={() => onChange(false)}>季度总榜</button>
+  </div>
+}
