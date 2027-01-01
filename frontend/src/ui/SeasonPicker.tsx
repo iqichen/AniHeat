@@ -81,7 +81,7 @@ function Wheel({ label, items, index, disabled, onChange, onMoving, singleColumn
     const centered = midSlot(next)
     if (loop && raw !== centered) jumpInstant(centered)
     else syncSlot(raw)
-    if (!singleColumn && next !== index) onChange(next)
+    if (next !== index) onChange(next)
   }
 
   function scrolling() {
